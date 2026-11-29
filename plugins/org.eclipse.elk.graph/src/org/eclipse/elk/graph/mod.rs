@@ -147,7 +147,6 @@ impl LabelList {
         let current_parent = label.borrow().parent();
         if let Some(current_parent) = current_parent {
             if same_graph_element(&current_parent, &owner) {
-                self.add_internal(label);
                 return;
             }
             remove_label_from_parent(&current_parent, &label);
@@ -160,9 +159,7 @@ impl LabelList {
     }
 
     fn add_internal(&mut self, label: ElkLabelRef) {
-        if !self.items.iter().any(|item| Rc::ptr_eq(item, &label)) {
-            self.items.push(label);
-        }
+        self.items.push(label);
     }
 
     fn remove_internal(&mut self, label: &ElkLabelRef) {
@@ -209,7 +206,6 @@ impl NodeChildList {
         let current_parent = child.borrow().parent();
         if let Some(current_parent) = current_parent {
             if Rc::ptr_eq(&current_parent, &owner) {
-                self.add_internal(child);
                 return;
             }
             current_parent.borrow_mut().children.remove_internal(&child);
@@ -222,9 +218,7 @@ impl NodeChildList {
     }
 
     fn add_internal(&mut self, child: ElkNodeRef) {
-        if !self.items.iter().any(|item| Rc::ptr_eq(item, &child)) {
-            self.items.push(child);
-        }
+        self.items.push(child);
     }
 
     fn remove_internal(&mut self, child: &ElkNodeRef) {
@@ -280,7 +274,6 @@ impl NodePortList {
         let current_parent = port.borrow().parent();
         if let Some(current_parent) = current_parent {
             if Rc::ptr_eq(&current_parent, &owner) {
-                self.add_internal(port);
                 return;
             }
             current_parent.borrow_mut().ports.remove_internal(&port);
@@ -293,9 +286,7 @@ impl NodePortList {
     }
 
     fn add_internal(&mut self, port: ElkPortRef) {
-        if !self.items.iter().any(|item| Rc::ptr_eq(item, &port)) {
-            self.items.push(port);
-        }
+        self.items.push(port);
     }
 
     fn remove_internal(&mut self, port: &ElkPortRef) {
@@ -358,7 +349,6 @@ impl NodeEdgeList {
         let current_node = edge.borrow().containing_node();
         if let Some(current_node) = current_node {
             if Rc::ptr_eq(&current_node, &owner) {
-                self.add_internal(edge);
                 return;
             }
             current_node
@@ -374,9 +364,7 @@ impl NodeEdgeList {
     }
 
     fn add_internal(&mut self, edge: ElkEdgeRef) {
-        if !self.items.iter().any(|item| Rc::ptr_eq(item, &edge)) {
-            self.items.push(edge);
-        }
+        self.items.push(edge);
     }
 
     fn remove_internal(&mut self, edge: &ElkEdgeRef) {
@@ -553,13 +541,7 @@ impl ConnectableEdgeList {
     }
 
     fn add_internal(&mut self, edge: &ElkEdgeRef) {
-        if !self
-            .items
-            .iter()
-            .any(|item| item.upgrade().is_some_and(|e| Rc::ptr_eq(&e, edge)))
-        {
-            self.items.push(Rc::downgrade(edge));
-        }
+        self.items.push(Rc::downgrade(edge));
     }
 
     fn remove_internal(&mut self, edge: &ElkEdgeRef) {
@@ -608,7 +590,6 @@ impl EdgeSectionList {
         let current_parent = section.borrow().parent();
         if let Some(current_parent) = current_parent {
             if Rc::ptr_eq(&current_parent, &owner) {
-                self.add_internal(section);
                 return;
             }
             current_parent
@@ -624,9 +605,7 @@ impl EdgeSectionList {
     }
 
     fn add_internal(&mut self, section: ElkEdgeSectionRef) {
-        if !self.items.iter().any(|item| Rc::ptr_eq(item, &section)) {
-            self.items.push(section);
-        }
+        self.items.push(section);
     }
 
     fn remove_internal(&mut self, section: &ElkEdgeSectionRef) {
@@ -1012,17 +991,21 @@ impl ElkEdge {
     }
 
     pub fn add_source(edge: &ElkEdgeRef, shape: ElkConnectableShapeRef) {
-        let mut edge_mut = edge.borrow_mut();
-        if edge_mut
-            .sources
-            .items
-            .iter()
-            .any(|item| item.upgrade().is_some_and(|item| item.ptr_eq(&shape)))
         {
-            return;
+            let mut edge_mut = edge.borrow_mut();
+            if !edge_mut.sources.items.is_empty() {
+                edge_mut.sources.items.retain(|item| item.upgrade().is_some());
+                if edge_mut
+                    .sources
+                    .items
+                    .iter()
+                    .any(|item| item.upgrade().is_some_and(|item| item.ptr_eq(&shape)))
+                {
+                    return;
+                }
+            }
+            edge_mut.sources.items.push(shape.downgrade());
         }
-        edge_mut.sources.add_internal(shape.clone());
-        drop(edge_mut);
         match shape {
             ElkConnectableShapeRef::Node(node) => {
                 node.borrow_mut().connectable.add_outgoing_internal(edge)
@@ -1034,17 +1017,21 @@ impl ElkEdge {
     }
 
     pub fn add_target(edge: &ElkEdgeRef, shape: ElkConnectableShapeRef) {
-        let mut edge_mut = edge.borrow_mut();
-        if edge_mut
-            .targets
-            .items
-            .iter()
-            .any(|item| item.upgrade().is_some_and(|item| item.ptr_eq(&shape)))
         {
-            return;
+            let mut edge_mut = edge.borrow_mut();
+            if !edge_mut.targets.items.is_empty() {
+                edge_mut.targets.items.retain(|item| item.upgrade().is_some());
+                if edge_mut
+                    .targets
+                    .items
+                    .iter()
+                    .any(|item| item.upgrade().is_some_and(|item| item.ptr_eq(&shape)))
+                {
+                    return;
+                }
+            }
+            edge_mut.targets.items.push(shape.downgrade());
         }
-        edge_mut.targets.add_internal(shape.clone());
-        drop(edge_mut);
         match shape {
             ElkConnectableShapeRef::Node(node) => {
                 node.borrow_mut().connectable.add_incoming_internal(edge)

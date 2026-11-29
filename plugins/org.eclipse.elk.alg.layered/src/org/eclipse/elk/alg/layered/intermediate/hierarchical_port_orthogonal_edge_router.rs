@@ -607,7 +607,7 @@ impl HierarchicalPortOrthogonalEdgeRouter {
         }
 
         if !northern_source_layer.is_empty() {
-            let sync = ArenaSync::from_lgraph(layered_graph);
+            let sync = ArenaSync::from_lgraph_geometry_only(layered_graph);
             let mut routing_generator = OrthogonalRoutingGenerator::new(
                 RoutingDirection::SouthToNorth,
                 edge_spacing,
@@ -642,7 +642,7 @@ impl HierarchicalPortOrthogonalEdgeRouter {
         }
 
         if !southern_source_layer.is_empty() {
-            let sync = ArenaSync::from_lgraph(layered_graph);
+            let sync = ArenaSync::from_lgraph_geometry_only(layered_graph);
             let mut routing_generator = OrthogonalRoutingGenerator::new(
                 RoutingDirection::NorthToSouth,
                 edge_spacing,

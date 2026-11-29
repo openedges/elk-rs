@@ -1,6 +1,10 @@
 #[macro_use]
 extern crate napi_derive;
 
+#[cfg(all(unix, not(target_env = "musl")))]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use org_eclipse_elk_graph_json::org::eclipse::elk::graph::json::layout_api;
 
 /// Run ELK layout on a JSON graph string.

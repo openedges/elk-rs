@@ -3,7 +3,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::math::elk_margin::ElkMargin;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::IElkProgressMonitor;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::elk_trace::ElkTrace;
 
-use crate::org::eclipse::elk::alg::layered::graph::{ArenaSync, LGraph, NodeType};
+use crate::org::eclipse::elk::alg::layered::graph::{LGraph, NodeType};
 use crate::org::eclipse::elk::alg::layered::options::LayeredOptions;
 
 pub struct LayerSizeAndGraphHeightCalculator;
@@ -14,87 +14,88 @@ impl ILayoutProcessor<LGraph> for LayerSizeAndGraphHeightCalculator {
         let trace_layer_height = ElkTrace::global().layer_height;
 
         let spacing = spacing_ports_surrounding(layered_graph);
-        let mut sync = ArenaSync::from_lgraph(layered_graph);
 
         let mut min_y = f64::INFINITY;
         let mut max_y = f64::NEG_INFINITY;
         let mut found_nodes = false;
 
-        let layer_ids: Vec<_> = sync.arena().all_layer_ids().collect();
-        for layer_id in layer_ids {
-            sync.arena_mut().layer_size_mut(layer_id).x = 0.0;
-            sync.arena_mut().layer_size_mut(layer_id).y = 0.0;
-
-            let node_ids: Vec<_> = sync.arena().layer_nodes(layer_id).to_vec();
-            if node_ids.is_empty() {
+        // Direct single pass over layers: avoids building a full ArenaSync (ports, edges,
+        // labels, and PropertyMaps) when only node dimensions/margins and layer sizes are used.
+        for layer_ref in layered_graph.layers() {
+            let mut layer_guard = layer_ref.lock();
+            {
+                let size = layer_guard.size();
+                size.x = 0.0;
+                size.y = 0.0;
+            }
+            let node_count = layer_guard.nodes().len();
+            if node_count == 0 {
                 continue;
             }
 
             found_nodes = true;
 
             let mut layer_width: f64 = 0.0;
-            for &nid in &node_ids {
-                let size_x = sync.arena().node_size(nid).x;
-                let margin = sync.arena().node_margin(nid);
-                layer_width = layer_width.max(size_x + margin.left + margin.right);
+            let mut top = 0.0;
+            let mut bottom = 0.0;
+            let mut first_trace = None;
+            let mut last_trace = None;
+
+            for (idx, node_ref) in layer_guard.nodes().iter().enumerate() {
+                let mut node_guard = node_ref.lock();
+                let size_x = node_guard.shape().size_ref().x;
+                let margin_left = node_guard.margin().left;
+                let margin_right = node_guard.margin().right;
+                layer_width = layer_width.max(size_x + margin_left + margin_right);
+
+                if idx == 0 {
+                    let pos_y = node_guard.shape().position_ref().y;
+                    let margin_top = node_guard.margin().top;
+                    let nt = node_guard.node_type();
+                    let mut t = pos_y - margin_top;
+                    if nt == NodeType::ExternalPort {
+                        t -= spacing.top;
+                    }
+                    top = t;
+                    if trace_layer_height {
+                        let size_y = node_guard.shape().size_ref().y;
+                        let margin_bottom = node_guard.margin().bottom;
+                        let eid = node_guard.shape().graph_element().id;
+                        first_trace = Some((eid, nt, pos_y, size_y, margin_top, margin_bottom));
+                    }
+                }
+                if idx + 1 == node_count {
+                    let pos_y = node_guard.shape().position_ref().y;
+                    let size_y = node_guard.shape().size_ref().y;
+                    let margin_bottom = node_guard.margin().bottom;
+                    let nt = node_guard.node_type();
+                    let mut b = pos_y + size_y + margin_bottom;
+                    if nt == NodeType::ExternalPort {
+                        b += spacing.bottom;
+                    }
+                    bottom = b;
+                    if trace_layer_height {
+                        let margin_top = node_guard.margin().top;
+                        let eid = node_guard.shape().graph_element().id;
+                        last_trace = Some((eid, nt, pos_y, size_y, margin_top, margin_bottom));
+                    }
+                }
             }
 
-            let first_nid = node_ids[0];
-            let top = {
-                let pos_y = sync.arena().node_pos(first_nid).y;
-                let margin_top = sync.arena().node_margin(first_nid).top;
-                let mut t = pos_y - margin_top;
-                if sync.arena().node_type(first_nid) == NodeType::ExternalPort {
-                    t -= spacing.top;
-                }
-                t
-            };
-
-            let last_nid = *node_ids.last().unwrap();
-            let bottom = {
-                let pos_y = sync.arena().node_pos(last_nid).y;
-                let size_y = sync.arena().node_size(last_nid).y;
-                let margin_bottom = sync.arena().node_margin(last_nid).bottom;
-                let mut b = pos_y + size_y + margin_bottom;
-                if sync.arena().node_type(last_nid) == NodeType::ExternalPort {
-                    b += spacing.bottom;
-                }
-                b
-            };
-
-            sync.arena_mut().layer_size_mut(layer_id).x = layer_width;
-            sync.arena_mut().layer_size_mut(layer_id).y = bottom - top;
+            {
+                let size = layer_guard.size();
+                size.x = layer_width;
+                size.y = bottom - top;
+            }
 
             if trace_layer_height {
-                let first = {
-                    let nid = node_ids[0];
-                    (
-                        sync.arena().node_element_id(nid),
-                        sync.arena().node_type(nid),
-                        sync.arena().node_pos(nid).y,
-                        sync.arena().node_size(nid).y,
-                        sync.arena().node_margin(nid).top,
-                        sync.arena().node_margin(nid).bottom,
-                    )
-                };
-                let last = {
-                    let nid = *node_ids.last().unwrap();
-                    (
-                        sync.arena().node_element_id(nid),
-                        sync.arena().node_type(nid),
-                        sync.arena().node_pos(nid).y,
-                        sync.arena().node_size(nid).y,
-                        sync.arena().node_margin(nid).top,
-                        sync.arena().node_margin(nid).bottom,
-                    )
-                };
                 eprintln!(
                     "[layer-height] layer nodes={} top={:.1} bottom={:.1} first={:?} last={:?}",
-                    node_ids.len(),
+                    node_count,
                     top,
                     bottom,
-                    first,
-                    last
+                    first_trace.unwrap(),
+                    last_trace.unwrap()
                 );
             }
 
@@ -106,9 +107,6 @@ impl ILayoutProcessor<LGraph> for LayerSizeAndGraphHeightCalculator {
             min_y = 0.0;
             max_y = 0.0;
         }
-
-        // Sync layer sizes back to Arc graph
-        sync.sync_layer_sizes_to_graph();
 
         // Graph-level writes remain on &mut LGraph
         layered_graph.size().y = max_y - min_y;

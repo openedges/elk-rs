@@ -67,7 +67,7 @@ impl ILayoutPhase<LayeredPhases, LGraph> for BKNodePlacer {
         let layers = graph.layers().clone();
         let nodes_by_id = build_nodes_by_id(&layers, ni.node_count);
         // Build arena after NeighborhoodInformation has assigned sequential node IDs
-        let sync = Arc::new(ArenaSync::from_lgraph(graph));
+        let sync = Arc::new(ArenaSync::from_lgraph_geometry_only(graph));
 
         let align = graph
             .get_property(LayeredOptions::NODE_PLACEMENT_BK_FIXED_ALIGNMENT)

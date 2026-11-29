@@ -4,7 +4,7 @@ ELK layout engine rewritten in Rust — drop-in replacement for [elkjs](https://
 
 ## Installation
 
-Version 0.12.x requires **Node.js 18 or later**. The Node.js WASM fallback uses CommonJS bindings; browser imports use ESM bindings. Node.js 16 is unsupported because the generated WASM requires WebAssembly reference types, which need an experimental flag on that runtime. Development and tests use the pinned Node.js 24.
+Version 0.12.x requires **Node.js 18 or later** and modern browsers with WebAssembly reference types and 128-bit SIMD (Chrome 91+, Firefox 89+, Safari 16.4+). The Node.js WASM fallback uses CommonJS bindings; browser imports use ESM bindings. Node.js 16 is unsupported because the generated WASM requires WebAssembly reference types, which need an experimental flag on that runtime. Development and tests use the pinned Node.js 24.
 
 ```bash
 npm install @openedges/elk-layout
@@ -88,7 +88,7 @@ Terminates the Web Worker (if one was created).
 - **No GWT overhead** — faster startup, smaller memory footprint
 - **Native Node.js addon** — optional NAPI binding for maximum performance
 - **Same API** — elkjs-compatible `layout()`, `knownLayoutAlgorithms()`, etc.
-- **ELK 0.12.0 compatibility** — common algorithms follow Java ELK 0.12.0. VertiFlex and DisCo remain available as additional Java capabilities; elkjs 0.12.0 does not register these algorithms.
+- **ELK 0.12.2 compatibility** — common algorithms follow Java ELK 0.12.2. VertiFlex and DisCo remain available as additional Java capabilities; elkjs 0.12.2 does not register these algorithms.
 
 ## Supported Algorithms
 
@@ -103,7 +103,7 @@ Terminates the Web Worker (if one was created).
 | Rect Packing | `org.eclipse.elk.rectpacking` |
 | Spore Overlap | `org.eclipse.elk.sporeOverlap` |
 | Spore Compaction | `org.eclipse.elk.sporeCompaction` |
-| VertiFlex (Java capability beyond elkjs 0.12.0) | `org.eclipse.elk.vertiflex` |
+| VertiFlex (Java capability beyond elkjs 0.12.2) | `org.eclipse.elk.vertiflex` |
 
 ## Parity verification
 

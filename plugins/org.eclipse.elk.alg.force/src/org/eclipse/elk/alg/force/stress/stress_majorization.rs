@@ -338,9 +338,10 @@ impl StressMajorization {
     }
 
     /// Flat-matrix compute_stress when node_ids[i] == i (common case).
-    /// Processes 4-lane chunks with strictly ordered scalar accumulation so LLVM can vectorize
-    /// `fsqrt` + `fmul` with exact bit-for-bit IEEE-754 parity.
+    /// Uses explicit NEON/SSE2 SIMD (no FMA) with strictly ordered scalar accumulation for
+    /// exact bit-for-bit IEEE-754 parity.
     fn compute_stress_identity(&self, pos_x: &[f64], pos_y: &[f64], n: usize) -> f64 {
+        assert!(pos_x.len() >= n && pos_y.len() >= n);
         let mut stress = 0.0;
         let stride = self.n;
         for i in 0..n {
@@ -350,20 +351,116 @@ impl StressMajorization {
             let px_i = pos_x[i];
             let py_i = pos_y[i];
             let mut j = i + 1;
-            let end4 = i + 1 + ((n - (i + 1)) / 4) * 4;
-            while j < end4 {
-                let mut terms = [0.0f64; 4];
-                for (lane, term) in terms.iter_mut().enumerate() {
-                    let k = j + lane;
-                    let dx = px_i - pos_x[k];
-                    let dy = py_i - pos_y[k];
-                    let euc_dist = (dx * dx + dy * dy).sqrt();
-                    let euc_displacement = euc_dist - apsp_row[k];
-                    *term = w_row[k] * euc_displacement * euc_displacement;
+
+            #[cfg(target_arch = "aarch64")]
+            {
+                use std::arch::aarch64::*;
+                // SAFETY: NEON is mandatory on aarch64; all pointer accesses are < n.
+                unsafe {
+                    let vpx = vdupq_n_f64(px_i);
+                    let vpy = vdupq_n_f64(py_i);
+                    let px_ptr = pos_x.as_ptr();
+                    let py_ptr = pos_y.as_ptr();
+                    let apsp_ptr = apsp_row.as_ptr();
+                    let w_ptr = w_row.as_ptr();
+                    while j + 4 <= n {
+                        let dx0 = vsubq_f64(vpx, vld1q_f64(px_ptr.add(j)));
+                        let dy0 = vsubq_f64(vpy, vld1q_f64(py_ptr.add(j)));
+                        let dx1 = vsubq_f64(vpx, vld1q_f64(px_ptr.add(j + 2)));
+                        let dy1 = vsubq_f64(vpy, vld1q_f64(py_ptr.add(j + 2)));
+
+                        let dist0 =
+                            vsqrtq_f64(vaddq_f64(vmulq_f64(dx0, dx0), vmulq_f64(dy0, dy0)));
+                        let dist1 =
+                            vsqrtq_f64(vaddq_f64(vmulq_f64(dx1, dx1), vmulq_f64(dy1, dy1)));
+                        let disp0 = vsubq_f64(dist0, vld1q_f64(apsp_ptr.add(j)));
+                        let disp1 = vsubq_f64(dist1, vld1q_f64(apsp_ptr.add(j + 2)));
+                        let t0 = vmulq_f64(vmulq_f64(vld1q_f64(w_ptr.add(j)), disp0), disp0);
+                        let t1 = vmulq_f64(vmulq_f64(vld1q_f64(w_ptr.add(j + 2)), disp1), disp1);
+                        stress = (((stress + vgetq_lane_f64::<0>(t0)) + vgetq_lane_f64::<1>(t0))
+                            + vgetq_lane_f64::<0>(t1))
+                            + vgetq_lane_f64::<1>(t1);
+                        j += 4;
+                    }
+                    if j + 2 <= n {
+                        let dx0 = vsubq_f64(vpx, vld1q_f64(px_ptr.add(j)));
+                        let dy0 = vsubq_f64(vpy, vld1q_f64(py_ptr.add(j)));
+                        let dist0 =
+                            vsqrtq_f64(vaddq_f64(vmulq_f64(dx0, dx0), vmulq_f64(dy0, dy0)));
+                        let disp0 = vsubq_f64(dist0, vld1q_f64(apsp_ptr.add(j)));
+                        let t0 = vmulq_f64(vmulq_f64(vld1q_f64(w_ptr.add(j)), disp0), disp0);
+                        stress = (stress + vgetq_lane_f64::<0>(t0)) + vgetq_lane_f64::<1>(t0);
+                        j += 2;
+                    }
                 }
-                stress = (((stress + terms[0]) + terms[1]) + terms[2]) + terms[3];
-                j += 4;
             }
+
+            #[cfg(target_arch = "x86_64")]
+            {
+                use std::arch::x86_64::*;
+                // SAFETY: SSE2 is mandatory on x86_64; all pointer accesses are < n.
+                unsafe {
+                    let vpx = _mm_set1_pd(px_i);
+                    let vpy = _mm_set1_pd(py_i);
+                    let px_ptr = pos_x.as_ptr();
+                    let py_ptr = pos_y.as_ptr();
+                    let apsp_ptr = apsp_row.as_ptr();
+                    let w_ptr = w_row.as_ptr();
+                    while j + 2 <= n {
+                        let dx0 = _mm_sub_pd(vpx, _mm_loadu_pd(px_ptr.add(j)));
+                        let dy0 = _mm_sub_pd(vpy, _mm_loadu_pd(py_ptr.add(j)));
+                        let dist0 =
+                            _mm_sqrt_pd(_mm_add_pd(_mm_mul_pd(dx0, dx0), _mm_mul_pd(dy0, dy0)));
+                        let disp0 = _mm_sub_pd(dist0, _mm_loadu_pd(apsp_ptr.add(j)));
+                        let t0 = _mm_mul_pd(_mm_mul_pd(_mm_loadu_pd(w_ptr.add(j)), disp0), disp0);
+                        let mut ta = [0.0f64; 2];
+                        _mm_storeu_pd(ta.as_mut_ptr(), t0);
+                        stress = (stress + ta[0]) + ta[1];
+                        j += 2;
+                    }
+                }
+            }
+
+            #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+            {
+                use std::arch::wasm32::*;
+                // SAFETY: `target_feature = "simd128"` is statically checked; all offsets < n.
+                unsafe {
+                    let vpx = f64x2_splat(px_i);
+                    let vpy = f64x2_splat(py_i);
+                    let px_ptr = pos_x.as_ptr();
+                    let py_ptr = pos_y.as_ptr();
+                    let apsp_ptr = apsp_row.as_ptr();
+                    let w_ptr = w_row.as_ptr();
+                    while j + 4 <= n {
+                        let dx0 = f64x2_sub(vpx, v128_load(px_ptr.add(j) as *const v128));
+                        let dy0 = f64x2_sub(vpy, v128_load(py_ptr.add(j) as *const v128));
+                        let dx1 = f64x2_sub(vpx, v128_load(px_ptr.add(j + 2) as *const v128));
+                        let dy1 = f64x2_sub(vpy, v128_load(py_ptr.add(j + 2) as *const v128));
+
+                        let dist0 = f64x2_sqrt(f64x2_add(f64x2_mul(dx0, dx0), f64x2_mul(dy0, dy0)));
+                        let dist1 = f64x2_sqrt(f64x2_add(f64x2_mul(dx1, dx1), f64x2_mul(dy1, dy1)));
+                        let disp0 = f64x2_sub(dist0, v128_load(apsp_ptr.add(j) as *const v128));
+                        let disp1 = f64x2_sub(dist1, v128_load(apsp_ptr.add(j + 2) as *const v128));
+                        let t0 = f64x2_mul(f64x2_mul(v128_load(w_ptr.add(j) as *const v128), disp0), disp0);
+                        let t1 = f64x2_mul(f64x2_mul(v128_load(w_ptr.add(j + 2) as *const v128), disp1), disp1);
+                        stress = (((stress + f64x2_extract_lane::<0>(t0)) + f64x2_extract_lane::<1>(t0))
+                            + f64x2_extract_lane::<0>(t1))
+                            + f64x2_extract_lane::<1>(t1);
+                        j += 4;
+                    }
+                    if j + 2 <= n {
+                        let dx0 = f64x2_sub(vpx, v128_load(px_ptr.add(j) as *const v128));
+                        let dy0 = f64x2_sub(vpy, v128_load(py_ptr.add(j) as *const v128));
+                        let dist0 = f64x2_sqrt(f64x2_add(f64x2_mul(dx0, dx0), f64x2_mul(dy0, dy0)));
+                        let disp0 = f64x2_sub(dist0, v128_load(apsp_ptr.add(j) as *const v128));
+                        let t0 = f64x2_mul(f64x2_mul(v128_load(w_ptr.add(j) as *const v128), disp0), disp0);
+                        stress = (stress + f64x2_extract_lane::<0>(t0)) + f64x2_extract_lane::<1>(t0);
+                        j += 2;
+                    }
+                }
+            }
+
             while j < n {
                 let dx = px_i - pos_x[j];
                 let dy = py_i - pos_y[j];
@@ -440,32 +537,320 @@ impl StressMajorization {
                     let mut xd = *x_disp;
                     let mut yd = *y_disp;
                     let len = px.len();
-                    let end4 = (len / 4) * 4;
                     let mut j = 0;
-                    while j < end4 {
-                        let mut wb = [0.0f64; 4];
-                        let mut xb = [0.0f64; 4];
-                        let mut yb = [0.0f64; 4];
-                        for lane in 0..4 {
-                            let k = j + lane;
-                            let wij = w[k];
-                            wb[lane] = wij;
-                            let vx = px[k];
-                            let vy = py[k];
-                            let dx = ux - vx;
-                            let dy = uy - vy;
-                            let euc_dist = (dx * dx + dy * dy).sqrt();
-                            let d = apsp[k];
-                            if euc_dist > 0.0 {
-                                xb[lane] = wij * (vx + d * dx / euc_dist);
-                                yb[lane] = wij * (vy + d * dy / euc_dist);
+
+                    #[cfg(target_arch = "aarch64")]
+                    {
+                        use std::arch::aarch64::*;
+                        assert!(py.len() >= len && w.len() >= len && apsp.len() >= len);
+                        // SAFETY: NEON is mandatory on aarch64; all pointer accesses < len.
+                        unsafe {
+                            let vux = vdupq_n_f64(ux);
+                            let vuy = vdupq_n_f64(uy);
+                            let vzero = vdupq_n_f64(0.0);
+                            let vone = vdupq_n_f64(1.0);
+                            let px_ptr = px.as_ptr();
+                            let py_ptr = py.as_ptr();
+                            let w_ptr = w.as_ptr();
+                            let apsp_ptr = apsp.as_ptr();
+
+                            while j + 4 <= len {
+                                let vx0 = vld1q_f64(px_ptr.add(j));
+                                let vy0 = vld1q_f64(py_ptr.add(j));
+                                let vx1 = vld1q_f64(px_ptr.add(j + 2));
+                                let vy1 = vld1q_f64(py_ptr.add(j + 2));
+                                let w0 = vld1q_f64(w_ptr.add(j));
+                                let w1 = vld1q_f64(w_ptr.add(j + 2));
+                                let d0 = vld1q_f64(apsp_ptr.add(j));
+                                let d1 = vld1q_f64(apsp_ptr.add(j + 2));
+
+                                let dx0 = vsubq_f64(vux, vx0);
+                                let dy0 = vsubq_f64(vuy, vy0);
+                                let dx1 = vsubq_f64(vux, vx1);
+                                let dy1 = vsubq_f64(vuy, vy1);
+
+                                let dist0 = vsqrtq_f64(vaddq_f64(
+                                    vmulq_f64(dx0, dx0),
+                                    vmulq_f64(dy0, dy0),
+                                ));
+                                let dist1 = vsqrtq_f64(vaddq_f64(
+                                    vmulq_f64(dx1, dx1),
+                                    vmulq_f64(dy1, dy1),
+                                ));
+                                let pos0 = vcgtq_f64(dist0, vzero);
+                                let pos1 = vcgtq_f64(dist1, vzero);
+                                let sd0 = vbslq_f64(pos0, dist0, vone);
+                                let sd1 = vbslq_f64(pos1, dist1, vone);
+
+                                let xb0 = vbslq_f64(
+                                    pos0,
+                                    vmulq_f64(
+                                        w0,
+                                        vaddq_f64(vx0, vdivq_f64(vmulq_f64(d0, dx0), sd0)),
+                                    ),
+                                    vzero,
+                                );
+                                let yb0 = vbslq_f64(
+                                    pos0,
+                                    vmulq_f64(
+                                        w0,
+                                        vaddq_f64(vy0, vdivq_f64(vmulq_f64(d0, dy0), sd0)),
+                                    ),
+                                    vzero,
+                                );
+                                let xb1 = vbslq_f64(
+                                    pos1,
+                                    vmulq_f64(
+                                        w1,
+                                        vaddq_f64(vx1, vdivq_f64(vmulq_f64(d1, dx1), sd1)),
+                                    ),
+                                    vzero,
+                                );
+                                let yb1 = vbslq_f64(
+                                    pos1,
+                                    vmulq_f64(
+                                        w1,
+                                        vaddq_f64(vy1, vdivq_f64(vmulq_f64(d1, dy1), sd1)),
+                                    ),
+                                    vzero,
+                                );
+
+                                ws = (((ws + vgetq_lane_f64::<0>(w0)) + vgetq_lane_f64::<1>(w0))
+                                    + vgetq_lane_f64::<0>(w1))
+                                    + vgetq_lane_f64::<1>(w1);
+                                xd = (((xd + vgetq_lane_f64::<0>(xb0))
+                                    + vgetq_lane_f64::<1>(xb0))
+                                    + vgetq_lane_f64::<0>(xb1))
+                                    + vgetq_lane_f64::<1>(xb1);
+                                yd = (((yd + vgetq_lane_f64::<0>(yb0))
+                                    + vgetq_lane_f64::<1>(yb0))
+                                    + vgetq_lane_f64::<0>(yb1))
+                                    + vgetq_lane_f64::<1>(yb1);
+                                j += 4;
+                            }
+                            if j + 2 <= len {
+                                let vx0 = vld1q_f64(px_ptr.add(j));
+                                let vy0 = vld1q_f64(py_ptr.add(j));
+                                let w0 = vld1q_f64(w_ptr.add(j));
+                                let d0 = vld1q_f64(apsp_ptr.add(j));
+                                let dx0 = vsubq_f64(vux, vx0);
+                                let dy0 = vsubq_f64(vuy, vy0);
+                                let dist0 = vsqrtq_f64(vaddq_f64(
+                                    vmulq_f64(dx0, dx0),
+                                    vmulq_f64(dy0, dy0),
+                                ));
+                                let pos0 = vcgtq_f64(dist0, vzero);
+                                let sd0 = vbslq_f64(pos0, dist0, vone);
+                                let xb0 = vbslq_f64(
+                                    pos0,
+                                    vmulq_f64(
+                                        w0,
+                                        vaddq_f64(vx0, vdivq_f64(vmulq_f64(d0, dx0), sd0)),
+                                    ),
+                                    vzero,
+                                );
+                                let yb0 = vbslq_f64(
+                                    pos0,
+                                    vmulq_f64(
+                                        w0,
+                                        vaddq_f64(vy0, vdivq_f64(vmulq_f64(d0, dy0), sd0)),
+                                    ),
+                                    vzero,
+                                );
+                                ws = (ws + vgetq_lane_f64::<0>(w0)) + vgetq_lane_f64::<1>(w0);
+                                xd = (xd + vgetq_lane_f64::<0>(xb0)) + vgetq_lane_f64::<1>(xb0);
+                                yd = (yd + vgetq_lane_f64::<0>(yb0)) + vgetq_lane_f64::<1>(yb0);
+                                j += 2;
                             }
                         }
-                        ws = (((ws + wb[0]) + wb[1]) + wb[2]) + wb[3];
-                        xd = (((xd + xb[0]) + xb[1]) + xb[2]) + xb[3];
-                        yd = (((yd + yb[0]) + yb[1]) + yb[2]) + yb[3];
-                        j += 4;
                     }
+
+                    #[cfg(target_arch = "x86_64")]
+                    {
+                        use std::arch::x86_64::*;
+                        assert!(py.len() >= len && w.len() >= len && apsp.len() >= len);
+                        // SAFETY: SSE2 is mandatory on x86_64; all pointer accesses < len.
+                        unsafe {
+                            let vux = _mm_set1_pd(ux);
+                            let vuy = _mm_set1_pd(uy);
+                            let vzero = _mm_setzero_pd();
+                            let vone = _mm_set1_pd(1.0);
+                            let px_ptr = px.as_ptr();
+                            let py_ptr = py.as_ptr();
+                            let w_ptr = w.as_ptr();
+                            let apsp_ptr = apsp.as_ptr();
+                            while j + 2 <= len {
+                                let vx0 = _mm_loadu_pd(px_ptr.add(j));
+                                let vy0 = _mm_loadu_pd(py_ptr.add(j));
+                                let w0 = _mm_loadu_pd(w_ptr.add(j));
+                                let d0 = _mm_loadu_pd(apsp_ptr.add(j));
+                                let dx0 = _mm_sub_pd(vux, vx0);
+                                let dy0 = _mm_sub_pd(vuy, vy0);
+                                let dist0 = _mm_sqrt_pd(_mm_add_pd(
+                                    _mm_mul_pd(dx0, dx0),
+                                    _mm_mul_pd(dy0, dy0),
+                                ));
+                                let pos0 = _mm_cmpgt_pd(dist0, vzero);
+                                let sd0 =
+                                    _mm_or_pd(_mm_and_pd(pos0, dist0), _mm_andnot_pd(pos0, vone));
+                                let xb0 = _mm_and_pd(
+                                    pos0,
+                                    _mm_mul_pd(
+                                        w0,
+                                        _mm_add_pd(vx0, _mm_div_pd(_mm_mul_pd(d0, dx0), sd0)),
+                                    ),
+                                );
+                                let yb0 = _mm_and_pd(
+                                    pos0,
+                                    _mm_mul_pd(
+                                        w0,
+                                        _mm_add_pd(vy0, _mm_div_pd(_mm_mul_pd(d0, dy0), sd0)),
+                                    ),
+                                );
+                                let mut wa = [0.0f64; 2];
+                                let mut xa = [0.0f64; 2];
+                                let mut ya = [0.0f64; 2];
+                                _mm_storeu_pd(wa.as_mut_ptr(), w0);
+                                _mm_storeu_pd(xa.as_mut_ptr(), xb0);
+                                _mm_storeu_pd(ya.as_mut_ptr(), yb0);
+                                ws = (ws + wa[0]) + wa[1];
+                                xd = (xd + xa[0]) + xa[1];
+                                yd = (yd + ya[0]) + ya[1];
+                                j += 2;
+                            }
+                        }
+                    }
+
+                    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+                    {
+                        use std::arch::wasm32::*;
+                        assert!(py.len() >= len && w.len() >= len && apsp.len() >= len);
+                        // SAFETY: `target_feature = "simd128"` is statically checked; offsets < len.
+                        unsafe {
+                            let vux = f64x2_splat(ux);
+                            let vuy = f64x2_splat(uy);
+                            let vzero = f64x2_splat(0.0);
+                            let vone = f64x2_splat(1.0);
+                            let px_ptr = px.as_ptr();
+                            let py_ptr = py.as_ptr();
+                            let w_ptr = w.as_ptr();
+                            let apsp_ptr = apsp.as_ptr();
+
+                            while j + 4 <= len {
+                                let vx0 = v128_load(px_ptr.add(j) as *const v128);
+                                let vy0 = v128_load(py_ptr.add(j) as *const v128);
+                                let vx1 = v128_load(px_ptr.add(j + 2) as *const v128);
+                                let vy1 = v128_load(py_ptr.add(j + 2) as *const v128);
+                                let w0 = v128_load(w_ptr.add(j) as *const v128);
+                                let w1 = v128_load(w_ptr.add(j + 2) as *const v128);
+                                let d0 = v128_load(apsp_ptr.add(j) as *const v128);
+                                let d1 = v128_load(apsp_ptr.add(j + 2) as *const v128);
+
+                                let dx0 = f64x2_sub(vux, vx0);
+                                let dy0 = f64x2_sub(vuy, vy0);
+                                let dx1 = f64x2_sub(vux, vx1);
+                                let dy1 = f64x2_sub(vuy, vy1);
+
+                                let dist0 = f64x2_sqrt(f64x2_add(
+                                    f64x2_mul(dx0, dx0),
+                                    f64x2_mul(dy0, dy0),
+                                ));
+                                let dist1 = f64x2_sqrt(f64x2_add(
+                                    f64x2_mul(dx1, dx1),
+                                    f64x2_mul(dy1, dy1),
+                                ));
+                                let pos0 = f64x2_gt(dist0, vzero);
+                                let pos1 = f64x2_gt(dist1, vzero);
+                                let sd0 = v128_bitselect(dist0, vone, pos0);
+                                let sd1 = v128_bitselect(dist1, vone, pos1);
+
+                                let xb0 = v128_bitselect(
+                                    f64x2_mul(
+                                        w0,
+                                        f64x2_add(vx0, f64x2_div(f64x2_mul(d0, dx0), sd0)),
+                                    ),
+                                    vzero,
+                                    pos0,
+                                );
+                                let yb0 = v128_bitselect(
+                                    f64x2_mul(
+                                        w0,
+                                        f64x2_add(vy0, f64x2_div(f64x2_mul(d0, dy0), sd0)),
+                                    ),
+                                    vzero,
+                                    pos0,
+                                );
+                                let xb1 = v128_bitselect(
+                                    f64x2_mul(
+                                        w1,
+                                        f64x2_add(vx1, f64x2_div(f64x2_mul(d1, dx1), sd1)),
+                                    ),
+                                    vzero,
+                                    pos1,
+                                );
+                                let yb1 = v128_bitselect(
+                                    f64x2_mul(
+                                        w1,
+                                        f64x2_add(vy1, f64x2_div(f64x2_mul(d1, dy1), sd1)),
+                                    ),
+                                    vzero,
+                                    pos1,
+                                );
+
+                                ws = (((ws + f64x2_extract_lane::<0>(w0))
+                                    + f64x2_extract_lane::<1>(w0))
+                                    + f64x2_extract_lane::<0>(w1))
+                                    + f64x2_extract_lane::<1>(w1);
+                                xd = (((xd + f64x2_extract_lane::<0>(xb0))
+                                    + f64x2_extract_lane::<1>(xb0))
+                                    + f64x2_extract_lane::<0>(xb1))
+                                    + f64x2_extract_lane::<1>(xb1);
+                                yd = (((yd + f64x2_extract_lane::<0>(yb0))
+                                    + f64x2_extract_lane::<1>(yb0))
+                                    + f64x2_extract_lane::<0>(yb1))
+                                    + f64x2_extract_lane::<1>(yb1);
+                                j += 4;
+                            }
+                            if j + 2 <= len {
+                                let vx0 = v128_load(px_ptr.add(j) as *const v128);
+                                let vy0 = v128_load(py_ptr.add(j) as *const v128);
+                                let w0 = v128_load(w_ptr.add(j) as *const v128);
+                                let d0 = v128_load(apsp_ptr.add(j) as *const v128);
+                                let dx0 = f64x2_sub(vux, vx0);
+                                let dy0 = f64x2_sub(vuy, vy0);
+                                let dist0 = f64x2_sqrt(f64x2_add(
+                                    f64x2_mul(dx0, dx0),
+                                    f64x2_mul(dy0, dy0),
+                                ));
+                                let pos0 = f64x2_gt(dist0, vzero);
+                                let sd0 = v128_bitselect(dist0, vone, pos0);
+                                let xb0 = v128_bitselect(
+                                    f64x2_mul(
+                                        w0,
+                                        f64x2_add(vx0, f64x2_div(f64x2_mul(d0, dx0), sd0)),
+                                    ),
+                                    vzero,
+                                    pos0,
+                                );
+                                let yb0 = v128_bitselect(
+                                    f64x2_mul(
+                                        w0,
+                                        f64x2_add(vy0, f64x2_div(f64x2_mul(d0, dy0), sd0)),
+                                    ),
+                                    vzero,
+                                    pos0,
+                                );
+                                ws = (ws + f64x2_extract_lane::<0>(w0))
+                                    + f64x2_extract_lane::<1>(w0);
+                                xd = (xd + f64x2_extract_lane::<0>(xb0))
+                                    + f64x2_extract_lane::<1>(xb0);
+                                yd = (yd + f64x2_extract_lane::<0>(yb0))
+                                    + f64x2_extract_lane::<1>(yb0);
+                                j += 2;
+                            }
+                        }
+                    }
+
                     while j < len {
                         let wij = w[j];
                         ws += wij;

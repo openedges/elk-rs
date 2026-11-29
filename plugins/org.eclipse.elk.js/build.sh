@@ -15,8 +15,8 @@ mkdir -p "$DIST_DIR/wasm" "$DIST_DIR/wasm-node"
 # 1. WASM build
 echo "--- Building WASM ---"
 if command -v wasm-pack &> /dev/null; then
-  (cd "$WASM_DIR" && wasm-pack build --target web --out-dir "$DIST_DIR/wasm" --release)
-  (cd "$WASM_DIR" && wasm-pack build --target nodejs --out-dir "$DIST_DIR/wasm-node" --release)
+  (cd "$WASM_DIR" && RUSTFLAGS="-C target-feature=+simd128" wasm-pack build --target web --out-dir "$DIST_DIR/wasm" --release)
+  (cd "$WASM_DIR" && RUSTFLAGS="-C target-feature=+simd128" wasm-pack build --target nodejs --out-dir "$DIST_DIR/wasm-node" --release)
   # wasm-pack generates .gitignore (containing "*") and package.json in the output dir.
   # Remove them so npm pack can include the WASM files.
   rm -f "$DIST_DIR/wasm/.gitignore" "$DIST_DIR/wasm/package.json"

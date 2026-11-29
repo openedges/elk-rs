@@ -1,11 +1,10 @@
 use std::any::Any;
 use std::cell::RefCell;
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use org_eclipse_elk_core::org::eclipse::elk::core::util::elk_trace::ElkTrace;
 
 use serde_json::{Map, Value};
@@ -24,7 +23,7 @@ use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::{
 use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ElkGraphUtil;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::{
     ElkConnectableShapeRef, ElkEdge, ElkEdgeRef, ElkEdgeSection, ElkEdgeSectionRef,
-    ElkGraphArenaSync, ElkGraphElementRef, ElkLabelRef, ElkNodeRef, ElkPortRef,
+    ElkGraphElementRef, ElkLabelRef, ElkNodeRef, ElkPortRef,
 };
 
 use super::json_adapter::{JsonAdapter, JsonId};
@@ -103,18 +102,94 @@ struct CachedOption {
     metadata: Option<LayoutOptionData>,
     // Only parse_value's immutable built-in scalar types share values. Object,
     // enum and enum-set parsers continue to run separately for every element.
-    scalars: HashMap<String, Option<Arc<dyn Any + Send + Sync>>>,
+    scalars: FxHashMap<String, Option<Arc<dyn Any + Send + Sync>>>,
+}
+
+/// Split string/int ID map so lookups from `Value::String` never clone strings.
+struct IdMap<V> {
+    strings: FxHashMap<String, V>,
+    ints: FxHashMap<i64, V>,
+}
+
+impl<V> Default for IdMap<V> {
+    fn default() -> Self {
+        Self {
+            strings: FxHashMap::default(),
+            ints: FxHashMap::default(),
+        }
+    }
+}
+
+impl<V> IdMap<V> {
+    #[inline]
+    fn insert(&mut self, id: JsonId, value: V) {
+        match id {
+            JsonId::String(s) => {
+                self.strings.insert(s, value);
+            }
+            JsonId::Int(i) => {
+                self.ints.insert(i, value);
+            }
+        }
+    }
+
+    #[inline]
+    fn get(&self, id: &JsonId) -> Option<&V> {
+        match id {
+            JsonId::String(s) => self.strings.get(s.as_str()),
+            JsonId::Int(i) => self.ints.get(i),
+        }
+    }
+
+    #[inline]
+    fn get_str(&self, s: &str) -> Option<&V> {
+        self.strings.get(s)
+    }
+
+    #[inline]
+    fn get_value(&self, value: &Value) -> JsonResult<Option<&V>> {
+        if let Value::String(s) = value {
+            return Ok(self.strings.get(s.as_str()));
+        }
+        let id = JsonAdapter::as_id(value)?;
+        Ok(self.get(&id))
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.strings.clear();
+        self.ints.clear();
+    }
+
+    #[inline]
+    fn reserve_strings(&mut self, additional: usize) {
+        self.strings.reserve(additional);
+    }
+
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.strings.is_empty() && self.ints.is_empty()
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.strings.len() + self.ints.len()
+    }
+
+    fn values(&self) -> impl Iterator<Item = &V> {
+        self.strings.values().chain(self.ints.values())
+    }
 }
 
 #[derive(Default)]
 pub struct JsonImporter {
     // Cleared before every transform; entries never depend on a document.
-    option_data: RefCell<HashMap<String, CachedOption>>,
+    option_data: RefCell<FxHashMap<String, CachedOption>>,
     defaults: Option<Rc<GlobalOptions>>,
-    node_id_map: FxHashMap<JsonId, ElkNodeRef>,
-    port_id_map: FxHashMap<JsonId, ElkPortRef>,
-    edge_id_map: FxHashMap<JsonId, ElkEdgeRef>,
-    edge_section_id_map: FxHashMap<JsonId, ElkEdgeSectionRef>,
+    node_id_map: IdMap<ElkNodeRef>,
+    port_id_map: IdMap<ElkPortRef>,
+    edge_id_map: IdMap<ElkEdgeRef>,
+    edge_section_id_map: IdMap<ElkEdgeSectionRef>,
     node_ptr_map: FxHashMap<usize, JsonPath>,
     port_ptr_map: FxHashMap<usize, JsonPath>,
     edge_ptr_map: FxHashMap<usize, JsonPath>,
@@ -125,8 +200,8 @@ pub struct JsonImporter {
     edge_ids_by_key: FxHashMap<usize, JsonId>,
     edge_section_ids_by_key: FxHashMap<usize, JsonId>,
     edge_original_parent: FxHashMap<usize, ElkNodeRef>,
-    global_x_map: FxHashMap<usize, f64>,
-    global_y_map: FxHashMap<usize, f64>,
+    global_x_map: RefCell<FxHashMap<usize, f64>>,
+    global_y_map: RefCell<FxHashMap<usize, f64>>,
     shape_coords_map: FxHashMap<usize, ShapeCoords>,
     edge_coords_map: FxHashMap<usize, EdgeCoords>,
     inside_self_loop_node_x_delta: FxHashMap<usize, f64>,
@@ -137,7 +212,6 @@ pub struct JsonImporter {
     vertical_compacted_parent_keys: Vec<usize>,
     root_include_children_hint: bool,
     input_model: Option<Rc<RefCell<Value>>>,
-    arena_sync: Option<ElkGraphArenaSync>,
 }
 
 impl JsonImporter {
@@ -188,9 +262,9 @@ impl JsonImporter {
     /// node_id_map: transfer's compacted-parent lookup still needs its nodes.
     pub(crate) fn release_import_scratch(&mut self) {
         self.option_data = RefCell::default();
-        self.port_id_map = FxHashMap::default();
-        self.edge_id_map = FxHashMap::default();
-        self.edge_section_id_map = FxHashMap::default();
+        self.port_id_map = IdMap::default();
+        self.edge_id_map = IdMap::default();
+        self.edge_section_id_map = IdMap::default();
     }
 
     pub fn input_model(&self) -> Option<Rc<RefCell<Value>>> {
@@ -219,8 +293,10 @@ impl JsonImporter {
                 .map(|value| value.eq_ignore_ascii_case("INCLUDE_CHILDREN"))
                 .unwrap_or(false)
         };
-        // Build arena from post-layout ElkGraph for lock-free position reads (D-2.2).
-        self.arena_sync = Some(ElkGraphArenaSync::from_root(graph));
+        self.global_x_map.borrow_mut().clear();
+        self.global_y_map.borrow_mut().clear();
+        self.shape_coords_map.clear();
+        self.edge_coords_map.clear();
 
         let mut root = model.borrow_mut();
 
@@ -248,8 +324,8 @@ impl JsonImporter {
         self.edge_ids_by_key.clear();
         self.edge_section_ids_by_key.clear();
         self.edge_original_parent.clear();
-        self.global_x_map.clear();
-        self.global_y_map.clear();
+        self.global_x_map.get_mut().clear();
+        self.global_y_map.get_mut().clear();
         self.shape_coords_map.clear();
         self.edge_coords_map.clear();
         self.inside_self_loop_node_x_delta.clear();
@@ -268,6 +344,12 @@ impl JsonImporter {
         path: &JsonPath,
     ) -> JsonResult<()> {
         if let Some(children) = JsonAdapter::opt_json_array(json_node, "children") {
+            let count = children.len();
+            if count > 0 {
+                self.node_id_map.reserve_strings(count);
+                self.node_ids_by_key.reserve(count);
+                self.node_ptr_map.reserve(count);
+            }
             for (index, child_value) in children.iter().enumerate() {
                 if let Some(child_obj) = child_value.as_object() {
                     let child_path = path.with_step(PathStep::Children(index));
@@ -285,21 +367,21 @@ impl JsonImporter {
         parent: Option<ElkNodeRef>,
     ) -> JsonResult<ElkNodeRef> {
         let node = ElkGraphUtil::create_node(parent);
-        self.register_node(&node, json_node, path.clone())?;
+        let identifier = self.register_node(&node, json_node, path.clone())?;
 
-        if let Some(identifier) = JsonAdapter::id_save(json_node)? {
-            node.borrow_mut()
-                .connectable()
-                .shape()
-                .graph_element()
-                .set_identifier(Some(identifier));
+        {
+            let mut node_mut = node.borrow_mut();
+            let shape = node_mut.connectable().shape();
+            if let Some(identifier) = identifier {
+                shape.graph_element().set_identifier(Some(identifier));
+            }
+            {
+                let props = shape.graph_element().properties_mut();
+                self.transform_properties(json_node, props)?;
+                self.transform_individual_spacings(json_node, props)?;
+            }
+            self.transform_shape_layout(json_node, shape)?;
         }
-
-        with_node_properties_mut(&node, |props| self.transform_properties(json_node, props))?;
-        with_node_properties_mut(&node, |props| {
-            self.transform_individual_spacings(json_node, props)
-        })?;
-        self.transform_shape_layout(json_node, node.borrow_mut().connectable().shape())?;
         self.transform_ports(json_node, &node, path)?;
         self.transform_labels(json_node, ElkGraphElementRef::Node(node.clone()), path)?;
         self.transform_child_nodes(json_node, &node, path)?;
@@ -308,12 +390,18 @@ impl JsonImporter {
     }
 
     fn transform_edges(&mut self, json_obj: &Map<String, Value>) -> JsonResult<()> {
-        let node_id = JsonAdapter::get_id(json_obj)?;
-        let node = self.node_id_map.get(&node_id).cloned().ok_or_else(|| {
-            JsonImportError::from(JsonImportException::new(
-                "Unable to find elk node for json object. Panic!",
-            ))
+        let id_value = json_obj.get("id").ok_or_else(|| {
+            JsonImportError::from(JsonImportException::new("Every element must have an id."))
         })?;
+        let node = self
+            .node_id_map
+            .get_value(id_value)?
+            .cloned()
+            .ok_or_else(|| {
+                JsonImportError::from(JsonImportException::new(
+                    "Unable to find elk node for json object. Panic!",
+                ))
+            })?;
         let node_path = self
             .node_ptr_map
             .get(&node_key(&node))
@@ -321,19 +409,24 @@ impl JsonImporter {
             .unwrap_or_default();
 
         if let Some(edges) = JsonAdapter::opt_json_array(json_obj, "edges") {
+            let count = edges.len();
+            if count > 0 {
+                self.edge_id_map.reserve_strings(count);
+                self.edge_ids_by_key.reserve(count);
+                self.edge_ptr_map.reserve(count);
+                self.edge_original_parent.reserve(count);
+            }
             for (index, edge_value) in edges.iter().enumerate() {
                 if let Some(edge_obj) = edge_value.as_object() {
                     let edge_path = node_path.with_step(PathStep::Edges(index));
-                    if JsonAdapter::has_key(edge_obj, "sources")
+                    let edge = if JsonAdapter::has_key(edge_obj, "sources")
                         || JsonAdapter::has_key(edge_obj, "targets")
                     {
-                        self.transform_edge(edge_obj, &node, &edge_path)?;
+                        self.transform_edge(edge_obj, &node, &edge_path)?
                     } else {
-                        self.transform_primitive_edge(edge_obj, &node, &edge_path)?;
-                    }
-                    if let Some(edge) = self.edge_id_map.get(&JsonAdapter::get_id(edge_obj)?) {
-                        ElkGraphUtil::update_containment(edge);
-                    }
+                        self.transform_primitive_edge(edge_obj, &node, &edge_path)?
+                    };
+                    ElkGraphUtil::update_containment(&edge);
                 }
             }
         }
@@ -354,24 +447,26 @@ impl JsonImporter {
         json_edge: &Map<String, Value>,
         parent: &ElkNodeRef,
         path: &JsonPath,
-    ) -> JsonResult<()> {
+    ) -> JsonResult<ElkEdgeRef> {
         let edge = ElkGraphUtil::create_edge(Some(parent.clone()));
-        self.register_edge(&edge, json_edge, path.clone())?;
+        let identifier = self.register_edge(&edge, json_edge, path.clone())?;
 
-        if let Some(identifier) = JsonAdapter::id_save(json_edge)? {
+        if let Some(identifier) = identifier {
             edge.borrow_mut().element().set_identifier(Some(identifier));
         }
 
         let source_id_value = json_edge
             .get("source")
             .ok_or_else(|| JsonImportException::new("An edge must have a source node."))?;
-        let source_id = JsonAdapter::as_id(source_id_value)?;
-        let source_node = self.node_id_map.get(&source_id).cloned().ok_or_else(|| {
-            JsonImportError::from(JsonImportException::new("An edge must have a source node."))
-        })?;
+        let source_node = self
+            .node_id_map
+            .get_value(source_id_value)?
+            .cloned()
+            .ok_or_else(|| {
+                JsonImportError::from(JsonImportException::new("An edge must have a source node."))
+            })?;
         let source_port = if let Some(port_value) = json_edge.get("sourcePort") {
-            let port_id = JsonAdapter::as_id(port_value)?;
-            self.port_id_map.get(&port_id).cloned()
+            self.port_id_map.get_value(port_value)?.cloned()
         } else {
             None
         };
@@ -395,13 +490,15 @@ impl JsonImporter {
         let target_id_value = json_edge
             .get("target")
             .ok_or_else(|| JsonImportException::new("An edge must have a target node."))?;
-        let target_id = JsonAdapter::as_id(target_id_value)?;
-        let target_node = self.node_id_map.get(&target_id).cloned().ok_or_else(|| {
-            JsonImportError::from(JsonImportException::new("An edge must have a target node."))
-        })?;
+        let target_node = self
+            .node_id_map
+            .get_value(target_id_value)?
+            .cloned()
+            .ok_or_else(|| {
+                JsonImportError::from(JsonImportException::new("An edge must have a target node."))
+            })?;
         let target_port = if let Some(port_value) = json_edge.get("targetPort") {
-            let port_id = JsonAdapter::as_id(port_value)?;
-            self.port_id_map.get(&port_id).cloned()
+            self.port_id_map.get_value(port_value)?.cloned()
         } else {
             None
         };
@@ -432,7 +529,7 @@ impl JsonImporter {
         self.transform_primitive_edge_layout(json_edge, &edge)?;
         self.transform_labels(json_edge, ElkGraphElementRef::Edge(edge.clone()), path)?;
 
-        Ok(())
+        Ok(edge)
     }
 
     fn transform_primitive_edge_layout(
@@ -489,41 +586,41 @@ impl JsonImporter {
         json_edge: &Map<String, Value>,
         parent: &ElkNodeRef,
         path: &JsonPath,
-    ) -> JsonResult<()> {
+    ) -> JsonResult<ElkEdgeRef> {
         let edge = ElkGraphUtil::create_edge(Some(parent.clone()));
-        self.register_edge(&edge, json_edge, path.clone())?;
+        let identifier = self.register_edge(&edge, json_edge, path.clone())?;
 
-        if let Some(identifier) = JsonAdapter::id_save(json_edge)? {
+        if let Some(identifier) = identifier {
             edge.borrow_mut().element().set_identifier(Some(identifier));
         }
 
         if let Some(sources) = JsonAdapter::opt_json_array(json_edge, "sources") {
             for source_value in sources {
-                let source_id = JsonAdapter::as_id(source_value)?;
-                let shape = self.shape_by_id(&source_id)?;
+                let shape = self.shape_by_value(source_value)?;
                 ElkEdge::add_source(&edge, shape);
             }
         }
 
         if let Some(targets) = JsonAdapter::opt_json_array(json_edge, "targets") {
             for target_value in targets {
-                let target_id = JsonAdapter::as_id(target_value)?;
-                let shape = self.shape_by_id(&target_id)?;
+                let shape = self.shape_by_value(target_value)?;
                 ElkEdge::add_target(&edge, shape);
             }
         }
 
-        if edge.borrow().sources_ro().is_empty() || edge.borrow().targets_ro().is_empty() {
-            return Err(JsonImportError::from(JsonImportException::new(
-                "An edge must have at least one source and one target.",
-            )));
+        {
+            let mut edge_mut = edge.borrow_mut();
+            if edge_mut.sources_ro().is_empty() || edge_mut.targets_ro().is_empty() {
+                return Err(JsonImportError::from(JsonImportException::new(
+                    "An edge must have at least one source and one target.",
+                )));
+            }
+            self.transform_properties(json_edge, edge_mut.element().properties_mut())?;
         }
-
-        with_edge_properties_mut(&edge, |props| self.transform_properties(json_edge, props))?;
         self.transform_edge_sections(json_edge, &edge, path)?;
         self.transform_labels(json_edge, ElkGraphElementRef::Edge(edge.clone()), path)?;
 
-        Ok(())
+        Ok(edge)
     }
 
     fn transform_edge_sections(
@@ -766,7 +863,7 @@ impl JsonImporter {
                 id.to_owned(),
                 CachedOption {
                     metadata: LayoutMetaDataService::get_instance().get_option_data_by_suffix(id),
-                    scalars: HashMap::new(),
+                    scalars: FxHashMap::default(),
                 },
             );
         }
@@ -852,18 +949,17 @@ impl JsonImporter {
         path: &JsonPath,
     ) -> JsonResult<()> {
         let port = ElkGraphUtil::create_port(Some(parent.clone()));
-        self.register_port(&port, json_port, path.clone())?;
+        let identifier = self.register_port(&port, json_port, path.clone())?;
 
-        if let Some(identifier) = JsonAdapter::id_save(json_port)? {
-            port.borrow_mut()
-                .connectable()
-                .shape()
-                .graph_element()
-                .set_identifier(Some(identifier));
+        {
+            let mut port_mut = port.borrow_mut();
+            let shape = port_mut.connectable().shape();
+            if let Some(identifier) = identifier {
+                shape.graph_element().set_identifier(Some(identifier));
+            }
+            self.transform_properties(json_port, shape.graph_element().properties_mut())?;
+            self.transform_shape_layout(json_port, shape)?;
         }
-
-        with_port_properties_mut(&port, |props| self.transform_properties(json_port, props))?;
-        self.transform_shape_layout(json_port, port.borrow_mut().connectable().shape())?;
         self.transform_labels(json_port, ElkGraphElementRef::Port(port.clone()), path)?;
         Ok(())
     }
@@ -888,6 +984,22 @@ impl JsonImporter {
         Ok(())
     }
 
+    fn shape_by_value(&self, value: &Value) -> JsonResult<ElkConnectableShapeRef> {
+        if let Value::String(text) = value {
+            if let Some(node) = self.node_id_map.get_str(text.as_str()) {
+                return Ok(ElkConnectableShapeRef::Node(node.clone()));
+            }
+            if let Some(port) = self.port_id_map.get_str(text.as_str()) {
+                return Ok(ElkConnectableShapeRef::Port(port.clone()));
+            }
+            return Err(JsonImportError::from(JsonImportException::new(format!(
+                "Referenced shape does not exist: {text}"
+            ))));
+        }
+        let id = JsonAdapter::as_id(value)?;
+        self.shape_by_id(&id)
+    }
+
     fn shape_by_id(&self, id: &JsonId) -> JsonResult<ElkConnectableShapeRef> {
         if let Some(node) = self.node_id_map.get(id) {
             return Ok(ElkConnectableShapeRef::Node(node.clone()));
@@ -906,13 +1018,17 @@ impl JsonImporter {
         node: &ElkNodeRef,
         json_obj: &Map<String, Value>,
         path: JsonPath,
-    ) -> JsonResult<()> {
+    ) -> JsonResult<Option<String>> {
         let id = JsonAdapter::get_id(json_obj)?;
+        let identifier = match &id {
+            JsonId::String(s) => Some(s.clone()),
+            JsonId::Int(_) => JsonAdapter::id_save(json_obj)?,
+        };
         let key = node_key(node);
         self.node_id_map.insert(id.clone(), node.clone());
         self.node_ids_by_key.insert(key, id);
         self.node_ptr_map.insert(key, path);
-        Ok(())
+        Ok(identifier)
     }
 
     fn register_port(
@@ -920,13 +1036,17 @@ impl JsonImporter {
         port: &ElkPortRef,
         json_obj: &Map<String, Value>,
         path: JsonPath,
-    ) -> JsonResult<()> {
+    ) -> JsonResult<Option<String>> {
         let id = JsonAdapter::get_id(json_obj)?;
+        let identifier = match &id {
+            JsonId::String(s) => Some(s.clone()),
+            JsonId::Int(_) => JsonAdapter::id_save(json_obj)?,
+        };
         let key = port_key(port);
         self.port_id_map.insert(id.clone(), port.clone());
         self.port_ids_by_key.insert(key, id);
         self.port_ptr_map.insert(key, path);
-        Ok(())
+        Ok(identifier)
     }
 
     fn register_edge(
@@ -934,8 +1054,12 @@ impl JsonImporter {
         edge: &ElkEdgeRef,
         json_obj: &Map<String, Value>,
         path: JsonPath,
-    ) -> JsonResult<()> {
+    ) -> JsonResult<Option<String>> {
         let id = JsonAdapter::get_id(json_obj)?;
+        let identifier = match &id {
+            JsonId::String(s) => Some(s.clone()),
+            JsonId::Int(_) => JsonAdapter::id_save(json_obj)?,
+        };
         let key = edge_key(edge);
         self.edge_id_map.insert(id.clone(), edge.clone());
         self.edge_ids_by_key.insert(key, id);
@@ -943,7 +1067,7 @@ impl JsonImporter {
         if let Some(parent) = edge.borrow().containing_node() {
             self.edge_original_parent.insert(key, parent);
         }
-        Ok(())
+        Ok(identifier)
     }
 
     fn register_edge_section(
@@ -960,80 +1084,6 @@ impl JsonImporter {
         Ok(())
     }
 
-    // ── Arena-aware graph traversal helpers ──
-
-    fn arena_node_children(&self, node: &ElkNodeRef) -> Vec<ElkNodeRef> {
-        if let Some(ref sync) = self.arena_sync {
-            if let Some(nid) = sync.node_id(node) {
-                return sync.arena().node_children[nid.idx()]
-                    .iter()
-                    .map(|&cid| sync.node_ref(cid).clone())
-                    .collect();
-            }
-        }
-        node_children(node)
-    }
-
-    fn arena_node_ports(&self, node: &ElkNodeRef) -> Vec<ElkPortRef> {
-        if let Some(ref sync) = self.arena_sync {
-            if let Some(nid) = sync.node_id(node) {
-                return sync.arena().node_ports[nid.idx()]
-                    .iter()
-                    .map(|&pid| sync.port_ref(pid).clone())
-                    .collect();
-            }
-        }
-        node_ports(node)
-    }
-
-    fn arena_node_labels(&self, node: &ElkNodeRef) -> Vec<ElkLabelRef> {
-        if let Some(ref sync) = self.arena_sync {
-            if let Some(nid) = sync.node_id(node) {
-                return sync.arena().node_labels[nid.idx()]
-                    .iter()
-                    .map(|&lid| sync.label_ref(lid).clone())
-                    .collect();
-            }
-        }
-        node_labels(node)
-    }
-
-    fn arena_node_edges(&self, node: &ElkNodeRef) -> Vec<ElkEdgeRef> {
-        if let Some(ref sync) = self.arena_sync {
-            if let Some(nid) = sync.node_id(node) {
-                return sync.arena().node_contained_edges[nid.idx()]
-                    .iter()
-                    .map(|&eid| sync.edge_ref(eid).clone())
-                    .collect();
-            }
-        }
-        node_edges(node)
-    }
-
-    fn arena_port_labels(&self, port: &ElkPortRef) -> Vec<ElkLabelRef> {
-        if let Some(ref sync) = self.arena_sync {
-            if let Some(pid) = sync.port_id(port) {
-                return sync.arena().port_labels[pid.idx()]
-                    .iter()
-                    .map(|&lid| sync.label_ref(lid).clone())
-                    .collect();
-            }
-        }
-        port_labels(port)
-    }
-
-    fn arena_edge_labels(&self, edge: &ElkEdgeRef) -> Vec<ElkLabelRef> {
-        if let Some(ref sync) = self.arena_sync {
-            if let Some(eid) = sync.edge_id(edge) {
-                return sync.arena().edge_labels[eid.idx()]
-                    .iter()
-                    .map(|&lid| sync.label_ref(lid).clone())
-                    .collect();
-            }
-        }
-        edge_labels(edge)
-    }
-
     fn transfer_nodes_and_ports(
         &mut self,
         root: &ElkNodeRef,
@@ -1042,12 +1092,24 @@ impl JsonImporter {
         let mut stack = vec![root.clone()];
         while let Some(node) = stack.pop() {
             self.transfer_layout_node(&node, json_root)?;
-            for port in self.arena_node_ports(&node) {
+            let (ports, children) = {
+                let mut n = node.borrow_mut();
+                let ports = if n.ports().is_empty() {
+                    Vec::new()
+                } else {
+                    n.ports().iter().cloned().collect()
+                };
+                let children = if n.children().is_empty() {
+                    Vec::new()
+                } else {
+                    n.children().iter().cloned().collect()
+                };
+                (ports, children)
+            };
+            for port in ports {
                 self.transfer_layout_port(&port, json_root)?;
             }
-            for child in self.arena_node_children(&node) {
-                stack.push(child);
-            }
+            stack.extend(children);
         }
         Ok(())
     }
@@ -1059,67 +1121,117 @@ impl JsonImporter {
     ) -> JsonResult<()> {
         let mut stack = vec![root.clone()];
         while let Some(node) = stack.pop() {
-            for label in self.arena_node_labels(&node) {
+            let (labels, ports, edges, children) = {
+                let mut n = node.borrow_mut();
+                let labels = {
+                    let list = n.connectable().shape().graph_element().labels();
+                    if list.is_empty() {
+                        Vec::new()
+                    } else {
+                        list.iter().cloned().collect()
+                    }
+                };
+                let ports = if n.ports().is_empty() {
+                    Vec::new()
+                } else {
+                    n.ports().iter().cloned().collect()
+                };
+                let edges = if n.contained_edges().is_empty() {
+                    Vec::new()
+                } else {
+                    n.contained_edges().iter().cloned().collect()
+                };
+                let children = if n.children().is_empty() {
+                    Vec::new()
+                } else {
+                    n.children().iter().cloned().collect()
+                };
+                (labels, ports, edges, children)
+            };
+            for label in labels {
                 self.transfer_layout_label(&label, json_root)?;
             }
-            for port in self.arena_node_ports(&node) {
-                for label in self.arena_port_labels(&port) {
+            for port in ports {
+                let port_labels: Vec<ElkLabelRef> = {
+                    let mut p = port.borrow_mut();
+                    let list = p.connectable().shape().graph_element().labels();
+                    if list.is_empty() {
+                        Vec::new()
+                    } else {
+                        list.iter().cloned().collect()
+                    }
+                };
+                for label in port_labels {
                     self.transfer_layout_label(&label, json_root)?;
                 }
             }
-            for edge in self.arena_node_edges(&node) {
+            for edge in edges {
                 self.transfer_layout_edge(&edge, json_root)?;
-                for label in self.arena_edge_labels(&edge) {
+                let edge_labels: Vec<ElkLabelRef> = {
+                    let mut e = edge.borrow_mut();
+                    let list = e.element().labels();
+                    if list.is_empty() {
+                        Vec::new()
+                    } else {
+                        list.iter().cloned().collect()
+                    }
+                };
+                for label in edge_labels {
                     self.transfer_layout_label(&label, json_root)?;
                 }
             }
-            for child in self.arena_node_children(&node) {
-                stack.push(child);
-            }
+            stack.extend(children);
         }
         Ok(())
     }
 
     fn transfer_layout_node(&mut self, node: &ElkNodeRef, json_root: &mut Value) -> JsonResult<()> {
+        let nkey = node_key(node);
         let path = self
             .node_ptr_map
-            .get(&node_key(node))
+            .get(&nkey)
             .ok_or_else(|| JsonImportException::new("Node did not exist in input."))?
             .clone();
         let json_obj = json_object_mut(json_root, &path)?;
-        self.record_global_coords_node(node);
-        let elem = ElkGraphElementRef::Node(node.clone());
-        let parent = self.json_parent(&elem);
-        self.record_coordinate_modes_with_parent(&elem, parent.as_ref());
-        // Arena path: read positions from SoA arrays (no borrow_mut needed)
-        let (node_width, node_height) = if let Some(ref sync) = self.arena_sync {
-            if let Some(nid) = sync.node_id(node) {
-                let a = sync.arena();
-                let w = a.node_width[nid.idx()];
-                let h = a.node_height[nid.idx()];
-                self.transfer_xywh_to_json(
-                    a.node_x[nid.idx()],
-                    a.node_y[nid.idx()],
-                    w,
-                    h,
-                    json_obj,
-                    parent.as_ref(),
-                );
-                (w, h)
-            } else {
-                let mut node_mut = node.borrow_mut();
-                let shape = node_mut.connectable().shape();
-                let (w, h) = (shape.width(), shape.height());
-                self.transfer_shape_layout_to_json(shape, json_obj, parent.as_ref());
-                (w, h)
-            }
-        } else {
+
+        let (nx, ny, node_width, node_height, shape_opt, edge_opt, parent_opt) = {
             let mut node_mut = node.borrow_mut();
+            let parent = if !self.shape_coords_map.is_empty() || !self.edge_coords_map.is_empty() {
+                node_mut.parent().map(ElkGraphElementRef::Node)
+            } else {
+                None
+            };
             let shape = node_mut.connectable().shape();
-            let (w, h) = (shape.width(), shape.height());
-            self.transfer_shape_layout_to_json(shape, json_obj, parent.as_ref());
-            (w, h)
+            let x = shape.x();
+            let y = shape.y();
+            let w = shape.width();
+            let h = shape.height();
+            let props = shape.graph_element().properties();
+            let (s_opt, e_opt) = if props.get_all_properties().is_empty() {
+                (None, None)
+            } else {
+                (
+                    resolve_property_optional(props, CoreOptions::JSON_SHAPE_COORDS),
+                    resolve_property_optional(props, CoreOptions::JSON_EDGE_COORDS),
+                )
+            };
+            (x, y, w, h, s_opt, e_opt, parent)
         };
+
+        if shape_opt.is_some()
+            || edge_opt.is_some()
+            || !self.shape_coords_map.is_empty()
+            || !self.edge_coords_map.is_empty()
+        {
+            let parent = parent_opt.or_else(|| node.borrow().parent().map(ElkGraphElementRef::Node));
+            self.record_coordinate_modes_from_opts(nkey, shape_opt, edge_opt, parent.as_ref());
+            self.transfer_xywh_to_json(nx, ny, node_width, node_height, json_obj, parent.as_ref());
+        } else {
+            set_json_number(json_obj, "x", nx);
+            set_json_number(json_obj, "y", ny);
+            set_json_number(json_obj, "width", node_width);
+            set_json_number(json_obj, "height", node_height);
+        }
 
         let layout_options = JsonAdapter::opt_json_object(json_obj, "layoutOptions")
             .or_else(|| JsonAdapter::opt_json_object(json_obj, "properties"));
@@ -1171,43 +1283,20 @@ impl JsonImporter {
             .unwrap_or(PortConstraints::Undefined);
 
         if (inside_self_loops_active || maybe_passthrough) && !has_explicit_size_constraints {
-            let (children_len, single_child_geom) = if let Some(ref sync) = self.arena_sync {
-                if let Some(nid) = sync.node_id(node) {
-                    let a = sync.arena();
-                    let child_ids = &a.node_children[nid.idx()];
-                    let geom = if child_ids.len() == 1 {
-                        let cid = child_ids[0];
-                        Some((
-                            a.node_x[cid.idx()],
-                            a.node_y[cid.idx()],
-                            a.node_width[cid.idx()],
-                            a.node_height[cid.idx()],
-                        ))
-                    } else {
-                        None
-                    };
-                    (child_ids.len(), geom)
-                } else {
-                    let children = node_children(node);
-                    let geom = if children.len() == 1 {
-                        let mut cr = children[0].borrow_mut();
+            let (children_len, single_child_geom) = {
+                let mut node_mut = node.borrow_mut();
+                let children = node_mut.children();
+                let len = children.len();
+                let geom = if len == 1 {
+                    children.get(0).map(|c| {
+                        let mut cr = c.borrow_mut();
                         let s = cr.connectable().shape();
-                        Some((s.x(), s.y(), s.width(), s.height()))
-                    } else {
-                        None
-                    };
-                    (children.len(), geom)
-                }
-            } else {
-                let children = node_children(node);
-                let geom = if children.len() == 1 {
-                    let mut cr = children[0].borrow_mut();
-                    let s = cr.connectable().shape();
-                    Some((s.x(), s.y(), s.width(), s.height()))
+                        (s.x(), s.y(), s.width(), s.height())
+                    })
                 } else {
                     None
                 };
-                (children.len(), geom)
+                (len, geom)
             };
 
             let (
@@ -1260,42 +1349,19 @@ impl JsonImporter {
                         width.abs() <= 1e-9 && height.abs() <= 1e-9
                     };
 
-                // Arena path: read port geometry + PORT_SIDE from arena arrays (no borrow_mut)
-                let all_zero = if let Some(ref sync) = self.arena_sync {
-                    if let Some(nid) = sync.node_id(node) {
-                        let a = sync.arena();
-                        let port_ids = &a.node_ports[nid.idx()];
-                        !port_ids.is_empty()
-                            && port_ids.iter().all(|&pid| {
-                                let side = a.port_properties[pid.idx()]
-                                    .get_property(CoreOptions::PORT_SIDE)
-                                    .unwrap_or(PortSide::Undefined);
-                                analyze_port(
-                                    a.port_width[pid.idx()],
-                                    a.port_height[pid.idx()],
-                                    a.port_x[pid.idx()],
-                                    a.port_y[pid.idx()],
-                                    side,
-                                )
-                            })
-                    } else {
-                        false
-                    }
-                } else {
-                    let mut node_mut = node.borrow_mut();
-                    let ports = node_mut.ports();
-                    !ports.is_empty()
-                        && ports.iter().all(|port| {
-                            let mut port_ref = port.borrow_mut();
-                            let shape = port_ref.connectable().shape();
-                            let side = shape
-                                .graph_element()
-                                .properties_mut()
-                                .get_property(CoreOptions::PORT_SIDE)
-                                .unwrap_or(PortSide::Undefined);
-                            analyze_port(shape.width(), shape.height(), shape.x(), shape.y(), side)
-                        })
-                };
+                let mut node_mut = node.borrow_mut();
+                let ports = node_mut.ports();
+                let all_zero = !ports.is_empty()
+                    && ports.iter().all(|port| {
+                        let mut port_ref = port.borrow_mut();
+                        let shape = port_ref.connectable().shape();
+                        let side = shape
+                            .graph_element()
+                            .properties_mut()
+                            .get_property(CoreOptions::PORT_SIDE)
+                            .unwrap_or(PortSide::Undefined);
+                        analyze_port(shape.width(), shape.height(), shape.x(), shape.y(), side)
+                    });
                 (
                     all_zero,
                     all_zero && has_left && has_right && all_centered,
@@ -1335,28 +1401,13 @@ impl JsonImporter {
                 && node_width > 4.0
             {
                 let delta = node_width - 4.0;
-                self.inside_self_loop_node_x_delta
-                    .insert(node_key(node), delta);
-                let parent_node = if let Some(ref sync) = self.arena_sync {
-                    sync.node_id(node)
-                        .and_then(|nid| sync.arena().node_parent[nid.idx()])
-                        .map(|pid| sync.node_ref(pid).clone())
-                } else {
-                    node.borrow().parent()
-                };
-                if let Some(parent_node) = parent_node {
+                self.inside_self_loop_node_x_delta.insert(nkey, delta);
+                if let Some(parent_node) = node.borrow().parent() {
                     if should_compact_passthrough_node {
                         self.passthrough_compacted_parent_keys
                             .push(node_key(&parent_node));
                     } else if should_compact_inside_self_loop_node {
-                        let parent_has_single_child = if let Some(ref sync) = self.arena_sync {
-                            sync.node_id(&parent_node)
-                                .map(|pid| sync.arena().node_children[pid.idx()].len() == 1)
-                                .unwrap_or(false)
-                        } else {
-                            let mut parent_ref = parent_node.borrow_mut();
-                            parent_ref.children().len() == 1
-                        };
+                        let parent_has_single_child = parent_node.borrow_mut().children().len() == 1;
                         if parent_has_single_child {
                             self.passthrough_compacted_parent_keys
                                 .push(node_key(&parent_node));
@@ -1367,16 +1418,8 @@ impl JsonImporter {
             }
             if should_compact_vertical_passthrough_node && node_height > 4.0 {
                 let delta = node_height - 4.0;
-                self.compacted_vertical_node_y_delta
-                    .insert(node_key(node), delta);
-                let parent_node = if let Some(ref sync) = self.arena_sync {
-                    sync.node_id(node)
-                        .and_then(|nid| sync.arena().node_parent[nid.idx()])
-                        .map(|pid| sync.node_ref(pid).clone())
-                } else {
-                    node.borrow().parent()
-                };
-                if let Some(parent_node) = parent_node {
+                self.compacted_vertical_node_y_delta.insert(nkey, delta);
+                if let Some(parent_node) = node.borrow().parent() {
                     self.vertical_compacted_parent_keys
                         .push(node_key(&parent_node));
                 }
@@ -1400,42 +1443,44 @@ impl JsonImporter {
     }
 
     fn transfer_layout_port(&mut self, port: &ElkPortRef, json_root: &mut Value) -> JsonResult<()> {
+        let pkey = port_key(port);
         let path = self
             .port_ptr_map
-            .get(&port_key(port))
+            .get(&pkey)
             .ok_or_else(|| JsonImportException::new("Port did not exist in input."))?
             .clone();
         let json_obj = json_object_mut(json_root, &path)?;
-        self.record_global_coords_port(port);
-        let elem = ElkGraphElementRef::Port(port.clone());
-        let parent = self.json_parent(&elem);
-        self.record_coordinate_modes_with_parent(&elem, parent.as_ref());
-        if let Some(ref sync) = self.arena_sync {
-            if let Some(pid) = sync.port_id(port) {
-                let a = sync.arena();
-                self.transfer_xywh_to_json(
-                    a.port_x[pid.idx()],
-                    a.port_y[pid.idx()],
-                    a.port_width[pid.idx()],
-                    a.port_height[pid.idx()],
-                    json_obj,
-                    parent.as_ref(),
-                );
-            } else {
-                let mut port_mut = port.borrow_mut();
-                self.transfer_shape_layout_to_json(
-                    port_mut.connectable().shape(),
-                    json_obj,
-                    parent.as_ref(),
-                );
-            }
-        } else {
+
+        let (px, py, pw, ph, shape_opt, edge_opt, parent_node) = {
             let mut port_mut = port.borrow_mut();
-            self.transfer_shape_layout_to_json(
-                port_mut.connectable().shape(),
-                json_obj,
-                parent.as_ref(),
-            );
+            let parent = port_mut.parent();
+            let shape = port_mut.connectable().shape();
+            let (x, y, w, h) = (shape.x(), shape.y(), shape.width(), shape.height());
+            let props = shape.graph_element().properties();
+            let (s_opt, e_opt) = if props.get_all_properties().is_empty() {
+                (None, None)
+            } else {
+                (
+                    resolve_property_optional(props, CoreOptions::JSON_SHAPE_COORDS),
+                    resolve_property_optional(props, CoreOptions::JSON_EDGE_COORDS),
+                )
+            };
+            (x, y, w, h, s_opt, e_opt, parent)
+        };
+
+        if shape_opt.is_some()
+            || edge_opt.is_some()
+            || !self.shape_coords_map.is_empty()
+            || !self.edge_coords_map.is_empty()
+        {
+            let parent = parent_node.clone().map(ElkGraphElementRef::Node);
+            self.record_coordinate_modes_from_opts(pkey, shape_opt, edge_opt, parent.as_ref());
+            self.transfer_xywh_to_json(px, py, pw, ph, json_obj, parent.as_ref());
+        } else {
+            set_json_number(json_obj, "x", px);
+            set_json_number(json_obj, "y", py);
+            set_json_number(json_obj, "width", pw);
+            set_json_number(json_obj, "height", ph);
         }
 
         if self.inside_self_loop_node_x_delta.is_empty()
@@ -1444,26 +1489,10 @@ impl JsonImporter {
             return Ok(());
         }
 
-        let parent_node = if let Some(ref sync) = self.arena_sync {
-            sync.port_id(port)
-                .map(|pid| sync.node_ref(sync.arena().port_owner[pid.idx()]).clone())
-        } else {
-            port.borrow().parent()
-        };
         if let Some(parent_node) = parent_node {
-            if let Some(delta) = self
-                .inside_self_loop_node_x_delta
-                .get(&node_key(&parent_node))
-            {
-                let side = if let Some(ref sync) = self.arena_sync {
-                    sync.port_id(port)
-                        .map(|pid| {
-                            sync.arena().port_properties[pid.idx()]
-                                .get_property(CoreOptions::PORT_SIDE)
-                                .unwrap_or(PortSide::Undefined)
-                        })
-                        .unwrap_or(PortSide::Undefined)
-                } else {
+            let parent_key = node_key(&parent_node);
+            if let Some(&delta) = self.inside_self_loop_node_x_delta.get(&parent_key) {
+                let side = {
                     let mut port_mut = port.borrow_mut();
                     port_mut
                         .connectable()
@@ -1475,25 +1504,13 @@ impl JsonImporter {
                 };
                 if side == PortSide::East {
                     if let Some(x) = json_obj.get("x").and_then(Value::as_f64) {
-                        json_obj.insert("x".to_string(), Value::Number(f64_to_number(x - *delta)));
-                        self.shifted_east_port_x_delta
-                            .insert(port_key(port), *delta);
+                        json_obj.insert("x".to_string(), Value::Number(f64_to_number(x - delta)));
+                        self.shifted_east_port_x_delta.insert(pkey, delta);
                     }
                 }
             }
-            if let Some(delta) = self
-                .compacted_vertical_node_y_delta
-                .get(&node_key(&parent_node))
-            {
-                let side = if let Some(ref sync) = self.arena_sync {
-                    sync.port_id(port)
-                        .map(|pid| {
-                            sync.arena().port_properties[pid.idx()]
-                                .get_property(CoreOptions::PORT_SIDE)
-                                .unwrap_or(PortSide::Undefined)
-                        })
-                        .unwrap_or(PortSide::Undefined)
-                } else {
+            if let Some(&delta) = self.compacted_vertical_node_y_delta.get(&parent_key) {
+                let side = {
                     let mut port_mut = port.borrow_mut();
                     port_mut
                         .connectable()
@@ -1505,9 +1522,8 @@ impl JsonImporter {
                 };
                 if side == PortSide::South {
                     if let Some(y) = json_obj.get("y").and_then(Value::as_f64) {
-                        json_obj.insert("y".to_string(), Value::Number(f64_to_number(y - *delta)));
-                        self.shifted_south_port_y_delta
-                            .insert(port_key(port), *delta);
+                        json_obj.insert("y".to_string(), Value::Number(f64_to_number(y - delta)));
+                        self.shifted_south_port_y_delta.insert(pkey, delta);
                     }
                 }
             }
@@ -1522,160 +1538,113 @@ impl JsonImporter {
             .get(&ekey)
             .ok_or_else(|| JsonImportException::new("Edge did not exist in input."))?
             .clone();
-        let elem = ElkGraphElementRef::Edge(edge.clone());
-        let parent = self.json_parent(&elem);
-        self.record_coordinate_modes_with_parent(&elem, parent.as_ref());
 
-        // Arena path: get sections list + self-loop detection without borrow_mut
-        let (sections, is_self_loop) = if let Some(ref sync) = self.arena_sync {
-            if let Some(eid) = sync.edge_id(edge) {
-                let a = sync.arena();
-                let secs: Vec<_> = a.edge_sections[eid.idx()]
-                    .iter()
-                    .map(|&sid| sync.section_ref(sid).clone())
-                    .collect();
-                let self_loop = {
-                    let sources = &a.edge_sources[eid.idx()];
-                    let targets = &a.edge_targets[eid.idx()];
-                    if let (Some(&src), Some(&tgt)) = (sources.first(), targets.first()) {
-                        sync.connectable_node_id(src) == sync.connectable_node_id(tgt)
-                    } else {
-                        false
-                    }
-                };
-                (secs, self_loop)
-            } else {
-                let secs = {
-                    let mut edge_mut = edge.borrow_mut();
-                    let list = edge_mut.sections();
-                    (0..list.len())
-                        .filter_map(|i| list.get(i))
-                        .collect::<Vec<_>>()
-                };
-                let sl = {
-                    let edge_ref = edge.borrow();
-                    let source = edge_ref
-                        .sources_ro()
-                        .get(0)
-                        .as_ref()
-                        .and_then(ElkGraphUtil::connectable_shape_to_node);
-                    let target = edge_ref
-                        .targets_ro()
-                        .get(0)
-                        .as_ref()
-                        .and_then(ElkGraphUtil::connectable_shape_to_node);
-                    matches!((source, target), (Some(s), Some(t)) if Rc::ptr_eq(&s, &t))
-                };
-                (secs, sl)
-            }
-        } else {
-            let secs = {
-                let mut edge_mut = edge.borrow_mut();
+        let has_shifted_ports = !self.shifted_east_port_x_delta.is_empty()
+            || !self.shifted_south_port_y_delta.is_empty();
+
+        let (sections, is_self_loop, junction_points, inside_self_loop_yo, containing_node, shape_opt, edge_opt) = {
+            let mut edge_mut = edge.borrow_mut();
+            let containing_node = edge_mut.containing_node();
+            let sections = {
                 let list = edge_mut.sections();
-                (0..list.len())
-                    .filter_map(|i| list.get(i))
-                    .collect::<Vec<_>>()
+                if list.is_empty() {
+                    Vec::new()
+                } else {
+                    list.iter().cloned().collect::<Vec<_>>()
+                }
             };
-            let sl = {
-                let edge_ref = edge.borrow();
-                let source = edge_ref
+            let is_self_loop = if !sections.is_empty() && has_shifted_ports {
+                let source = edge_mut
                     .sources_ro()
                     .get(0)
                     .as_ref()
                     .and_then(ElkGraphUtil::connectable_shape_to_node);
-                let target = edge_ref
+                let target = edge_mut
                     .targets_ro()
                     .get(0)
                     .as_ref()
                     .and_then(ElkGraphUtil::connectable_shape_to_node);
                 matches!((source, target), (Some(s), Some(t)) if Rc::ptr_eq(&s, &t))
+            } else {
+                false
             };
-            (secs, sl)
+            let props = edge_mut.element().properties();
+            let (jps, yo, s_opt, e_opt) = if props.get_all_properties().is_empty() {
+                (None, false, None, None)
+            } else {
+                let jps = if props.has_property(CoreOptions::JUNCTION_POINTS) {
+                    props.get_property(CoreOptions::JUNCTION_POINTS)
+                } else {
+                    None
+                };
+                let yo = props
+                    .get_property(CoreOptions::INSIDE_SELF_LOOPS_YO)
+                    .unwrap_or(false);
+                let s_opt = resolve_property_optional(props, CoreOptions::JSON_SHAPE_COORDS);
+                let e_opt = resolve_property_optional(props, CoreOptions::JSON_EDGE_COORDS);
+                (jps, yo, s_opt, e_opt)
+            };
+            (sections, is_self_loop, jps, yo, containing_node, s_opt, e_opt)
         };
+
+        if shape_opt.is_some()
+            || edge_opt.is_some()
+            || !self.shape_coords_map.is_empty()
+            || !self.edge_coords_map.is_empty()
+        {
+            let parent = self
+                .edge_original_parent
+                .get(&ekey)
+                .cloned()
+                .map(ElkGraphElementRef::Node);
+            self.record_coordinate_modes_from_opts(ekey, shape_opt, edge_opt, parent.as_ref());
+        }
 
         // Compute edge coordinate adjustment ONCE for all sections, bend points, and junction points.
         let mut edge_adjust_cache: Option<EdgeAdjust> = None;
-        let has_shifted_ports = !self.shifted_east_port_x_delta.is_empty()
-            || !self.shifted_south_port_y_delta.is_empty();
         let trace_edge_adjust = ElkTrace::global().json_edge_adjust;
 
         let mut json_sections = Vec::with_capacity(sections.len());
         if !sections.is_empty() {
-            let adj = self.compute_edge_adjust(edge)?;
+            let adj = self.compute_edge_adjust_with(
+                edge,
+                ekey,
+                inside_self_loop_yo,
+                containing_node.as_ref(),
+            )?;
             let mut edge_id_cache: Option<String> = None;
             for (index, section) in sections.iter().enumerate() {
+                let mut sec = section.borrow_mut();
                 let mut json_section_obj = if let Some(sec_path) =
                     self.edge_section_ptr_map.get(&edge_section_key(section))
                 {
                     json_object_clone(json_root, sec_path).unwrap_or_default()
                 } else {
-                    let fallback_section_id = {
-                        let section_ref = section.borrow();
-                        section_ref.identifier().map(ToString::to_string)
-                    }
-                    .unwrap_or_else(|| {
-                        let eid = edge_id_cache.get_or_insert_with(|| {
-                            self.edge_ids_by_key
-                                .get(&ekey)
-                                .map(|id| id.as_string())
-                                .unwrap_or_default()
+                    let fallback_section_id = sec
+                        .identifier()
+                        .map(ToString::to_string)
+                        .unwrap_or_else(|| {
+                            let eid = edge_id_cache.get_or_insert_with(|| {
+                                self.edge_ids_by_key
+                                    .get(&ekey)
+                                    .map(|id| id.as_string())
+                                    .unwrap_or_default()
+                            });
+                            format!("{eid}_s{index}")
                         });
-                        format!("{eid}_s{index}")
-                    });
                     let mut obj = Map::new();
                     obj.insert("id".to_string(), Value::String(fallback_section_id));
                     obj
                 };
 
-                // Arena path: read coordinates from SoA arrays, fall back for shapes/sections
-                let (start_x, start_y, end_x, end_y, bend_points) =
-                    if let Some(ref sync) = self.arena_sync {
-                        if let Some(sid) = sync.section_id(section) {
-                            let a = sync.arena();
-                            let bends = a.section_bend_points[sid.idx()]
-                                .iter()
-                                .map(|bid| (a.bend_x[bid.idx()], a.bend_y[bid.idx()]))
-                                .collect::<Vec<_>>();
-                            (
-                                a.section_start_x[sid.idx()],
-                                a.section_start_y[sid.idx()],
-                                a.section_end_x[sid.idx()],
-                                a.section_end_y[sid.idx()],
-                                bends,
-                            )
-                        } else {
-                            let mut sr = section.borrow_mut();
-                            let bends = sr
-                                .bend_points()
-                                .iter()
-                                .map(|b| {
-                                    let br = b.borrow();
-                                    (br.x(), br.y())
-                                })
-                                .collect();
-                            (sr.start_x(), sr.start_y(), sr.end_x(), sr.end_y(), bends)
-                        }
-                    } else {
-                        let mut sr = section.borrow_mut();
-                        let bends = sr
-                            .bend_points()
-                            .iter()
-                            .map(|b| {
-                                let br = b.borrow();
-                                (br.x(), br.y())
-                            })
-                            .collect();
-                        (sr.start_x(), sr.start_y(), sr.end_x(), sr.end_y(), bends)
-                    };
-                let (incoming_shape, outgoing_shape, incoming_sections, outgoing_sections) = {
-                    let section_ref = section.borrow();
-                    (
-                        section_ref.incoming_shape(),
-                        section_ref.outgoing_shape(),
-                        section_ref.incoming_sections(),
-                        section_ref.outgoing_sections(),
-                    )
-                };
+                let start_x = sec.start_x();
+                let start_y = sec.start_y();
+                let end_x = sec.end_x();
+                let end_y = sec.end_y();
+                let incoming_shape = sec.incoming_shape();
+                let outgoing_shape = sec.outgoing_shape();
+                let incoming_sections = sec.incoming_sections();
+                let outgoing_sections = sec.outgoing_sections();
 
                 let mut adjusted_start_x = apply_edge_x(&adj, start_x);
                 let mut adjusted_start_y = start_y + adj.offset_y;
@@ -1722,13 +1691,19 @@ impl JsonImporter {
                 let end_point = point_object(adjusted_end_x, adjusted_end_y);
                 json_section_obj.insert("endPoint".to_string(), end_point);
 
-                if !bend_points.is_empty() {
-                    let mut json_bends = Vec::with_capacity(bend_points.len());
-                    for (x, y) in bend_points {
-                        json_bends.push(point_object(apply_edge_x(&adj, x), y + adj.offset_y));
+                let bends = sec.bend_points();
+                if !bends.is_empty() {
+                    let mut json_bends = Vec::with_capacity(bends.len());
+                    for bend in bends.iter() {
+                        let br = bend.borrow();
+                        json_bends.push(point_object(
+                            apply_edge_x(&adj, br.x()),
+                            br.y() + adj.offset_y,
+                        ));
                     }
                     json_section_obj.insert("bendPoints".to_string(), Value::Array(json_bends));
                 }
+                drop(sec);
 
                 if let Some(shape) = incoming_shape {
                     if let Some(id) = self.id_by_element(&shape) {
@@ -1769,63 +1744,16 @@ impl JsonImporter {
             edge_adjust_cache = Some(adj);
         }
 
-        // Arena path: read junction points + containing node identifier
-        let junction_points = if let Some(ref sync) = self.arena_sync {
-            if let Some(eid) = sync.edge_id(edge) {
-                let a = sync.arena();
-                if a.edge_properties[eid.idx()].has_property(CoreOptions::JUNCTION_POINTS) {
-                    a.edge_properties[eid.idx()].get_property(CoreOptions::JUNCTION_POINTS)
-                } else {
-                    None
-                }
-            } else {
-                with_edge_properties_mut(edge, |props| {
-                    if props.has_property(CoreOptions::JUNCTION_POINTS) {
-                        props.get_property(CoreOptions::JUNCTION_POINTS)
-                    } else {
-                        None
-                    }
-                })
-            }
-        } else {
-            with_edge_properties_mut(edge, |props| {
-                if props.has_property(CoreOptions::JUNCTION_POINTS) {
-                    props.get_property(CoreOptions::JUNCTION_POINTS)
-                } else {
-                    None
-                }
-            })
-        };
-
         let container_id = if let Some(parent) = self.edge_original_parent.get(&ekey) {
-            if self.edge_coords_mode(&ElkGraphElementRef::Node(parent.clone()))
-                == EdgeCoords::Container
-            {
-                if let Some(ref sync) = self.arena_sync {
-                    if let Some(eid) = sync.edge_id(edge) {
-                        let a = sync.arena();
-                        a.edge_containing_node[eid.idx()]
-                            .and_then(|nid| a.node_identifier[nid.idx()].clone())
-                    } else {
-                        edge.borrow().containing_node().and_then(|node| {
-                            node.borrow_mut()
-                                .connectable()
-                                .shape()
-                                .graph_element()
-                                .identifier()
-                                .map(|v| v.to_string())
-                        })
-                    }
-                } else {
-                    edge.borrow().containing_node().and_then(|node| {
-                        node.borrow_mut()
-                            .connectable()
-                            .shape()
-                            .graph_element()
-                            .identifier()
-                            .map(|v| v.to_string())
-                    })
-                }
+            if self.edge_coords_mode_by_key(node_key(parent)) == EdgeCoords::Container {
+                containing_node.as_ref().and_then(|node| {
+                    node.borrow_mut()
+                        .connectable()
+                        .shape()
+                        .graph_element()
+                        .identifier()
+                        .map(|v| v.to_string())
+                })
             } else {
                 None
             }
@@ -1837,7 +1765,12 @@ impl JsonImporter {
             if !jps.is_empty() {
                 let adj = match edge_adjust_cache {
                     Some(a) => a,
-                    None => self.compute_edge_adjust(edge)?,
+                    None => self.compute_edge_adjust_with(
+                        edge,
+                        ekey,
+                        inside_self_loop_yo,
+                        containing_node.as_ref(),
+                    )?,
                 };
                 let mut json_jps = Vec::with_capacity(jps.len());
                 for jp in jps.iter() {
@@ -1854,8 +1787,11 @@ impl JsonImporter {
         let json_obj = json_object_mut(json_root, &path)?;
 
         if !json_sections.is_empty() {
-            json_obj.remove("sections");
-            json_obj.insert("sections".to_string(), Value::Array(json_sections));
+            if let Some(slot) = json_obj.get_mut("sections") {
+                *slot = Value::Array(json_sections);
+            } else {
+                json_obj.insert("sections".to_string(), Value::Array(json_sections));
+            }
         }
 
         if let Some(jps_val) = json_jps_val {
@@ -1874,34 +1810,44 @@ impl JsonImporter {
         label: &ElkLabelRef,
         json_root: &mut Value,
     ) -> JsonResult<()> {
+        let lkey = label_key(label);
         let path = self
             .label_ptr_map
-            .get(&label_key(label))
+            .get(&lkey)
             .ok_or_else(|| JsonImportException::new("Label did not exist in input."))?
             .clone();
         let json_obj = json_object_mut(json_root, &path)?;
-        self.record_global_coords_label(label);
-        let elem = ElkGraphElementRef::Label(label.clone());
-        let parent = self.json_parent(&elem);
-        self.record_coordinate_modes_with_parent(&elem, parent.as_ref());
-        if let Some(ref sync) = self.arena_sync {
-            if let Some(lid) = sync.label_id(label) {
-                let a = sync.arena();
-                self.transfer_xywh_to_json(
-                    a.label_x[lid.idx()],
-                    a.label_y[lid.idx()],
-                    a.label_width[lid.idx()],
-                    a.label_height[lid.idx()],
-                    json_obj,
-                    parent.as_ref(),
-                );
-            } else {
-                let mut label_mut = label.borrow_mut();
-                self.transfer_shape_layout_to_json(label_mut.shape(), json_obj, parent.as_ref());
-            }
-        } else {
+
+        let (lx, ly, lw, lh, shape_opt, edge_opt) = {
             let mut label_mut = label.borrow_mut();
-            self.transfer_shape_layout_to_json(label_mut.shape(), json_obj, parent.as_ref());
+            let shape = label_mut.shape();
+            let (x, y, w, h) = (shape.x(), shape.y(), shape.width(), shape.height());
+            let props = shape.graph_element().properties();
+            let (s_opt, e_opt) = if props.get_all_properties().is_empty() {
+                (None, None)
+            } else {
+                (
+                    resolve_property_optional(props, CoreOptions::JSON_SHAPE_COORDS),
+                    resolve_property_optional(props, CoreOptions::JSON_EDGE_COORDS),
+                )
+            };
+            (x, y, w, h, s_opt, e_opt)
+        };
+
+        if shape_opt.is_some()
+            || edge_opt.is_some()
+            || !self.shape_coords_map.is_empty()
+            || !self.edge_coords_map.is_empty()
+            || !self.inside_self_loop_node_x_delta.is_empty()
+        {
+            let parent = label.borrow().parent();
+            self.record_coordinate_modes_from_opts(lkey, shape_opt, edge_opt, parent.as_ref());
+            self.transfer_xywh_to_json(lx, ly, lw, lh, json_obj, parent.as_ref());
+        } else {
+            set_json_number(json_obj, "x", lx);
+            set_json_number(json_obj, "y", ly);
+            set_json_number(json_obj, "width", lw);
+            set_json_number(json_obj, "height", lh);
         }
         Ok(())
     }
@@ -1942,7 +1888,7 @@ impl JsonImporter {
             return Ok(());
         }
 
-        let mut seen = HashSet::new();
+        let mut seen = FxHashSet::default();
         for parent_key in &self.passthrough_compacted_parent_keys {
             if !seen.insert(*parent_key) {
                 continue;
@@ -1987,7 +1933,7 @@ impl JsonImporter {
             return Ok(());
         }
 
-        let mut seen = HashSet::new();
+        let mut seen = FxHashSet::default();
         for parent_key in &self.vertical_compacted_parent_keys {
             if !seen.insert(*parent_key) {
                 continue;
@@ -2064,7 +2010,6 @@ impl JsonImporter {
         Ok(())
     }
 
-    /// Arena path: transfer x/y/w/h directly from arena values (no borrow_mut).
     fn transfer_xywh_to_json(
         &self,
         x: f64,
@@ -2082,27 +2027,11 @@ impl JsonImporter {
         set_json_number(json_obj, "height", height);
     }
 
-    fn transfer_shape_layout_to_json(
-        &self,
-        shape: &mut org_eclipse_elk_graph::org::eclipse::elk::graph::ElkShape,
-        json_obj: &mut Map<String, Value>,
-        parent: Option<&ElkGraphElementRef>,
-    ) {
-        let x = shape.x();
-        let y = shape.y();
-        let adjusted_x = parent.map(|p| self.adjust_parent_x(p, x)).unwrap_or(x);
-        let adjusted_y = parent.map(|p| self.adjust_parent_y(p, y)).unwrap_or(y);
-        set_json_number(json_obj, "x", adjusted_x);
-        set_json_number(json_obj, "y", adjusted_y);
-        set_json_number(json_obj, "width", shape.width());
-        set_json_number(json_obj, "height", shape.height());
-    }
-
     fn adjust_parent_x(&self, parent: &ElkGraphElementRef, x: f64) -> f64 {
         match parent {
             ElkGraphElementRef::Edge(edge) => self.adjust_edge_x(edge, x).unwrap_or(x),
             _ => match self.shape_coords_mode(parent) {
-                ShapeCoords::Root => x + self.global_x(parent),
+                ShapeCoords::Root => x + self.resolve_global_xy(parent).0,
                 _ => x,
             },
         }
@@ -2112,75 +2041,55 @@ impl JsonImporter {
         match parent {
             ElkGraphElementRef::Edge(edge) => self.adjust_edge_y(edge, y).unwrap_or(y),
             _ => match self.shape_coords_mode(parent) {
-                ShapeCoords::Root => y + self.global_y(parent),
+                ShapeCoords::Root => y + self.resolve_global_xy(parent).1,
                 _ => y,
             },
         }
     }
 
-    fn compute_edge_adjust(&self, edge: &ElkEdgeRef) -> JsonResult<EdgeAdjust> {
-        let ekey = edge_key(edge);
+    fn compute_edge_adjust_with(
+        &self,
+        edge: &ElkEdgeRef,
+        ekey: usize,
+        inside_self_loop_yo: bool,
+        containing_node: Option<&ElkNodeRef>,
+    ) -> JsonResult<EdgeAdjust> {
+        let containing_node =
+            containing_node.ok_or_else(|| JsonImportException::new("Edge has no container."))?;
+
+        if self.edge_coords_map.is_empty() && self.inside_self_loop_node_x_delta.is_empty() {
+            return Ok(EdgeAdjust {
+                offset_x: 0.0,
+                offset_y: 0.0,
+                self_loop_x_delta: None,
+            });
+        }
+
         let original_parent = self.edge_original_parent.get(&ekey);
         let mode = original_parent
-            .map(|parent| {
-                self.edge_coords_map
-                    .get(&node_key(parent))
-                    .copied()
-                    .unwrap_or(EdgeCoords::Container)
-            })
+            .map(|parent| self.edge_coords_mode_by_key(node_key(parent)))
             .unwrap_or(EdgeCoords::Container);
 
-        let (inside_self_loop_yo, containing_key) = if let Some(ref sync) = self.arena_sync {
-            if let Some(eid) = sync.edge_id(edge) {
-                let a = sync.arena();
-                let yo = a.edge_properties[eid.idx()]
-                    .get_property(CoreOptions::INSIDE_SELF_LOOPS_YO)
-                    .unwrap_or(false);
-                let cn = a.edge_containing_node[eid.idx()].map(|nid| node_key(sync.node_ref(nid)));
-                (yo, cn)
-            } else {
-                let yo = with_edge_properties_mut(edge, |props| {
-                    props
-                        .get_property(CoreOptions::INSIDE_SELF_LOOPS_YO)
-                        .unwrap_or(false)
-                });
-                (yo, edge.borrow().containing_node().map(|n| node_key(&n)))
-            }
-        } else {
-            let yo = with_edge_properties_mut(edge, |props| {
-                props
-                    .get_property(CoreOptions::INSIDE_SELF_LOOPS_YO)
-                    .unwrap_or(false)
-            });
-            (yo, edge.borrow().containing_node().map(|n| node_key(&n)))
-        };
-
-        let containing_key =
-            containing_key.ok_or_else(|| JsonImportException::new("Edge has no container."))?;
         let (offset_x, offset_y) = match mode {
             EdgeCoords::Root => {
                 if inside_self_loop_yo {
                     (0.0, 0.0)
                 } else {
-                    (
-                        self.global_x_map.get(&containing_key).copied().unwrap_or(0.0),
-                        self.global_y_map.get(&containing_key).copied().unwrap_or(0.0),
-                    )
+                    self.resolve_global_xy(&ElkGraphElementRef::Node(containing_node.clone()))
                 }
             }
             EdgeCoords::Parent => {
                 if inside_self_loop_yo {
                     (0.0, 0.0)
                 } else {
-                    let orig_key = node_key(original_parent.ok_or_else(|| {
+                    let orig_parent = original_parent.ok_or_else(|| {
                         JsonImportException::new("Edge has no original parent.")
-                    })?);
-                    (
-                        self.global_x_map.get(&containing_key).copied().unwrap_or(0.0)
-                            - self.global_x_map.get(&orig_key).copied().unwrap_or(0.0),
-                        self.global_y_map.get(&containing_key).copied().unwrap_or(0.0)
-                            - self.global_y_map.get(&orig_key).copied().unwrap_or(0.0),
-                    )
+                    })?;
+                    let (cx, cy) = self
+                        .resolve_global_xy(&ElkGraphElementRef::Node(containing_node.clone()));
+                    let (ox, oy) =
+                        self.resolve_global_xy(&ElkGraphElementRef::Node(orig_parent.clone()));
+                    (cx - ox, cy - oy)
                 }
             }
             _ => (0.0, 0.0),
@@ -2189,53 +2098,24 @@ impl JsonImporter {
         let self_loop_x_delta = if self.inside_self_loop_node_x_delta.is_empty() {
             None
         } else {
-            let (src_key, tgt_key) = if let Some(ref sync) = self.arena_sync {
-                if let Some(eid) = sync.edge_id(edge) {
-                    let a = sync.arena();
-                    let s = a.edge_sources[eid.idx()]
-                        .first()
-                        .map(|&cid| node_key(sync.node_ref(sync.connectable_node_id(cid))));
-                    let t = a.edge_targets[eid.idx()]
-                        .first()
-                        .map(|&cid| node_key(sync.node_ref(sync.connectable_node_id(cid))));
-                    (s, t)
-                } else {
-                    let edge_ref = edge.borrow();
-                    let s = edge_ref
-                        .sources_ro()
-                        .get(0)
-                        .as_ref()
-                        .and_then(ElkGraphUtil::connectable_shape_to_node)
-                        .map(|n| node_key(&n));
-                    let t = edge_ref
-                        .targets_ro()
-                        .get(0)
-                        .as_ref()
-                        .and_then(ElkGraphUtil::connectable_shape_to_node)
-                        .map(|n| node_key(&n));
-                    (s, t)
+            let edge_ref = edge.borrow();
+            let src = edge_ref
+                .sources_ro()
+                .get(0)
+                .as_ref()
+                .and_then(ElkGraphUtil::connectable_shape_to_node);
+            let tgt = edge_ref
+                .targets_ro()
+                .get(0)
+                .as_ref()
+                .and_then(ElkGraphUtil::connectable_shape_to_node);
+            match (src, tgt) {
+                (Some(s), Some(t)) if Rc::ptr_eq(&s, &t) => {
+                    let sk = node_key(&s);
+                    self.inside_self_loop_node_x_delta
+                        .get(&sk)
+                        .map(|&delta| (self.resolve_global_xy(&ElkGraphElementRef::Node(s)).0, delta))
                 }
-            } else {
-                let edge_ref = edge.borrow();
-                let s = edge_ref
-                    .sources_ro()
-                    .get(0)
-                    .as_ref()
-                    .and_then(ElkGraphUtil::connectable_shape_to_node)
-                    .map(|n| node_key(&n));
-                let t = edge_ref
-                    .targets_ro()
-                    .get(0)
-                    .as_ref()
-                    .and_then(ElkGraphUtil::connectable_shape_to_node)
-                    .map(|n| node_key(&n));
-                (s, t)
-            };
-            match (src_key, tgt_key) {
-                (Some(sk), Some(tk)) if sk == tk => self
-                    .inside_self_loop_node_x_delta
-                    .get(&sk)
-                    .map(|&delta| (self.global_x_map.get(&sk).copied().unwrap_or(0.0), delta)),
                 _ => None,
             }
         };
@@ -2245,6 +2125,24 @@ impl JsonImporter {
             offset_y,
             self_loop_x_delta,
         })
+    }
+
+    fn compute_edge_adjust(&self, edge: &ElkEdgeRef) -> JsonResult<EdgeAdjust> {
+        let ekey = edge_key(edge);
+        let (inside_self_loop_yo, containing_node) = {
+            let mut edge_mut = edge.borrow_mut();
+            let cn = edge_mut.containing_node();
+            let props = edge_mut.element().properties();
+            let yo = if props.get_all_properties().is_empty() {
+                false
+            } else {
+                props
+                    .get_property(CoreOptions::INSIDE_SELF_LOOPS_YO)
+                    .unwrap_or(false)
+            };
+            (yo, cn)
+        };
+        self.compute_edge_adjust_with(edge, ekey, inside_self_loop_yo, containing_node.as_ref())
     }
 
     fn adjust_edge_x(&self, edge: &ElkEdgeRef, x: f64) -> JsonResult<f64> {
@@ -2287,185 +2185,81 @@ impl JsonImporter {
             .find_map(|(key, stored)| if stored == path { Some(*key) } else { None })
     }
 
-    fn record_coordinate_modes_with_parent(
+    fn record_coordinate_modes_from_opts(
         &mut self,
-        element: &ElkGraphElementRef,
+        key: usize,
+        shape_opt: Option<ShapeCoords>,
+        edge_opt: Option<EdgeCoords>,
         parent: Option<&ElkGraphElementRef>,
     ) {
-        let (shape_opt, edge_opt) = if let Some(ref sync) = self.arena_sync {
-            let a = sync.arena();
-            match element {
-                ElkGraphElementRef::Node(node) => sync
-                    .node_id(node)
-                    .map(|nid| {
-                        let props = &a.node_properties[nid.idx()];
-                        (
-                            resolve_property_optional(props, CoreOptions::JSON_SHAPE_COORDS),
-                            resolve_property_optional(props, CoreOptions::JSON_EDGE_COORDS),
-                        )
-                    })
-                    .unwrap_or_else(|| {
-                        (
-                            get_property_optional(element, CoreOptions::JSON_SHAPE_COORDS),
-                            get_property_optional(element, CoreOptions::JSON_EDGE_COORDS),
-                        )
-                    }),
-                ElkGraphElementRef::Port(port) => sync
-                    .port_id(port)
-                    .map(|pid| {
-                        let props = &a.port_properties[pid.idx()];
-                        (
-                            resolve_property_optional(props, CoreOptions::JSON_SHAPE_COORDS),
-                            resolve_property_optional(props, CoreOptions::JSON_EDGE_COORDS),
-                        )
-                    })
-                    .unwrap_or_else(|| {
-                        (
-                            get_property_optional(element, CoreOptions::JSON_SHAPE_COORDS),
-                            get_property_optional(element, CoreOptions::JSON_EDGE_COORDS),
-                        )
-                    }),
-                ElkGraphElementRef::Edge(edge) => sync
-                    .edge_id(edge)
-                    .map(|eid| {
-                        let props = &a.edge_properties[eid.idx()];
-                        (
-                            resolve_property_optional(props, CoreOptions::JSON_SHAPE_COORDS),
-                            resolve_property_optional(props, CoreOptions::JSON_EDGE_COORDS),
-                        )
-                    })
-                    .unwrap_or_else(|| {
-                        (
-                            get_property_optional(element, CoreOptions::JSON_SHAPE_COORDS),
-                            get_property_optional(element, CoreOptions::JSON_EDGE_COORDS),
-                        )
-                    }),
-                ElkGraphElementRef::Label(label) => sync
-                    .label_id(label)
-                    .map(|lid| {
-                        let props = &a.label_properties[lid.idx()];
-                        (
-                            resolve_property_optional(props, CoreOptions::JSON_SHAPE_COORDS),
-                            resolve_property_optional(props, CoreOptions::JSON_EDGE_COORDS),
-                        )
-                    })
-                    .unwrap_or_else(|| {
-                        (
-                            get_property_optional(element, CoreOptions::JSON_SHAPE_COORDS),
-                            get_property_optional(element, CoreOptions::JSON_EDGE_COORDS),
-                        )
-                    }),
-            }
-        } else {
-            (
-                get_property_optional(element, CoreOptions::JSON_SHAPE_COORDS),
-                get_property_optional(element, CoreOptions::JSON_EDGE_COORDS),
-            )
-        };
-
         let mut shape_mode = shape_opt.unwrap_or(ShapeCoords::Inherit);
         if shape_mode == ShapeCoords::Inherit {
-            shape_mode = parent
-                .map(|p| self.shape_coords_mode(p))
-                .unwrap_or(ShapeCoords::Parent);
+            shape_mode = if self.shape_coords_map.is_empty() {
+                ShapeCoords::Parent
+            } else {
+                parent
+                    .map(|p| self.shape_coords_mode(p))
+                    .unwrap_or(ShapeCoords::Parent)
+            };
         }
-        let key = element_key(element);
-        self.shape_coords_map.insert(key, shape_mode);
+        if shape_mode != ShapeCoords::Parent {
+            self.shape_coords_map.insert(key, shape_mode);
+        }
 
         let mut edge_mode = edge_opt.unwrap_or(EdgeCoords::Inherit);
         if edge_mode == EdgeCoords::Inherit {
-            edge_mode = parent
-                .map(|p| self.edge_coords_mode(p))
-                .unwrap_or(EdgeCoords::Container);
+            edge_mode = if self.edge_coords_map.is_empty() {
+                EdgeCoords::Container
+            } else {
+                parent
+                    .map(|p| self.edge_coords_mode(p))
+                    .unwrap_or(EdgeCoords::Container)
+            };
         }
-        self.edge_coords_map.insert(key, edge_mode);
+        if edge_mode != EdgeCoords::Container {
+            self.edge_coords_map.insert(key, edge_mode);
+        }
     }
 
-    fn record_global_coords_node(&mut self, node: &ElkNodeRef) {
-        let parent = if let Some(ref sync) = self.arena_sync {
-            sync.node_id(node)
-                .and_then(|nid| sync.arena().node_parent[nid.idx()])
-                .map(|pid| sync.node_ref(pid).clone())
-        } else {
-            node.borrow().parent()
-        };
-        let ancestor = parent
-            .as_ref()
-            .and_then(|p| self.shape_ancestor(&ElkGraphElementRef::Node(p.clone())));
-        let dx = ancestor.as_ref().map(|a| self.global_x(a)).unwrap_or(0.0);
-        let dy = ancestor.as_ref().map(|a| self.global_y(a)).unwrap_or(0.0);
-        let (nx, ny) = if let Some(ref sync) = self.arena_sync {
-            if let Some(nid) = sync.node_id(node) {
-                let a = sync.arena();
-                (a.node_x[nid.idx()], a.node_y[nid.idx()])
-            } else {
+    fn resolve_global_xy(&self, element: &ElkGraphElementRef) -> (f64, f64) {
+        let key = element_key(element);
+        {
+            let gx_map = self.global_x_map.borrow();
+            if let Some(&gx) = gx_map.get(&key) {
+                let gy = self.global_y_map.borrow().get(&key).copied().unwrap_or(0.0);
+                return (gx, gy);
+            }
+        }
+        let (parent, lx, ly) = match element {
+            ElkGraphElementRef::Node(node) => {
                 let mut n = node.borrow_mut();
+                let p = n.parent().map(ElkGraphElementRef::Node);
                 let s = n.connectable().shape();
-                (s.x(), s.y())
+                (p, s.x(), s.y())
             }
-        } else {
-            let mut n = node.borrow_mut();
-            let s = n.connectable().shape();
-            (s.x(), s.y())
-        };
-        self.global_x_map.insert(node_key(node), nx + dx);
-        self.global_y_map.insert(node_key(node), ny + dy);
-    }
-
-    fn record_global_coords_port(&mut self, port: &ElkPortRef) {
-        let parent = if let Some(ref sync) = self.arena_sync {
-            sync.port_id(port)
-                .map(|pid| sync.node_ref(sync.arena().port_owner[pid.idx()]).clone())
-        } else {
-            port.borrow().parent()
-        };
-        let ancestor = parent
-            .as_ref()
-            .and_then(|p| self.shape_ancestor(&ElkGraphElementRef::Node(p.clone())));
-        let dx = ancestor.as_ref().map(|a| self.global_x(a)).unwrap_or(0.0);
-        let dy = ancestor.as_ref().map(|a| self.global_y(a)).unwrap_or(0.0);
-        let (px, py) = if let Some(ref sync) = self.arena_sync {
-            if let Some(pid) = sync.port_id(port) {
-                let a = sync.arena();
-                (a.port_x[pid.idx()], a.port_y[pid.idx()])
-            } else {
-                let mut p = port.borrow_mut();
-                let s = p.connectable().shape();
-                (s.x(), s.y())
+            ElkGraphElementRef::Port(port) => {
+                let mut p_mut = port.borrow_mut();
+                let p = p_mut.parent().map(ElkGraphElementRef::Node);
+                let s = p_mut.connectable().shape();
+                (p, s.x(), s.y())
             }
-        } else {
-            let mut p = port.borrow_mut();
-            let s = p.connectable().shape();
-            (s.x(), s.y())
-        };
-        self.global_x_map.insert(port_key(port), px + dx);
-        self.global_y_map.insert(port_key(port), py + dy);
-    }
-
-    fn record_global_coords_label(&mut self, label: &ElkLabelRef) {
-        let parent = if let Some(ref sync) = self.arena_sync {
-            sync.label_id(label)
-                .and_then(|lid| sync.label_parent_ref(lid))
-        } else {
-            label.borrow().parent()
+            ElkGraphElementRef::Label(label) => {
+                let mut l = label.borrow_mut();
+                let p = l.parent();
+                let s = l.shape();
+                (p, s.x(), s.y())
+            }
+            ElkGraphElementRef::Edge(_) => return (0.0, 0.0),
         };
         let ancestor = parent.as_ref().and_then(|p| self.shape_ancestor(p));
-        let dx = ancestor.as_ref().map(|a| self.global_x(a)).unwrap_or(0.0);
-        let dy = ancestor.as_ref().map(|a| self.global_y(a)).unwrap_or(0.0);
-        let (lx, ly) = if let Some(ref sync) = self.arena_sync {
-            if let Some(lid) = sync.label_id(label) {
-                let a = sync.arena();
-                (a.label_x[lid.idx()], a.label_y[lid.idx()])
-            } else {
-                let mut l = label.borrow_mut();
-                (l.shape().x(), l.shape().y())
-            }
-        } else {
-            let mut l = label.borrow_mut();
-            (l.shape().x(), l.shape().y())
-        };
-        self.global_x_map.insert(label_key(label), lx + dx);
-        self.global_y_map.insert(label_key(label), ly + dy);
+        let (dx, dy) = ancestor
+            .as_ref()
+            .map(|a| self.resolve_global_xy(a))
+            .unwrap_or((0.0, 0.0));
+        let (gx, gy) = (lx + dx, ly + dy);
+        self.global_x_map.borrow_mut().insert(key, gx);
+        self.global_y_map.borrow_mut().insert(key, gy);
+        (gx, gy)
     }
 
     fn shape_ancestor(&self, element: &ElkGraphElementRef) -> Option<ElkGraphElementRef> {
@@ -2478,96 +2272,29 @@ impl JsonImporter {
         }
     }
 
-    fn json_parent(&self, element: &ElkGraphElementRef) -> Option<ElkGraphElementRef> {
-        // Arena path: resolve parent via arena indices (no borrow)
-        if let Some(ref sync) = self.arena_sync {
-            match element {
-                ElkGraphElementRef::Node(node) => {
-                    if let Some(nid) = sync.node_id(node) {
-                        return sync.arena().node_parent[nid.idx()]
-                            .map(|pid| ElkGraphElementRef::Node(sync.node_ref(pid).clone()));
-                    }
-                }
-                ElkGraphElementRef::Port(port) => {
-                    if let Some(pid) = sync.port_id(port) {
-                        let owner = sync.arena().port_owner[pid.idx()];
-                        return Some(ElkGraphElementRef::Node(sync.node_ref(owner).clone()));
-                    }
-                }
-                _ => {}
-            }
-        }
-        match element {
-            ElkGraphElementRef::Node(node) => node.borrow().parent().map(ElkGraphElementRef::Node),
-            ElkGraphElementRef::Port(port) => port.borrow().parent().map(ElkGraphElementRef::Node),
-            ElkGraphElementRef::Edge(edge) => self
-                .edge_original_parent
-                .get(&edge_key(edge))
-                .cloned()
-                .map(ElkGraphElementRef::Node),
-            ElkGraphElementRef::Label(label) => {
-                if let Some(ref sync) = self.arena_sync {
-                    if let Some(lid) = sync.label_id(label) {
-                        return sync.label_parent_ref(lid);
-                    }
-                }
-                label.borrow().parent()
-            }
-        }
-    }
-
-    fn global_x(&self, element: &ElkGraphElementRef) -> f64 {
-        match element {
-            ElkGraphElementRef::Node(node) => self
-                .global_x_map
-                .get(&node_key(node))
-                .copied()
-                .unwrap_or(0.0),
-            ElkGraphElementRef::Port(port) => self
-                .global_x_map
-                .get(&port_key(port))
-                .copied()
-                .unwrap_or(0.0),
-            ElkGraphElementRef::Label(label) => self
-                .global_x_map
-                .get(&label_key(label))
-                .copied()
-                .unwrap_or(0.0),
-            ElkGraphElementRef::Edge(_) => 0.0,
-        }
-    }
-
-    fn global_y(&self, element: &ElkGraphElementRef) -> f64 {
-        match element {
-            ElkGraphElementRef::Node(node) => self
-                .global_y_map
-                .get(&node_key(node))
-                .copied()
-                .unwrap_or(0.0),
-            ElkGraphElementRef::Port(port) => self
-                .global_y_map
-                .get(&port_key(port))
-                .copied()
-                .unwrap_or(0.0),
-            ElkGraphElementRef::Label(label) => self
-                .global_y_map
-                .get(&label_key(label))
-                .copied()
-                .unwrap_or(0.0),
-            ElkGraphElementRef::Edge(_) => 0.0,
-        }
-    }
-
+    #[inline]
     fn shape_coords_mode(&self, element: &ElkGraphElementRef) -> ShapeCoords {
+        if self.shape_coords_map.is_empty() {
+            return ShapeCoords::Parent;
+        }
         self.shape_coords_map
             .get(&element_key(element))
             .copied()
             .unwrap_or(ShapeCoords::Parent)
     }
 
+    #[inline]
     fn edge_coords_mode(&self, element: &ElkGraphElementRef) -> EdgeCoords {
+        self.edge_coords_mode_by_key(element_key(element))
+    }
+
+    #[inline]
+    fn edge_coords_mode_by_key(&self, key: usize) -> EdgeCoords {
+        if self.edge_coords_map.is_empty() {
+            return EdgeCoords::Container;
+        }
         self.edge_coords_map
-            .get(&element_key(element))
+            .get(&key)
             .copied()
             .unwrap_or(EdgeCoords::Container)
     }
@@ -2745,36 +2472,6 @@ fn create_bend_point(section: &ElkEdgeSectionRef, x: f64, y: f64) {
     section.borrow_mut().bend_points().push(bend);
 }
 
-fn get_property_optional<T: Clone + Send + Sync + 'static>(
-    element: &ElkGraphElementRef,
-    property: &Property<T>,
-) -> Option<T> {
-    match element {
-        ElkGraphElementRef::Node(node) => {
-            let mut node_mut = node.borrow_mut();
-            resolve_property_optional(
-                node_mut.connectable().shape().graph_element().properties(),
-                property,
-            )
-        }
-        ElkGraphElementRef::Port(port) => {
-            let mut port_mut = port.borrow_mut();
-            resolve_property_optional(
-                port_mut.connectable().shape().graph_element().properties(),
-                property,
-            )
-        }
-        ElkGraphElementRef::Edge(edge) => {
-            let mut edge_mut = edge.borrow_mut();
-            resolve_property_optional(edge_mut.element().properties(), property)
-        }
-        ElkGraphElementRef::Label(label) => {
-            let mut label_mut = label.borrow_mut();
-            resolve_property_optional(label_mut.shape().graph_element().properties(), property)
-        }
-    }
-}
-
 fn resolve_property_optional<T: Clone + Send + Sync + 'static>(
     props: &MapPropertyHolder,
     property: &Property<T>,
@@ -2797,6 +2494,7 @@ fn resolve_proxy<T: Clone + Send + Sync + 'static>(
         .and_then(|resolved| resolved.downcast_ref::<T>().cloned())
 }
 
+#[cfg(test)]
 fn with_node_properties_mut<R>(
     node: &ElkNodeRef,
     f: impl FnOnce(&mut MapPropertyHolder) -> R,
@@ -2810,6 +2508,7 @@ fn with_node_properties_mut<R>(
     f(props)
 }
 
+#[cfg(test)]
 fn with_port_properties_mut<R>(
     port: &ElkPortRef,
     f: impl FnOnce(&mut MapPropertyHolder) -> R,
@@ -2841,51 +2540,8 @@ fn with_label_properties_mut<R>(
     f(props)
 }
 
-fn node_children(node: &ElkNodeRef) -> Vec<ElkNodeRef> {
-    node.borrow_mut().children().iter().cloned().collect()
-}
-
 fn node_ports(node: &ElkNodeRef) -> Vec<ElkPortRef> {
     node.borrow_mut().ports().iter().cloned().collect()
-}
-
-fn node_labels(node: &ElkNodeRef) -> Vec<ElkLabelRef> {
-    node.borrow_mut()
-        .connectable()
-        .shape()
-        .graph_element()
-        .labels()
-        .iter()
-        .cloned()
-        .collect()
-}
-
-fn node_edges(node: &ElkNodeRef) -> Vec<ElkEdgeRef> {
-    node.borrow_mut()
-        .contained_edges()
-        .iter()
-        .cloned()
-        .collect()
-}
-
-fn port_labels(port: &ElkPortRef) -> Vec<ElkLabelRef> {
-    port.borrow_mut()
-        .connectable()
-        .shape()
-        .graph_element()
-        .labels()
-        .iter()
-        .cloned()
-        .collect()
-}
-
-fn edge_labels(edge: &ElkEdgeRef) -> Vec<ElkLabelRef> {
-    edge.borrow_mut()
-        .element()
-        .labels()
-        .iter()
-        .cloned()
-        .collect()
 }
 
 fn parse_bool_layout_option(value: &Value) -> Option<bool> {

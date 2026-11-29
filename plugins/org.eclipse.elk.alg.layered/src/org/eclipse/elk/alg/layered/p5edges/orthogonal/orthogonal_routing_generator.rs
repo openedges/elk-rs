@@ -11,13 +11,53 @@ use crate::org::eclipse::elk::alg::layered::options::{InternalProperties, PortTy
 use crate::org::eclipse::elk::alg::layered::p5edges::orthogonal::direction::base_routing_direction_strategy::RoutingDirectionStrategy;
 use crate::org::eclipse::elk::alg::layered::p5edges::orthogonal::direction::routing_direction::RoutingDirection;
 use crate::org::eclipse::elk::alg::layered::p5edges::orthogonal::hyper_edge_cycle_detector::{
-    HyperEdgeCycleDetector, SegmentDep,
+    FlatCycleScratch, HyperEdgeCycleDetector, SegmentDep,
 };
 use crate::org::eclipse::elk::alg::layered::p5edges::orthogonal::hyper_edge_segment::{HyperEdgeSegment, HyperEdgeSegmentRef};
 use crate::org::eclipse::elk::alg::layered::p5edges::orthogonal::hyper_edge_segment_dependency::{
     DependencyType, HyperEdgeSegmentDependency, CRITICAL_DEPENDENCY_WEIGHT,
 };
 use crate::org::eclipse::elk::alg::layered::p5edges::orthogonal::hyper_edge_segment_splitter::HyperEdgeSegmentSplitter;
+
+#[derive(Clone, Copy)]
+struct ActiveSeg {
+    idx: u32,
+    is_simple: bool,
+    start: f64,
+    end: f64,
+    out0: f64,
+    in0: f64,
+}
+
+#[derive(Default)]
+struct RoutingScratch {
+    port_to_segment_map: FxHashMap<usize, HyperEdgeSegmentRef>,
+    seg_start: Vec<f64>,
+    seg_end: Vec<f64>,
+    seg_active: Vec<bool>,
+    has_incoming_coords: Vec<bool>,
+    out_offsets: Vec<usize>,
+    out_coords: Vec<f64>,
+    in_offsets: Vec<usize>,
+    in_coords: Vec<f64>,
+    active_indices: Vec<usize>,
+    active_segs: Vec<ActiveSeg>,
+    deps: Vec<SegmentDep>,
+    crit_deps: Vec<SegmentDep>,
+    cycle_scratch: FlatCycleScratch,
+    // Topological numbering reusable buffers
+    topo_in_deg: Vec<i32>,
+    topo_out_deg: Vec<i32>,
+    topo_out_offsets: Vec<usize>,
+    topo_in_offsets: Vec<usize>,
+    topo_out_targets: Vec<usize>,
+    topo_in_sources: Vec<usize>,
+    topo_out_cursor: Vec<usize>,
+    topo_in_cursor: Vec<usize>,
+    topo_slots: Vec<i32>,
+    topo_sources: VecDeque<usize>,
+    topo_rightward: VecDeque<usize>,
+}
 
 pub struct OrthogonalRoutingGenerator {
     routing_direction: RoutingDirection,
@@ -26,6 +66,7 @@ pub struct OrthogonalRoutingGenerator {
     conflict_threshold: f64,
     critical_conflict_threshold: f64,
     debug_prefix: Option<String>,
+    scratch: RoutingScratch,
 }
 
 impl OrthogonalRoutingGenerator {
@@ -51,6 +92,7 @@ impl OrthogonalRoutingGenerator {
             conflict_threshold: Self::CONFLICT_THRESHOLD_FACTOR * edge_spacing,
             critical_conflict_threshold: 0.0,
             debug_prefix,
+            scratch: RoutingScratch::default(),
         }
     }
 
@@ -65,74 +107,86 @@ impl OrthogonalRoutingGenerator {
         start_pos: f64,
         sync: &ArenaSync,
     ) -> i32 {
-        let mut port_to_segment_map: FxHashMap<usize, HyperEdgeSegmentRef> = FxHashMap::default();
+        let mut scratch = std::mem::take(&mut self.scratch);
+        scratch.port_to_segment_map.clear();
         let mut edge_segments: Vec<HyperEdgeSegmentRef> = Vec::new();
 
         self.create_hyper_edge_segments(
             source_layer_nodes,
             self.routing_strategy.get_source_port_side(),
             &mut edge_segments,
-            &mut port_to_segment_map,
+            &mut scratch.port_to_segment_map,
             sync,
         );
         self.create_hyper_edge_segments(
             target_layer_nodes,
             self.routing_strategy.get_target_port_side(),
             &mut edge_segments,
-            &mut port_to_segment_map,
+            &mut scratch.port_to_segment_map,
             sync,
         );
+        // Drop segment Rc handles from map immediately (only needed during segment creation).
+        scratch.port_to_segment_map.clear();
         self.trace_segments("initial", &edge_segments);
 
         // Pre-extract flat segment extents and connection coordinates once for both
         // minimum-distance computation and dependency detection (eliminating RefCell churn).
         let num_segs = edge_segments.len();
-        let mut seg_start = Vec::with_capacity(num_segs);
-        let mut seg_end = Vec::with_capacity(num_segs);
-        let mut seg_active = Vec::with_capacity(num_segs);
-        let mut has_incoming_coords = Vec::with_capacity(num_segs);
-        let mut out_offsets = Vec::with_capacity(num_segs + 1);
-        let mut out_coords: Vec<f64> = Vec::new();
-        let mut in_offsets = Vec::with_capacity(num_segs + 1);
-        let mut in_coords: Vec<f64> = Vec::new();
-        let mut active_indices: Vec<usize> = Vec::with_capacity(num_segs);
+        scratch.seg_start.clear();
+        scratch.seg_end.clear();
+        scratch.seg_active.clear();
+        scratch.has_incoming_coords.clear();
+        scratch.out_offsets.clear();
+        scratch.out_coords.clear();
+        scratch.in_offsets.clear();
+        scratch.in_coords.clear();
+        scratch.active_indices.clear();
+        scratch.seg_start.reserve(num_segs);
+        scratch.seg_end.reserve(num_segs);
+        scratch.seg_active.reserve(num_segs);
+        scratch.has_incoming_coords.reserve(num_segs);
+        scratch.out_offsets.reserve(num_segs + 1);
+        scratch.in_offsets.reserve(num_segs + 1);
+        scratch.active_indices.reserve(num_segs);
         let mut all_active_ordered = true;
-        out_offsets.push(0);
-        in_offsets.push(0);
+        scratch.out_offsets.push(0);
+        scratch.in_offsets.push(0);
         for (idx, segment) in edge_segments.iter().enumerate() {
             let g = segment.borrow();
             let s = g.start_coordinate();
             let e = g.end_coordinate();
             let is_active = (s - e).abs() >= Self::TOLERANCE;
-            seg_start.push(s);
-            seg_end.push(e);
-            seg_active.push(is_active);
+            scratch.seg_start.push(s);
+            scratch.seg_end.push(e);
+            scratch.seg_active.push(is_active);
             if is_active {
                 if !s.is_finite() || !e.is_finite() || s > e {
                     all_active_ordered = false;
                 }
-                active_indices.push(idx);
+                scratch.active_indices.push(idx);
             }
             let out_slice = g.outgoing_connection_coordinates();
-            out_coords.extend_from_slice(out_slice);
-            out_offsets.push(out_coords.len());
+            scratch.out_coords.extend_from_slice(out_slice);
+            scratch.out_offsets.push(scratch.out_coords.len());
             let in_slice = g.incoming_connection_coordinates();
-            has_incoming_coords.push(!in_slice.is_empty());
-            in_coords.extend_from_slice(in_slice);
-            in_offsets.push(in_coords.len());
+            scratch.has_incoming_coords.push(!in_slice.is_empty());
+            scratch.in_coords.extend_from_slice(in_slice);
+            scratch.in_offsets.push(scratch.in_coords.len());
         }
 
-        let min_incoming = Self::minimum_difference(&in_coords);
-        let min_outgoing = Self::minimum_difference(&out_coords);
+        let min_incoming = Self::minimum_difference(&scratch.in_coords);
+        let min_outgoing = Self::minimum_difference(&scratch.out_coords);
         self.critical_conflict_threshold =
             Self::CRITICAL_CONFLICT_THRESHOLD_FACTOR * min_incoming.min(min_outgoing);
 
         let max_thresh = self.conflict_threshold.max(self.critical_conflict_threshold);
-        let can_interval_skip = max_thresh.is_finite() && max_thresh >= 0.0;
+        let can_interval_skip = self.conflict_threshold.is_finite()
+            && self.critical_conflict_threshold.is_finite()
+            && max_thresh >= 0.0;
         let use_sweep_line = can_interval_skip && all_active_ordered;
 
-        let mut deps: Vec<SegmentDep> = Vec::new();
-        let mut crit_deps: Vec<SegmentDep> = Vec::new();
+        scratch.deps.clear();
+        scratch.crit_deps.clear();
 
         #[inline]
         #[allow(clippy::too_many_arguments)]
@@ -234,73 +288,100 @@ impl OrthogonalRoutingGenerator {
         }
 
         if use_sweep_line {
-            #[derive(Clone, Copy)]
-            struct ActiveSeg {
-                idx: u32,
-                is_simple: bool,
-                start: f64,
-                end: f64,
-                out0: f64,
-                in0: f64,
+            scratch.active_segs.clear();
+            scratch.active_segs.reserve(scratch.active_indices.len());
+            for &idx in &scratch.active_indices {
+                let os = scratch.out_offsets[idx];
+                let oe = scratch.out_offsets[idx + 1];
+                let is = scratch.in_offsets[idx];
+                let ie = scratch.in_offsets[idx + 1];
+                let is_simple = oe - os == 1 && ie - is == 1;
+                scratch.active_segs.push(ActiveSeg {
+                    idx: idx as u32,
+                    is_simple,
+                    start: scratch.seg_start[idx],
+                    end: scratch.seg_end[idx],
+                    out0: if is_simple { scratch.out_coords[os] } else { 0.0 },
+                    in0: if is_simple { scratch.in_coords[is] } else { 0.0 },
+                });
             }
-
-            let mut active_segs: Vec<ActiveSeg> = active_indices
-                .iter()
-                .map(|&idx| {
-                    let os = out_offsets[idx];
-                    let oe = out_offsets[idx + 1];
-                    let is = in_offsets[idx];
-                    let ie = in_offsets[idx + 1];
-                    let is_simple = oe - os == 1 && ie - is == 1;
-                    ActiveSeg {
-                        idx: idx as u32,
-                        is_simple,
-                        start: seg_start[idx],
-                        end: seg_end[idx],
-                        out0: if is_simple { out_coords[os] } else { 0.0 },
-                        in0: if is_simple { in_coords[is] } else { 0.0 },
-                    }
-                })
-                .collect();
-            active_segs.sort_unstable_by(|a, b| {
+            scratch.active_segs.sort_unstable_by(|a, b| {
                 a.start.total_cmp(&b.start).then_with(|| a.idx.cmp(&b.idx))
             });
 
             let crit_t = self.critical_conflict_threshold;
             let conf_t = self.conflict_threshold;
+            let crit_le_conf = crit_t <= conf_t;
+            let active_segs = &scratch.active_segs;
             let active_len = active_segs.len();
+            let deps = &mut scratch.deps;
+            let crit_deps = &mut scratch.crit_deps;
             for pos_a in 0..active_len {
                 let a = active_segs[pos_a];
-                let a_end = a.end;
+                let sa = a.start;
+                let ea = a.end;
+                let oa = a.out0;
+                let ia = a.in0;
+                let pa = a.idx;
                 for &b in &active_segs[(pos_a + 1)..active_len] {
-                    if a_end < b.start - max_thresh {
+                    if ea < b.start - max_thresh {
                         break;
                     }
                     if a.is_simple && b.is_simple {
-                        // Inline 1-in/1-out scalar fast path: zero scattered memory gathers,
-                        // zero loop overhead, bit-identical to `evaluate_pair`.
-                        let (s1, e1, o1, i1, pi, s2, e2, o2, i2, pj) = if a.idx < b.idx {
-                            (a.start, a.end, a.out0, a.in0, a.idx, b.start, b.end, b.out0, b.in0, b.idx)
-                        } else {
-                            (b.start, b.end, b.out0, b.in0, b.idx, a.start, a.end, a.out0, a.in0, a.idx)
-                        };
-                        let c1 = if o1 > i2 - crit_t && o1 < i2 + crit_t {
+                        // Swap-free 1-in/1-out scalar fast path: avoids 50%-mispredicted
+                        // `a.idx < b.idx` 10-variable swap and gates `crit_t` check behind
+                        // `conf_t` when `crit_t <= conf_t` (true for ~98% of non-conflicting pairs).
+                        let sb = b.start;
+                        let eb = b.end;
+                        let ob = b.out0;
+                        let ib = b.in0;
+                        let pb = b.idx;
+
+                        let c_ab = if crit_le_conf {
+                            if oa > ib - conf_t && oa < ib + conf_t {
+                                if oa > ib - crit_t && oa < ib + crit_t {
+                                    Self::CRITICAL_CONFLICTS_DETECTED
+                                } else {
+                                    1
+                                }
+                            } else {
+                                0
+                            }
+                        } else if oa > ib - crit_t && oa < ib + crit_t {
                             Self::CRITICAL_CONFLICTS_DETECTED
-                        } else if o1 > i2 - conf_t && o1 < i2 + conf_t {
+                        } else if oa > ib - conf_t && oa < ib + conf_t {
                             1
                         } else {
                             0
                         };
-                        let c2 = if o2 > i1 - crit_t && o2 < i1 + crit_t {
+
+                        let c_ba = if crit_le_conf {
+                            if ob > ia - conf_t && ob < ia + conf_t {
+                                if ob > ia - crit_t && ob < ia + crit_t {
+                                    Self::CRITICAL_CONFLICTS_DETECTED
+                                } else {
+                                    1
+                                }
+                            } else {
+                                0
+                            }
+                        } else if ob > ia - crit_t && ob < ia + crit_t {
                             Self::CRITICAL_CONFLICTS_DETECTED
-                        } else if o2 > i1 - conf_t && o2 < i1 + conf_t {
+                        } else if ob > ia - conf_t && ob < ia + conf_t {
                             1
                         } else {
                             0
                         };
-                        if c1 == Self::CRITICAL_CONFLICTS_DETECTED
-                            || c2 == Self::CRITICAL_CONFLICTS_DETECTED
+
+                        if c_ab == Self::CRITICAL_CONFLICTS_DETECTED
+                            || c_ba == Self::CRITICAL_CONFLICTS_DETECTED
                         {
+                            // Preserve exact (pi < pj) push order on the rare critical branch.
+                            let (c1, c2, pi, pj) = if pa < pb {
+                                (c_ab, c_ba, pa, pb)
+                            } else {
+                                (c_ba, c_ab, pb, pa)
+                            };
                             if c1 == Self::CRITICAL_CONFLICTS_DETECTED {
                                 let dep = SegmentDep {
                                     source: pj,
@@ -322,27 +403,28 @@ impl OrthogonalRoutingGenerator {
                                 crit_deps.push(dep);
                             }
                         } else {
-                            let cr1 = i32::from(o1 >= s2 && o1 <= e2)
-                                + i32::from(i2 >= s1 && i2 <= e1);
-                            let cr2 = i32::from(o2 >= s1 && o2 <= e1)
-                                + i32::from(i1 >= s2 && i1 <= e2);
-                            let d1 = Self::CONFLICT_PENALTY * c1 + Self::CROSSING_PENALTY * cr1;
-                            let d2 = Self::CONFLICT_PENALTY * c2 + Self::CROSSING_PENALTY * cr2;
-                            if d1 < d2 {
+                            let cr_ab = i32::from(oa >= sb && oa <= eb)
+                                + i32::from(ib >= sa && ib <= ea);
+                            let cr_ba = i32::from(ob >= sa && ob <= ea)
+                                + i32::from(ia >= sb && ia <= eb);
+                            let d_ab = Self::CONFLICT_PENALTY * c_ab + Self::CROSSING_PENALTY * cr_ab;
+                            let d_ba = Self::CONFLICT_PENALTY * c_ba + Self::CROSSING_PENALTY * cr_ba;
+                            if d_ab < d_ba {
                                 deps.push(SegmentDep {
-                                    source: pi,
-                                    target: pj,
-                                    weight: d2 - d1,
+                                    source: pa,
+                                    target: pb,
+                                    weight: d_ba - d_ab,
                                     is_critical: false,
                                 });
-                            } else if d1 > d2 {
+                            } else if d_ab > d_ba {
                                 deps.push(SegmentDep {
-                                    source: pj,
-                                    target: pi,
-                                    weight: d1 - d2,
+                                    source: pb,
+                                    target: pa,
+                                    weight: d_ab - d_ba,
                                     is_critical: false,
                                 });
-                            } else if d1 > 0 && d2 > 0 {
+                            } else if d_ab > 0 {
+                                let (pi, pj) = if pa < pb { (pa, pb) } else { (pb, pa) };
                                 deps.push(SegmentDep {
                                     source: pi,
                                     target: pj,
@@ -358,41 +440,41 @@ impl OrthogonalRoutingGenerator {
                             }
                         }
                     } else {
-                        let (i, j) = if a.idx < b.idx {
-                            (a.idx as usize, b.idx as usize)
+                        let (i, j) = if pa < b.idx {
+                            (pa as usize, b.idx as usize)
                         } else {
-                            (b.idx as usize, a.idx as usize)
+                            (b.idx as usize, pa as usize)
                         };
                         evaluate_pair(
                             self,
                             i,
                             j,
-                            &seg_start,
-                            &seg_end,
-                            &out_offsets,
-                            &out_coords,
-                            &in_offsets,
-                            &in_coords,
-                            &mut deps,
-                            &mut crit_deps,
+                            &scratch.seg_start,
+                            &scratch.seg_end,
+                            &scratch.out_offsets,
+                            &scratch.out_coords,
+                            &scratch.in_offsets,
+                            &scratch.in_coords,
+                            deps,
+                            crit_deps,
                         );
                     }
                 }
             }
         } else {
             for i in 0..num_segs {
-                if !seg_active[i] {
+                if !scratch.seg_active[i] {
                     continue;
                 }
-                let he1_start = seg_start[i];
-                let he1_end = seg_end[i];
+                let he1_start = scratch.seg_start[i];
+                let he1_end = scratch.seg_end[i];
                 for j in (i + 1)..num_segs {
-                    if !seg_active[j] {
+                    if !scratch.seg_active[j] {
                         continue;
                     }
                     if can_interval_skip
-                        && (he1_end < seg_start[j] - max_thresh
-                            || seg_end[j] < he1_start - max_thresh)
+                        && (he1_end < scratch.seg_start[j] - max_thresh
+                            || scratch.seg_end[j] < he1_start - max_thresh)
                     {
                         continue;
                     }
@@ -400,14 +482,14 @@ impl OrthogonalRoutingGenerator {
                         self,
                         i,
                         j,
-                        &seg_start,
-                        &seg_end,
-                        &out_offsets,
-                        &out_coords,
-                        &in_offsets,
-                        &in_coords,
-                        &mut deps,
-                        &mut crit_deps,
+                        &scratch.seg_start,
+                        &scratch.seg_end,
+                        &scratch.out_offsets,
+                        &scratch.out_coords,
+                        &scratch.in_offsets,
+                        &scratch.in_coords,
+                        &mut scratch.deps,
+                        &mut scratch.crit_deps,
                     );
                 }
             }
@@ -422,19 +504,21 @@ impl OrthogonalRoutingGenerator {
         // Check for critical cycles directly on the tiny flat critical-dependency slice first.
         // Only materialize Rc<RefCell<HyperEdgeSegmentDependency>> if a genuine critical cycle
         // requires HyperEdgeSegmentSplitter; otherwise stay 100% on the zero-Rc flat arena path!
-        let critical_cycle_mark = if crit_deps.len() >= 2 {
-            let crit_mark = HyperEdgeCycleDetector::detect_cycles_flat(
+        let critical_cycle_mark = if scratch.crit_deps.len() >= 2 {
+            let crit_mark = HyperEdgeCycleDetector::detect_cycles_flat_with_scratch(
                 num_segs,
-                &crit_deps,
+                &scratch.crit_deps,
                 true,
                 use_sweep_line,
                 &mut random,
+                &mut scratch.cycle_scratch,
             );
-            if crit_deps
+            if scratch
+                .crit_deps
                 .iter()
                 .any(|d| crit_mark[d.source as usize] > crit_mark[d.target as usize])
             {
-                Some(crit_mark)
+                Some(crit_mark.to_vec())
             } else {
                 None
             }
@@ -446,14 +530,15 @@ impl OrthogonalRoutingGenerator {
             // Fast flat-arena path: zero Rc<RefCell<HyperEdgeSegmentDependency>> allocations
             // and zero O(deg) Vec remove/reverse scans.
             self.trace_segments("after_critical", &edge_segments);
-            let mark = HyperEdgeCycleDetector::detect_cycles_flat(
+            let mark = HyperEdgeCycleDetector::detect_cycles_flat_with_scratch(
                 num_segs,
-                &deps,
+                &scratch.deps,
                 false,
                 use_sweep_line,
                 &mut random,
+                &mut scratch.cycle_scratch,
             );
-            for dep in &mut deps {
+            for dep in &mut scratch.deps {
                 if mark[dep.source as usize] > mark[dep.target as usize] {
                     if dep.weight == 0 {
                         dep.weight = -1;
@@ -464,13 +549,13 @@ impl OrthogonalRoutingGenerator {
             }
             self.trace_segments("after_noncritical", &edge_segments);
 
-            let slots = Self::topological_numbering_flat(num_segs, &deps, &has_incoming_coords);
+            Self::topological_numbering_flat_into(num_segs, &mut scratch);
             let mut rank_count = -1;
             for (idx, segment) in edge_segments.iter().enumerate() {
-                if !seg_active[idx] {
+                if !scratch.seg_active[idx] {
                     continue;
                 }
-                let slot = slots[idx];
+                let slot = scratch.topo_slots[idx];
                 segment.borrow_mut().set_routing_slot(slot);
                 let segment_guard = segment.borrow();
                 rank_count = rank_count.max(slot);
@@ -483,6 +568,7 @@ impl OrthogonalRoutingGenerator {
             }
 
             self.routing_strategy.clear_created_junction_points();
+            self.scratch = scratch;
             return rank_count + 1;
         }
 
@@ -491,9 +577,11 @@ impl OrthogonalRoutingGenerator {
         // (preserving exact RNG state), then finish normally.
         let crit_mark = critical_cycle_mark.unwrap();
         if use_sweep_line {
-            deps.sort_by_key(|d| (d.source.min(d.target), d.source.max(d.target)));
+            scratch
+                .deps
+                .sort_by_key(|d| (d.source.min(d.target), d.source.max(d.target)));
         }
-        for dep in &deps {
+        for dep in &scratch.deps {
             let src = &edge_segments[dep.source as usize];
             let tgt = &edge_segments[dep.target as usize];
             if dep.is_critical {
@@ -552,6 +640,7 @@ impl OrthogonalRoutingGenerator {
         }
 
         self.routing_strategy.clear_created_junction_points();
+        self.scratch = scratch;
         rank_count + 1
     }
 
@@ -801,103 +890,114 @@ impl OrthogonalRoutingGenerator {
         }
     }
 
-    fn topological_numbering_flat(
-        n: usize,
-        deps: &[SegmentDep],
-        has_incoming_coords: &[bool],
-    ) -> Vec<i32> {
-        let mut in_deg = vec![0i32; n];
-        let mut out_deg = vec![0i32; n];
+    fn topological_numbering_flat_into(n: usize, scratch: &mut RoutingScratch) {
+        let deps = &scratch.deps;
+        let has_incoming_coords = &scratch.has_incoming_coords;
+        scratch.topo_in_deg.clear();
+        scratch.topo_in_deg.resize(n, 0);
+        scratch.topo_out_deg.clear();
+        scratch.topo_out_deg.resize(n, 0);
         for dep in deps {
             if dep.weight < 0 {
                 continue;
             }
-            out_deg[dep.source as usize] += 1;
-            in_deg[dep.target as usize] += 1;
+            scratch.topo_out_deg[dep.source as usize] += 1;
+            scratch.topo_in_deg[dep.target as usize] += 1;
         }
 
-        let mut out_offsets = Vec::with_capacity(n + 1);
-        let mut in_offsets = Vec::with_capacity(n + 1);
+        scratch.topo_out_offsets.clear();
+        scratch.topo_in_offsets.clear();
+        scratch.topo_out_offsets.reserve(n + 1);
+        scratch.topo_in_offsets.reserve(n + 1);
         let mut out_sum = 0usize;
         let mut in_sum = 0usize;
-        out_offsets.push(0);
-        in_offsets.push(0);
+        scratch.topo_out_offsets.push(0);
+        scratch.topo_in_offsets.push(0);
         for i in 0..n {
-            out_sum += out_deg[i] as usize;
-            in_sum += in_deg[i] as usize;
-            out_offsets.push(out_sum);
-            in_offsets.push(in_sum);
+            out_sum += scratch.topo_out_deg[i] as usize;
+            in_sum += scratch.topo_in_deg[i] as usize;
+            scratch.topo_out_offsets.push(out_sum);
+            scratch.topo_in_offsets.push(in_sum);
         }
 
-        let mut out_targets = vec![0usize; out_sum];
-        let mut in_sources = vec![0usize; in_sum];
-        let mut out_cursor = out_offsets[..n].to_vec();
-        let mut in_cursor = in_offsets[..n].to_vec();
+        scratch.topo_out_targets.resize(out_sum, 0);
+        scratch.topo_in_sources.resize(in_sum, 0);
+        scratch.topo_out_cursor.clear();
+        scratch
+            .topo_out_cursor
+            .extend_from_slice(&scratch.topo_out_offsets[..n]);
+        scratch.topo_in_cursor.clear();
+        scratch
+            .topo_in_cursor
+            .extend_from_slice(&scratch.topo_in_offsets[..n]);
         for dep in deps {
             if dep.weight < 0 {
                 continue;
             }
             let src = dep.source as usize;
             let tgt = dep.target as usize;
-            let po = out_cursor[src];
-            out_cursor[src] = po + 1;
-            out_targets[po] = tgt;
-            let pi = in_cursor[tgt];
-            in_cursor[tgt] = pi + 1;
-            in_sources[pi] = src;
+            let po = scratch.topo_out_cursor[src];
+            scratch.topo_out_cursor[src] = po + 1;
+            scratch.topo_out_targets[po] = tgt;
+            let pi = scratch.topo_in_cursor[tgt];
+            scratch.topo_in_cursor[tgt] = pi + 1;
+            scratch.topo_in_sources[pi] = src;
         }
 
-        let mut slots = vec![0i32; n];
-        let mut sources: VecDeque<usize> = VecDeque::new();
-        let mut rightward_targets: VecDeque<usize> = VecDeque::new();
-        for i in 0..n {
-            if in_deg[i] == 0 {
-                sources.push_back(i);
+        scratch.topo_slots.clear();
+        scratch.topo_slots.resize(n, 0);
+        scratch.topo_sources.clear();
+        scratch.topo_rightward.clear();
+        for (i, &has_in) in has_incoming_coords.iter().enumerate().take(n) {
+            if scratch.topo_in_deg[i] == 0 {
+                scratch.topo_sources.push_back(i);
             }
-            if out_deg[i] == 0 && !has_incoming_coords[i] {
-                rightward_targets.push_back(i);
+            if scratch.topo_out_deg[i] == 0 && !has_in {
+                scratch.topo_rightward.push_back(i);
             }
         }
 
         let mut max_rank = -1;
-        while let Some(node) = sources.pop_front() {
-            let new_slot = slots[node] + 1;
-            for &tgt in &out_targets[out_offsets[node]..out_offsets[node + 1]] {
-                if slots[tgt] < new_slot {
-                    slots[tgt] = new_slot;
+        while let Some(node) = scratch.topo_sources.pop_front() {
+            let new_slot = scratch.topo_slots[node] + 1;
+            for &tgt in
+                &scratch.topo_out_targets[scratch.topo_out_offsets[node]..scratch.topo_out_offsets[node + 1]]
+            {
+                if scratch.topo_slots[tgt] < new_slot {
+                    scratch.topo_slots[tgt] = new_slot;
                 }
-                if slots[tgt] > max_rank {
-                    max_rank = slots[tgt];
+                if scratch.topo_slots[tgt] > max_rank {
+                    max_rank = scratch.topo_slots[tgt];
                 }
-                in_deg[tgt] -= 1;
-                if in_deg[tgt] == 0 {
-                    sources.push_back(tgt);
+                scratch.topo_in_deg[tgt] -= 1;
+                if scratch.topo_in_deg[tgt] == 0 {
+                    scratch.topo_sources.push_back(tgt);
                 }
             }
         }
 
         if max_rank > -1 {
-            for &node in &rightward_targets {
-                slots[node] = max_rank;
+            for &node in &scratch.topo_rightward {
+                scratch.topo_slots[node] = max_rank;
             }
-            while let Some(node) = rightward_targets.pop_front() {
-                let new_slot = slots[node] - 1;
-                for &src in &in_sources[in_offsets[node]..in_offsets[node + 1]] {
+            while let Some(node) = scratch.topo_rightward.pop_front() {
+                let new_slot = scratch.topo_slots[node] - 1;
+                for &src in
+                    &scratch.topo_in_sources[scratch.topo_in_offsets[node]..scratch.topo_in_offsets[node + 1]]
+                {
                     if has_incoming_coords[src] {
                         continue;
                     }
-                    if slots[src] > new_slot {
-                        slots[src] = new_slot;
+                    if scratch.topo_slots[src] > new_slot {
+                        scratch.topo_slots[src] = new_slot;
                     }
-                    out_deg[src] -= 1;
-                    if out_deg[src] == 0 {
-                        rightward_targets.push_back(src);
+                    scratch.topo_out_deg[src] -= 1;
+                    if scratch.topo_out_deg[src] == 0 {
+                        scratch.topo_rightward.push_back(src);
                     }
                 }
             }
         }
-
-        slots
     }
 
     fn topological_numbering(segments: &[HyperEdgeSegmentRef]) {

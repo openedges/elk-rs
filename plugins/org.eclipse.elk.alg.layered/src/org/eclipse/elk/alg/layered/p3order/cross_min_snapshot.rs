@@ -81,6 +81,8 @@ pub struct CrossMinSnapshot {
     port_owner: Vec<u32>,
     /// Whether this port has at least one incident in-layer edge
     port_has_in_layer_edge: Vec<bool>,
+    /// Compact 1-byte IO bitmask per port: bit 0 = has incoming, bit 1 = has outgoing
+    port_io_flags: Vec<u8>,
     /// Single connected neighbor port ID when total degree == 1 (`u32::MAX` otherwise)
     port_single_neighbor: Vec<u32>,
     /// Encoded single cross-layer neighbor when total degree == 1 and `!port_has_in_layer_edge`:
@@ -344,12 +346,21 @@ impl CrossMinSnapshot {
             port_out_offset.push(port_out_tgt.len() as u32);
         }
 
-        // Precompute per-port single-edge fast-path tables
+        // Precompute per-port single-edge fast-path tables and 1-byte IO bitmask
+        let mut port_io_flags = vec![0u8; n_ports];
         let mut port_single_neighbor = vec![u32::MAX; n_ports];
         let mut port_single_non_in_layer_edge = vec![-1i32; n_ports];
         for pid in 0..n_ports {
             let in_len = (port_in_offset[pid + 1] - port_in_offset[pid]) as usize;
             let out_len = (port_out_offset[pid + 1] - port_out_offset[pid]) as usize;
+            let mut flags = 0u8;
+            if in_len > 0 {
+                flags |= 1;
+            }
+            if out_len > 0 {
+                flags |= 2;
+            }
+            port_io_flags[pid] = flags;
             if in_len + out_len == 1 {
                 if out_len == 1 {
                     let other = port_out_tgt[port_out_offset[pid] as usize];
@@ -459,6 +470,7 @@ impl CrossMinSnapshot {
             port_side,
             port_owner,
             port_has_in_layer_edge,
+            port_io_flags,
             port_single_neighbor,
             port_single_non_in_layer_edge,
             layer_side_has_in_layer,
@@ -638,6 +650,40 @@ impl CrossMinSnapshot {
             self.port_single_neighbor[pid]
         } else {
             u32::MAX
+        }
+    }
+
+    /// Whether `port_id` has at least one incoming edge (1-byte lookup).
+    #[inline]
+    pub fn port_has_in(&self, port_id: u32) -> bool {
+        let pid = port_id as usize;
+        pid < self.port_io_flags.len() && (self.port_io_flags[pid] & 1) != 0
+    }
+
+    /// Whether `port_id` has at least one outgoing edge (1-byte lookup).
+    #[inline]
+    pub fn port_has_out(&self, port_id: u32) -> bool {
+        let pid = port_id as usize;
+        pid < self.port_io_flags.len() && (self.port_io_flags[pid] & 2) != 0
+    }
+
+    /// Contiguous `[start, end)` range in `node_port_ids` / `live_port_ids` for `flat_node`.
+    #[inline]
+    pub fn node_port_range(&self, flat_node: u32) -> (usize, usize) {
+        let i = flat_node as usize;
+        (
+            self.node_port_offset[i] as usize,
+            self.node_port_offset[i + 1] as usize,
+        )
+    }
+
+    /// Snapshot all live port IDs into a single flat buffer in one contiguous pass.
+    #[inline]
+    pub fn copy_all_live_ports(&self, dst: &mut Vec<u32>) {
+        dst.clear();
+        dst.reserve(self.live_port_ids.len());
+        for slot in &self.live_port_ids {
+            dst.push(slot.load(Ordering::Relaxed));
         }
     }
 

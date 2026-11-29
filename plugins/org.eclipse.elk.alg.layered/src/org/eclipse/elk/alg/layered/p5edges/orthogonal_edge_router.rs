@@ -187,7 +187,7 @@ impl ILayoutPhase<LayeredPhases, LGraph> for OrthogonalEdgeRouter {
             Some("phase5".to_string()),
         );
 
-        let sync = ArenaSync::from_lgraph(layered_graph);
+        let sync = ArenaSync::from_lgraph_geometry_only(layered_graph);
 
         let layers = layered_graph.layers().clone();
         if ElkTrace::global().compound_width {

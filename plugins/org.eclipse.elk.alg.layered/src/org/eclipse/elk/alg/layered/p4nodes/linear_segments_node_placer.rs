@@ -809,7 +809,7 @@ impl ILayoutPhase<LayeredPhases, LGraph> for LinearSegmentsNodePlacer {
 
         self.sort_linear_segments(graph, monitor);
         // Build arena after sort_linear_segments has assigned sequential node IDs
-        self.sync = Some(ArenaSync::from_lgraph(graph));
+        self.sync = Some(ArenaSync::from_lgraph_geometry_only(graph));
         self.create_unbalanced_placement(graph);
         self.balance_placement(graph);
         self.post_process(graph);

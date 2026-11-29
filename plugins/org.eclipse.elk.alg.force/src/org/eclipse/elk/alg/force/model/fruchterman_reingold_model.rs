@@ -180,7 +180,6 @@ impl ForceModel for FruchtermanReingoldModel {
         let disp_bound = self.base.disp_bound();
         let mut disp_x_arr = vec![0.0f64; n];
         let mut disp_y_arr = vec![0.0f64; n];
-        let mut sort_order: Vec<usize> = (0..n).collect();
         let k = self.k;
         let k_sq = k * k;
         let k_sq_zero = k_sq * ZERO_FACTOR;
@@ -204,40 +203,23 @@ impl ForceModel for FruchtermanReingoldModel {
 
             let temp = self.temperature;
 
-            // Check in O(n log n) whether all particle positions are strictly distinct and finite.
-            // When distinct, `avoid_same_position` cannot trigger for any pair in this iteration,
-            // enabling the exact symmetric upper-triangle 4-lane SIMD repulsion pass.
-            let all_distinct = if n <= 1 {
-                true
-            } else {
-                let all_finite = pos_x.iter().all(|x| x.is_finite())
-                    && pos_y.iter().all(|y| y.is_finite());
-                if !all_finite {
-                    false
-                } else {
-                    sort_order.sort_unstable_by(|&a, &b| {
-                        let xa = if pos_x[a] == 0.0 { 0.0 } else { pos_x[a] };
-                        let xb = if pos_x[b] == 0.0 { 0.0 } else { pos_x[b] };
-                        xa.total_cmp(&xb).then_with(|| {
-                            let ya = if pos_y[a] == 0.0 { 0.0 } else { pos_y[a] };
-                            let yb = if pos_y[b] == 0.0 { 0.0 } else { pos_y[b] };
-                            ya.total_cmp(&yb)
-                        })
-                    });
-                    sort_order
-                        .windows(2)
-                        .all(|w| pos_x[w[0]] != pos_x[w[1]] || pos_y[w[0]] != pos_y[w[1]])
-                }
-            };
+            // Optimistically run the exact symmetric upper-triangle SIMD pass whenever all
+            // coordinates are finite. Any coincident pair (dx == 0 && dy == 0) is detected inline
+            // via vector masks without an O(n log n) pre-sort; if detected (extremely rare after
+            // iteration 0), abort and run the exact fallback path which overwrites disp_x/y_arr.
+            let all_finite =
+                pos_x.iter().all(|x| x.is_finite()) && pos_y.iter().all(|y| y.is_finite());
 
-            if all_distinct {
+            let mut fast_ok = false;
+            if all_finite {
                 disp_x_arr.fill(0.0);
                 disp_y_arr.fill(0.0);
+                let mut any_coincident = false;
 
                 if uniform_particles {
                     // Exact symmetric upper-triangle pass: computes each pair (vi, ui) once,
-                    // vectorizes 4-lane chunks with zero loop-carried FP dependencies, and
-                    // preserves exact ascending 0..n IEEE-754 summation order for every particle.
+                    // uses explicit NEON/SSE2 2-wide x 2 unrolled SIMD (no FMA), and preserves
+                    // exact ascending 0..n IEEE-754 summation order for every particle.
                     for vi in 0..n {
                         let vx = pos_x[vi];
                         let vy = pos_y[vi];
@@ -249,8 +231,8 @@ impl ForceModel for FruchtermanReingoldModel {
 
                         for e_idx in e_start..e_end {
                             let edge_ui = adj_targets[e_idx];
-                            if run_start < edge_ui {
-                                process_repulsion_run_uniform(
+                            if run_start < edge_ui
+                                && process_repulsion_run_uniform(
                                     vx,
                                     vy,
                                     r0,
@@ -263,10 +245,17 @@ impl ForceModel for FruchtermanReingoldModel {
                                     &mut disp_y_arr[run_start..edge_ui],
                                     &mut acc_x,
                                     &mut acc_y,
-                                );
+                                )
+                            {
+                                any_coincident = true;
+                                break;
                             }
                             let dx = vx - pos_x[edge_ui];
                             let dy = vy - pos_y[edge_ui];
+                            if dx == 0.0 && dy == 0.0 {
+                                any_coincident = true;
+                                break;
+                            }
                             let length = (dx * dx + dy * dy).sqrt();
                             if length > 0.0 {
                                 let d = ((length - r0) - r0).max(0.0);
@@ -282,8 +271,11 @@ impl ForceModel for FruchtermanReingoldModel {
                             }
                             run_start = edge_ui + 1;
                         }
-                        if run_start < n {
-                            process_repulsion_run_uniform(
+                        if any_coincident {
+                            break;
+                        }
+                        if run_start < n
+                            && process_repulsion_run_uniform(
                                 vx,
                                 vy,
                                 r0,
@@ -296,7 +288,10 @@ impl ForceModel for FruchtermanReingoldModel {
                                 &mut disp_y_arr[run_start..n],
                                 &mut acc_x,
                                 &mut acc_y,
-                            );
+                            )
+                        {
+                            any_coincident = true;
+                            break;
                         }
                         disp_x_arr[vi] = acc_x;
                         disp_y_arr[vi] = acc_y;
@@ -315,8 +310,8 @@ impl ForceModel for FruchtermanReingoldModel {
 
                         for e_idx in e_start..e_end {
                             let edge_ui = adj_targets[e_idx];
-                            if run_start < edge_ui {
-                                process_repulsion_run_general(
+                            if run_start < edge_ui
+                                && process_repulsion_run_general(
                                     vx,
                                     vy,
                                     rv,
@@ -332,10 +327,17 @@ impl ForceModel for FruchtermanReingoldModel {
                                     &mut disp_y_arr[run_start..edge_ui],
                                     &mut acc_x,
                                     &mut acc_y,
-                                );
+                                )
+                            {
+                                any_coincident = true;
+                                break;
                             }
                             let dx = vx - pos_x[edge_ui];
                             let dy = vy - pos_y[edge_ui];
+                            if dx == 0.0 && dy == 0.0 {
+                                any_coincident = true;
+                                break;
+                            }
                             let length = (dx * dx + dy * dy).sqrt();
                             if length > 0.0 {
                                 let ru = radii[edge_ui];
@@ -356,8 +358,11 @@ impl ForceModel for FruchtermanReingoldModel {
                             }
                             run_start = edge_ui + 1;
                         }
-                        if run_start < n {
-                            process_repulsion_run_general(
+                        if any_coincident {
+                            break;
+                        }
+                        if run_start < n
+                            && process_repulsion_run_general(
                                 vx,
                                 vy,
                                 rv,
@@ -373,13 +378,19 @@ impl ForceModel for FruchtermanReingoldModel {
                                 &mut disp_y_arr[run_start..n],
                                 &mut acc_x,
                                 &mut acc_y,
-                            );
+                            )
+                        {
+                            any_coincident = true;
+                            break;
                         }
                         disp_x_arr[vi] = acc_x;
                         disp_y_arr[vi] = acc_y;
                     }
                 }
-            } else {
+                fast_ok = !any_coincident;
+            }
+
+            if !fast_ok {
                 // Rare fallback when coincident positions exist: exact original order with wiggle.
                 let random = self.base.random_mut();
                 for vi in 0..n {
@@ -499,9 +510,10 @@ impl ForceModel for FruchtermanReingoldModel {
     }
 }
 
-/// 4-lane chunked repulsion run for uniform radii & unit priority.
-/// Keeping the 4-lane math independent of `acc_x`/`acc_y` allows LLVM to emit packed SIMD
-/// `fsqrt` + `fdiv` while preserving exact strictly-ordered IEEE-754 accumulation.
+/// Symmetric repulsion run for uniform radii & unit priority.
+/// Uses explicit ARM64 NEON (`float64x2_t` x 2 unrolled) / x86_64 SSE2 (`__m128d` x 2) with
+/// separate multiply+add (no FMA) and strictly ordered scalar accumulation for exact bit-for-bit
+/// IEEE-754 parity. Returns `true` if any coincident pair (`dx == 0 && dy == 0`) was encountered.
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
 fn process_repulsion_run_uniform(
@@ -517,37 +529,323 @@ fn process_repulsion_run_uniform(
     dy_out: &mut [f64],
     acc_x: &mut f64,
     acc_y: &mut f64,
-) {
+) -> bool {
+    let len = px.len();
+    debug_assert_eq!(py.len(), len);
+    debug_assert_eq!(dx_out.len(), len);
+    debug_assert_eq!(dy_out.len(), len);
+
     let mut ax = *acc_x;
     let mut ay = *acc_y;
-    let len = px.len();
-    let chunks = len / 4;
-    let mut i = 0;
-    for _ in 0..chunks {
-        let mut fx_buf = [0.0f64; 4];
-        let mut fy_buf = [0.0f64; 4];
-        for j in 0..4 {
-            let idx = i + j;
-            let dx = vx - px[idx];
-            let dy = vy - py[idx];
-            let length = (dx * dx + dy * dy).sqrt();
-            let d = (length - r0) - r0;
-            let rep = if d > 0.0 { k_sq / d } else { k_sq_zero };
-            let scale = if length > 0.0 { rep * temp / length } else { 0.0 };
-            let fx = dx * scale;
-            let fy = dy * scale;
-            fx_buf[j] = fx;
-            fy_buf[j] = fy;
-            dx_out[idx] -= fx;
-            dy_out[idx] -= fy;
+    let mut i = 0usize;
+    let mut coincident = false;
+
+    #[cfg(target_arch = "aarch64")]
+    {
+        use std::arch::aarch64::*;
+        assert!(py.len() >= len && dx_out.len() >= len && dy_out.len() >= len);
+        // SAFETY: NEON is mandatory on all aarch64 targets; all pointer offsets are strictly
+        // bounded by `i + 4 <= len` (or `i + 2 <= len`) with `px/py/dx_out/dy_out` all >= `len`.
+        unsafe {
+            let vvx = vdupq_n_f64(vx);
+            let vvy = vdupq_n_f64(vy);
+            let vr0 = vdupq_n_f64(r0);
+            let vk_sq = vdupq_n_f64(k_sq);
+            let vk_sq_zero = vdupq_n_f64(k_sq_zero);
+            let vtemp = vdupq_n_f64(temp);
+            let vzero = vdupq_n_f64(0.0);
+            let vone = vdupq_n_f64(1.0);
+            let mut coinc_mask = vdupq_n_u64(0);
+
+            let px_ptr = px.as_ptr();
+            let py_ptr = py.as_ptr();
+            let dx_ptr = dx_out.as_mut_ptr();
+            let dy_ptr = dy_out.as_mut_ptr();
+
+            let end4 = len & !3;
+            while i < end4 {
+                let dx0 = vsubq_f64(vvx, vld1q_f64(px_ptr.add(i)));
+                let dy0 = vsubq_f64(vvy, vld1q_f64(py_ptr.add(i)));
+                let dx1 = vsubq_f64(vvx, vld1q_f64(px_ptr.add(i + 2)));
+                let dy1 = vsubq_f64(vvy, vld1q_f64(py_ptr.add(i + 2)));
+
+                let z0 = vandq_u64(vceqq_f64(dx0, vzero), vceqq_f64(dy0, vzero));
+                let z1 = vandq_u64(vceqq_f64(dx1, vzero), vceqq_f64(dy1, vzero));
+                coinc_mask = vorrq_u64(coinc_mask, vorrq_u64(z0, z1));
+
+                // Separate mul + add (NO FMA) for bit-identical IEEE-754 rounding.
+                let len0 = vsqrtq_f64(vaddq_f64(vmulq_f64(dx0, dx0), vmulq_f64(dy0, dy0)));
+                let len1 = vsqrtq_f64(vaddq_f64(vmulq_f64(dx1, dx1), vmulq_f64(dy1, dy1)));
+
+                let d0 = vsubq_f64(vsubq_f64(len0, vr0), vr0);
+                let d1 = vsubq_f64(vsubq_f64(len1, vr0), vr0);
+                let dp0 = vcgtq_f64(d0, vzero);
+                let dp1 = vcgtq_f64(d1, vzero);
+                let rep0 = vbslq_f64(dp0, vdivq_f64(vk_sq, vbslq_f64(dp0, d0, vone)), vk_sq_zero);
+                let rep1 = vbslq_f64(dp1, vdivq_f64(vk_sq, vbslq_f64(dp1, d1, vone)), vk_sq_zero);
+
+                let lp0 = vcgtq_f64(len0, vzero);
+                let lp1 = vcgtq_f64(len1, vzero);
+                let sc0 = vbslq_f64(
+                    lp0,
+                    vdivq_f64(vmulq_f64(rep0, vtemp), vbslq_f64(lp0, len0, vone)),
+                    vzero,
+                );
+                let sc1 = vbslq_f64(
+                    lp1,
+                    vdivq_f64(vmulq_f64(rep1, vtemp), vbslq_f64(lp1, len1, vone)),
+                    vzero,
+                );
+
+                let fx0 = vmulq_f64(dx0, sc0);
+                let fy0 = vmulq_f64(dy0, sc0);
+                let fx1 = vmulq_f64(dx1, sc1);
+                let fy1 = vmulq_f64(dy1, sc1);
+
+                vst1q_f64(dx_ptr.add(i), vsubq_f64(vld1q_f64(dx_ptr.add(i)), fx0));
+                vst1q_f64(dy_ptr.add(i), vsubq_f64(vld1q_f64(dy_ptr.add(i)), fy0));
+                vst1q_f64(dx_ptr.add(i + 2), vsubq_f64(vld1q_f64(dx_ptr.add(i + 2)), fx1));
+                vst1q_f64(dy_ptr.add(i + 2), vsubq_f64(vld1q_f64(dy_ptr.add(i + 2)), fy1));
+
+                ax = (((ax + vgetq_lane_f64::<0>(fx0)) + vgetq_lane_f64::<1>(fx0))
+                    + vgetq_lane_f64::<0>(fx1))
+                    + vgetq_lane_f64::<1>(fx1);
+                ay = (((ay + vgetq_lane_f64::<0>(fy0)) + vgetq_lane_f64::<1>(fy0))
+                    + vgetq_lane_f64::<0>(fy1))
+                    + vgetq_lane_f64::<1>(fy1);
+                i += 4;
+            }
+            if i + 2 <= len {
+                let dx0 = vsubq_f64(vvx, vld1q_f64(px_ptr.add(i)));
+                let dy0 = vsubq_f64(vvy, vld1q_f64(py_ptr.add(i)));
+                coinc_mask = vorrq_u64(
+                    coinc_mask,
+                    vandq_u64(vceqq_f64(dx0, vzero), vceqq_f64(dy0, vzero)),
+                );
+                let len0 = vsqrtq_f64(vaddq_f64(vmulq_f64(dx0, dx0), vmulq_f64(dy0, dy0)));
+                let d0 = vsubq_f64(vsubq_f64(len0, vr0), vr0);
+                let dp0 = vcgtq_f64(d0, vzero);
+                let rep0 = vbslq_f64(dp0, vdivq_f64(vk_sq, vbslq_f64(dp0, d0, vone)), vk_sq_zero);
+                let lp0 = vcgtq_f64(len0, vzero);
+                let sc0 = vbslq_f64(
+                    lp0,
+                    vdivq_f64(vmulq_f64(rep0, vtemp), vbslq_f64(lp0, len0, vone)),
+                    vzero,
+                );
+                let fx0 = vmulq_f64(dx0, sc0);
+                let fy0 = vmulq_f64(dy0, sc0);
+                vst1q_f64(dx_ptr.add(i), vsubq_f64(vld1q_f64(dx_ptr.add(i)), fx0));
+                vst1q_f64(dy_ptr.add(i), vsubq_f64(vld1q_f64(dy_ptr.add(i)), fy0));
+                ax = (ax + vgetq_lane_f64::<0>(fx0)) + vgetq_lane_f64::<1>(fx0);
+                ay = (ay + vgetq_lane_f64::<0>(fy0)) + vgetq_lane_f64::<1>(fy0);
+                i += 2;
+            }
+            if (vgetq_lane_u64::<0>(coinc_mask) | vgetq_lane_u64::<1>(coinc_mask)) != 0 {
+                coincident = true;
+            }
         }
-        ax = (((ax + fx_buf[0]) + fx_buf[1]) + fx_buf[2]) + fx_buf[3];
-        ay = (((ay + fy_buf[0]) + fy_buf[1]) + fy_buf[2]) + fy_buf[3];
-        i += 4;
     }
+
+    #[cfg(target_arch = "x86_64")]
+    {
+        use std::arch::x86_64::*;
+        assert!(py.len() >= len && dx_out.len() >= len && dy_out.len() >= len);
+        // SAFETY: SSE2 is mandatory on all x86_64 targets; pointer offsets bounded by `len`.
+        unsafe {
+            let vvx = _mm_set1_pd(vx);
+            let vvy = _mm_set1_pd(vy);
+            let vr0 = _mm_set1_pd(r0);
+            let vk_sq = _mm_set1_pd(k_sq);
+            let vk_sq_zero = _mm_set1_pd(k_sq_zero);
+            let vtemp = _mm_set1_pd(temp);
+            let vzero = _mm_setzero_pd();
+            let vone = _mm_set1_pd(1.0);
+            let mut coinc_mask = vzero;
+
+            let px_ptr = px.as_ptr();
+            let py_ptr = py.as_ptr();
+            let dx_ptr = dx_out.as_mut_ptr();
+            let dy_ptr = dy_out.as_mut_ptr();
+
+            let end2 = len & !1;
+            while i < end2 {
+                let dx0 = _mm_sub_pd(vvx, _mm_loadu_pd(px_ptr.add(i)));
+                let dy0 = _mm_sub_pd(vvy, _mm_loadu_pd(py_ptr.add(i)));
+                let z0 = _mm_and_pd(_mm_cmpeq_pd(dx0, vzero), _mm_cmpeq_pd(dy0, vzero));
+                coinc_mask = _mm_or_pd(coinc_mask, z0);
+
+                let len0 = _mm_sqrt_pd(_mm_add_pd(_mm_mul_pd(dx0, dx0), _mm_mul_pd(dy0, dy0)));
+                let d0 = _mm_sub_pd(_mm_sub_pd(len0, vr0), vr0);
+                let dp0 = _mm_cmpgt_pd(d0, vzero);
+                let safe_d0 = _mm_or_pd(_mm_and_pd(dp0, d0), _mm_andnot_pd(dp0, vone));
+                let rep0 = _mm_or_pd(
+                    _mm_and_pd(dp0, _mm_div_pd(vk_sq, safe_d0)),
+                    _mm_andnot_pd(dp0, vk_sq_zero),
+                );
+                let lp0 = _mm_cmpgt_pd(len0, vzero);
+                let safe_l0 = _mm_or_pd(_mm_and_pd(lp0, len0), _mm_andnot_pd(lp0, vone));
+                let sc0 = _mm_and_pd(lp0, _mm_div_pd(_mm_mul_pd(rep0, vtemp), safe_l0));
+                let fx0 = _mm_mul_pd(dx0, sc0);
+                let fy0 = _mm_mul_pd(dy0, sc0);
+
+                _mm_storeu_pd(dx_ptr.add(i), _mm_sub_pd(_mm_loadu_pd(dx_ptr.add(i)), fx0));
+                _mm_storeu_pd(dy_ptr.add(i), _mm_sub_pd(_mm_loadu_pd(dy_ptr.add(i)), fy0));
+                let mut fx_arr = [0.0f64; 2];
+                let mut fy_arr = [0.0f64; 2];
+                _mm_storeu_pd(fx_arr.as_mut_ptr(), fx0);
+                _mm_storeu_pd(fy_arr.as_mut_ptr(), fy0);
+                ax = (ax + fx_arr[0]) + fx_arr[1];
+                ay = (ay + fy_arr[0]) + fy_arr[1];
+                i += 2;
+            }
+            if _mm_movemask_pd(coinc_mask) != 0 {
+                coincident = true;
+            }
+        }
+    }
+
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    {
+        use std::arch::wasm32::*;
+        assert!(py.len() >= len && dx_out.len() >= len && dy_out.len() >= len);
+        // SAFETY: `target_feature = "simd128"` is statically checked; all loads/stores are
+        // strictly bounded by `i + 4 <= len` / `i + 2 <= len`. WASM v128 supports unaligned access.
+        unsafe {
+            let vvx = f64x2_splat(vx);
+            let vvy = f64x2_splat(vy);
+            let vr0 = f64x2_splat(r0);
+            let vk_sq = f64x2_splat(k_sq);
+            let vk_sq_zero = f64x2_splat(k_sq_zero);
+            let vtemp = f64x2_splat(temp);
+            let vzero = f64x2_splat(0.0);
+            let vone = f64x2_splat(1.0);
+            let mut coinc_mask = i64x2_splat(0);
+
+            let px_ptr = px.as_ptr();
+            let py_ptr = py.as_ptr();
+            let dx_ptr = dx_out.as_mut_ptr();
+            let dy_ptr = dy_out.as_mut_ptr();
+
+            let end4 = len & !3;
+            while i < end4 {
+                let dx0 = f64x2_sub(vvx, v128_load(px_ptr.add(i) as *const v128));
+                let dy0 = f64x2_sub(vvy, v128_load(py_ptr.add(i) as *const v128));
+                let dx1 = f64x2_sub(vvx, v128_load(px_ptr.add(i + 2) as *const v128));
+                let dy1 = f64x2_sub(vvy, v128_load(py_ptr.add(i + 2) as *const v128));
+
+                let z0 = v128_and(f64x2_eq(dx0, vzero), f64x2_eq(dy0, vzero));
+                let z1 = v128_and(f64x2_eq(dx1, vzero), f64x2_eq(dy1, vzero));
+                coinc_mask = v128_or(coinc_mask, v128_or(z0, z1));
+
+                let len0 = f64x2_sqrt(f64x2_add(f64x2_mul(dx0, dx0), f64x2_mul(dy0, dy0)));
+                let len1 = f64x2_sqrt(f64x2_add(f64x2_mul(dx1, dx1), f64x2_mul(dy1, dy1)));
+
+                let d0 = f64x2_sub(f64x2_sub(len0, vr0), vr0);
+                let d1 = f64x2_sub(f64x2_sub(len1, vr0), vr0);
+                let dp0 = f64x2_gt(d0, vzero);
+                let dp1 = f64x2_gt(d1, vzero);
+                let rep0 = v128_bitselect(f64x2_div(vk_sq, v128_bitselect(d0, vone, dp0)), vk_sq_zero, dp0);
+                let rep1 = v128_bitselect(f64x2_div(vk_sq, v128_bitselect(d1, vone, dp1)), vk_sq_zero, dp1);
+
+                let lp0 = f64x2_gt(len0, vzero);
+                let lp1 = f64x2_gt(len1, vzero);
+                let sc0 = v128_bitselect(
+                    f64x2_div(f64x2_mul(rep0, vtemp), v128_bitselect(len0, vone, lp0)),
+                    vzero,
+                    lp0,
+                );
+                let sc1 = v128_bitselect(
+                    f64x2_div(f64x2_mul(rep1, vtemp), v128_bitselect(len1, vone, lp1)),
+                    vzero,
+                    lp1,
+                );
+
+                let fx0 = f64x2_mul(dx0, sc0);
+                let fy0 = f64x2_mul(dy0, sc0);
+                let fx1 = f64x2_mul(dx1, sc1);
+                let fy1 = f64x2_mul(dy1, sc1);
+
+                v128_store(dx_ptr.add(i) as *mut v128, f64x2_sub(v128_load(dx_ptr.add(i) as *const v128), fx0));
+                v128_store(dy_ptr.add(i) as *mut v128, f64x2_sub(v128_load(dy_ptr.add(i) as *const v128), fy0));
+                v128_store(dx_ptr.add(i + 2) as *mut v128, f64x2_sub(v128_load(dx_ptr.add(i + 2) as *const v128), fx1));
+                v128_store(dy_ptr.add(i + 2) as *mut v128, f64x2_sub(v128_load(dy_ptr.add(i + 2) as *const v128), fy1));
+
+                ax = (((ax + f64x2_extract_lane::<0>(fx0)) + f64x2_extract_lane::<1>(fx0))
+                    + f64x2_extract_lane::<0>(fx1))
+                    + f64x2_extract_lane::<1>(fx1);
+                ay = (((ay + f64x2_extract_lane::<0>(fy0)) + f64x2_extract_lane::<1>(fy0))
+                    + f64x2_extract_lane::<0>(fy1))
+                    + f64x2_extract_lane::<1>(fy1);
+                i += 4;
+            }
+            if i + 2 <= len {
+                let dx0 = f64x2_sub(vvx, v128_load(px_ptr.add(i) as *const v128));
+                let dy0 = f64x2_sub(vvy, v128_load(py_ptr.add(i) as *const v128));
+                coinc_mask = v128_or(coinc_mask, v128_and(f64x2_eq(dx0, vzero), f64x2_eq(dy0, vzero)));
+                let len0 = f64x2_sqrt(f64x2_add(f64x2_mul(dx0, dx0), f64x2_mul(dy0, dy0)));
+                let d0 = f64x2_sub(f64x2_sub(len0, vr0), vr0);
+                let dp0 = f64x2_gt(d0, vzero);
+                let rep0 = v128_bitselect(f64x2_div(vk_sq, v128_bitselect(d0, vone, dp0)), vk_sq_zero, dp0);
+                let lp0 = f64x2_gt(len0, vzero);
+                let sc0 = v128_bitselect(
+                    f64x2_div(f64x2_mul(rep0, vtemp), v128_bitselect(len0, vone, lp0)),
+                    vzero,
+                    lp0,
+                );
+                let fx0 = f64x2_mul(dx0, sc0);
+                let fy0 = f64x2_mul(dy0, sc0);
+                v128_store(dx_ptr.add(i) as *mut v128, f64x2_sub(v128_load(dx_ptr.add(i) as *const v128), fx0));
+                v128_store(dy_ptr.add(i) as *mut v128, f64x2_sub(v128_load(dy_ptr.add(i) as *const v128), fy0));
+                ax = (ax + f64x2_extract_lane::<0>(fx0)) + f64x2_extract_lane::<1>(fx0);
+                ay = (ay + f64x2_extract_lane::<0>(fy0)) + f64x2_extract_lane::<1>(fy0);
+                i += 2;
+            }
+            if v128_any_true(coinc_mask) {
+                coincident = true;
+            }
+        }
+    }
+
+    #[cfg(not(any(
+        target_arch = "aarch64",
+        target_arch = "x86_64",
+        all(target_arch = "wasm32", target_feature = "simd128")
+    )))]
+    {
+        let chunks = len / 4;
+        for _ in 0..chunks {
+            let mut fx_buf = [0.0f64; 4];
+            let mut fy_buf = [0.0f64; 4];
+            for j in 0..4 {
+                let idx = i + j;
+                let dx = vx - px[idx];
+                let dy = vy - py[idx];
+                if dx == 0.0 && dy == 0.0 {
+                    coincident = true;
+                }
+                let length = (dx * dx + dy * dy).sqrt();
+                let d = (length - r0) - r0;
+                let rep = if d > 0.0 { k_sq / d } else { k_sq_zero };
+                let scale = if length > 0.0 { rep * temp / length } else { 0.0 };
+                let fx = dx * scale;
+                let fy = dy * scale;
+                fx_buf[j] = fx;
+                fy_buf[j] = fy;
+                dx_out[idx] -= fx;
+                dy_out[idx] -= fy;
+            }
+            ax = (((ax + fx_buf[0]) + fx_buf[1]) + fx_buf[2]) + fx_buf[3];
+            ay = (((ay + fy_buf[0]) + fy_buf[1]) + fy_buf[2]) + fy_buf[3];
+            i += 4;
+        }
+    }
+
     while i < len {
         let dx = vx - px[i];
         let dy = vy - py[i];
+        if dx == 0.0 && dy == 0.0 {
+            coincident = true;
+        }
         let length = (dx * dx + dy * dy).sqrt();
         if length > 0.0 {
             let d = (length - r0) - r0;
@@ -564,9 +862,11 @@ fn process_repulsion_run_uniform(
     }
     *acc_x = ax;
     *acc_y = ay;
+    coincident
 }
 
-/// 4-lane chunked symmetric repulsion run for heterogeneous radii or priorities.
+/// Symmetric repulsion run for heterogeneous radii or priorities.
+/// Returns `true` if any coincident pair (`dx == 0 && dy == 0`) was encountered.
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
 fn process_repulsion_run_general(
@@ -585,47 +885,179 @@ fn process_repulsion_run_general(
     dy_out: &mut [f64],
     acc_x: &mut f64,
     acc_y: &mut f64,
-) {
+) -> bool {
+    let len = px.len();
     let mut ax = *acc_x;
     let mut ay = *acc_y;
-    let len = px.len();
-    let chunks = len / 4;
-    let mut i = 0;
-    for _ in 0..chunks {
-        let mut fx_buf = [0.0f64; 4];
-        let mut fy_buf = [0.0f64; 4];
-        for j in 0..4 {
-            let idx = i + j;
-            let dx = vx - px[idx];
-            let dy = vy - py[idx];
-            let length = (dx * dx + dy * dy).sqrt();
-            let ru = radii[idx];
-            let d_vu = (length - ru) - rv;
-            let rep_vu = if d_vu > 0.0 { k_sq / d_vu } else { k_sq_zero };
-            let scale_vu = if length > 0.0 {
-                (rep_vu * priorities[idx]) * temp / length
-            } else {
-                0.0
-            };
-            let d_uv = (length - rv) - ru;
-            let rep_uv = if d_uv > 0.0 { k_sq / d_uv } else { k_sq_zero };
-            let scale_uv = if length > 0.0 {
-                (rep_uv * pv) * temp / length
-            } else {
-                0.0
-            };
-            fx_buf[j] = dx * scale_vu;
-            fy_buf[j] = dy * scale_vu;
-            dx_out[idx] -= dx * scale_uv;
-            dy_out[idx] -= dy * scale_uv;
+    let mut i = 0usize;
+    let mut coincident = false;
+
+    #[cfg(target_arch = "aarch64")]
+    {
+        use std::arch::aarch64::*;
+        assert!(
+            py.len() >= len
+                && radii.len() >= len
+                && priorities.len() >= len
+                && dx_out.len() >= len
+                && dy_out.len() >= len
+        );
+        // SAFETY: NEON is mandatory on aarch64; pointer offsets strictly bounded by `len`.
+        unsafe {
+            let vvx = vdupq_n_f64(vx);
+            let vvy = vdupq_n_f64(vy);
+            let vrv = vdupq_n_f64(rv);
+            let vpv = vdupq_n_f64(pv);
+            let vk_sq = vdupq_n_f64(k_sq);
+            let vk_sq_zero = vdupq_n_f64(k_sq_zero);
+            let vtemp = vdupq_n_f64(temp);
+            let vzero = vdupq_n_f64(0.0);
+            let vone = vdupq_n_f64(1.0);
+            let mut coinc_mask = vdupq_n_u64(0);
+
+            let px_ptr = px.as_ptr();
+            let py_ptr = py.as_ptr();
+            let r_ptr = radii.as_ptr();
+            let p_ptr = priorities.as_ptr();
+            let dx_ptr = dx_out.as_mut_ptr();
+            let dy_ptr = dy_out.as_mut_ptr();
+
+            let end2 = len & !1;
+            while i < end2 {
+                let dx0 = vsubq_f64(vvx, vld1q_f64(px_ptr.add(i)));
+                let dy0 = vsubq_f64(vvy, vld1q_f64(py_ptr.add(i)));
+                coinc_mask = vorrq_u64(
+                    coinc_mask,
+                    vandq_u64(vceqq_f64(dx0, vzero), vceqq_f64(dy0, vzero)),
+                );
+                let len0 = vsqrtq_f64(vaddq_f64(vmulq_f64(dx0, dx0), vmulq_f64(dy0, dy0)));
+                let lp0 = vcgtq_f64(len0, vzero);
+                let safe_l0 = vbslq_f64(lp0, len0, vone);
+                let ru = vld1q_f64(r_ptr.add(i));
+                let pu = vld1q_f64(p_ptr.add(i));
+
+                let d_vu = vsubq_f64(vsubq_f64(len0, ru), vrv);
+                let dp_vu = vcgtq_f64(d_vu, vzero);
+                let rep_vu =
+                    vbslq_f64(dp_vu, vdivq_f64(vk_sq, vbslq_f64(dp_vu, d_vu, vone)), vk_sq_zero);
+                let sc_vu = vbslq_f64(
+                    lp0,
+                    vdivq_f64(vmulq_f64(vmulq_f64(rep_vu, pu), vtemp), safe_l0),
+                    vzero,
+                );
+
+                let d_uv = vsubq_f64(vsubq_f64(len0, vrv), ru);
+                let dp_uv = vcgtq_f64(d_uv, vzero);
+                let rep_uv =
+                    vbslq_f64(dp_uv, vdivq_f64(vk_sq, vbslq_f64(dp_uv, d_uv, vone)), vk_sq_zero);
+                let sc_uv = vbslq_f64(
+                    lp0,
+                    vdivq_f64(vmulq_f64(vmulq_f64(rep_uv, vpv), vtemp), safe_l0),
+                    vzero,
+                );
+
+                let fx_vu = vmulq_f64(dx0, sc_vu);
+                let fy_vu = vmulq_f64(dy0, sc_vu);
+                let fx_uv = vmulq_f64(dx0, sc_uv);
+                let fy_uv = vmulq_f64(dy0, sc_uv);
+
+                vst1q_f64(dx_ptr.add(i), vsubq_f64(vld1q_f64(dx_ptr.add(i)), fx_uv));
+                vst1q_f64(dy_ptr.add(i), vsubq_f64(vld1q_f64(dy_ptr.add(i)), fy_uv));
+                ax = (ax + vgetq_lane_f64::<0>(fx_vu)) + vgetq_lane_f64::<1>(fx_vu);
+                ay = (ay + vgetq_lane_f64::<0>(fy_vu)) + vgetq_lane_f64::<1>(fy_vu);
+                i += 2;
+            }
+            if (vgetq_lane_u64::<0>(coinc_mask) | vgetq_lane_u64::<1>(coinc_mask)) != 0 {
+                coincident = true;
+            }
         }
-        ax = (((ax + fx_buf[0]) + fx_buf[1]) + fx_buf[2]) + fx_buf[3];
-        ay = (((ay + fy_buf[0]) + fy_buf[1]) + fy_buf[2]) + fy_buf[3];
-        i += 4;
     }
+
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    {
+        use std::arch::wasm32::*;
+        assert!(
+            py.len() >= len
+                && radii.len() >= len
+                && priorities.len() >= len
+                && dx_out.len() >= len
+                && dy_out.len() >= len
+        );
+        // SAFETY: `target_feature = "simd128"` is statically checked; pointer offsets < `len`.
+        unsafe {
+            let vvx = f64x2_splat(vx);
+            let vvy = f64x2_splat(vy);
+            let vrv = f64x2_splat(rv);
+            let vpv = f64x2_splat(pv);
+            let vk_sq = f64x2_splat(k_sq);
+            let vk_sq_zero = f64x2_splat(k_sq_zero);
+            let vtemp = f64x2_splat(temp);
+            let vzero = f64x2_splat(0.0);
+            let vone = f64x2_splat(1.0);
+            let mut coinc_mask = i64x2_splat(0);
+
+            let px_ptr = px.as_ptr();
+            let py_ptr = py.as_ptr();
+            let r_ptr = radii.as_ptr();
+            let p_ptr = priorities.as_ptr();
+            let dx_ptr = dx_out.as_mut_ptr();
+            let dy_ptr = dy_out.as_mut_ptr();
+
+            let end2 = len & !1;
+            while i < end2 {
+                let dx0 = f64x2_sub(vvx, v128_load(px_ptr.add(i) as *const v128));
+                let dy0 = f64x2_sub(vvy, v128_load(py_ptr.add(i) as *const v128));
+                coinc_mask =
+                    v128_or(coinc_mask, v128_and(f64x2_eq(dx0, vzero), f64x2_eq(dy0, vzero)));
+                let len0 = f64x2_sqrt(f64x2_add(f64x2_mul(dx0, dx0), f64x2_mul(dy0, dy0)));
+                let lp0 = f64x2_gt(len0, vzero);
+                let safe_l0 = v128_bitselect(len0, vone, lp0);
+                let ru = v128_load(r_ptr.add(i) as *const v128);
+                let pu = v128_load(p_ptr.add(i) as *const v128);
+
+                let d_vu = f64x2_sub(f64x2_sub(len0, ru), vrv);
+                let dp_vu = f64x2_gt(d_vu, vzero);
+                let rep_vu =
+                    v128_bitselect(f64x2_div(vk_sq, v128_bitselect(d_vu, vone, dp_vu)), vk_sq_zero, dp_vu);
+                let sc_vu = v128_bitselect(
+                    f64x2_div(f64x2_mul(f64x2_mul(rep_vu, pu), vtemp), safe_l0),
+                    vzero,
+                    lp0,
+                );
+
+                let d_uv = f64x2_sub(f64x2_sub(len0, vrv), ru);
+                let dp_uv = f64x2_gt(d_uv, vzero);
+                let rep_uv =
+                    v128_bitselect(f64x2_div(vk_sq, v128_bitselect(d_uv, vone, dp_uv)), vk_sq_zero, dp_uv);
+                let sc_uv = v128_bitselect(
+                    f64x2_div(f64x2_mul(f64x2_mul(rep_uv, vpv), vtemp), safe_l0),
+                    vzero,
+                    lp0,
+                );
+
+                let fx_vu = f64x2_mul(dx0, sc_vu);
+                let fy_vu = f64x2_mul(dy0, sc_vu);
+                let fx_uv = f64x2_mul(dx0, sc_uv);
+                let fy_uv = f64x2_mul(dy0, sc_uv);
+
+                v128_store(dx_ptr.add(i) as *mut v128, f64x2_sub(v128_load(dx_ptr.add(i) as *const v128), fx_uv));
+                v128_store(dy_ptr.add(i) as *mut v128, f64x2_sub(v128_load(dy_ptr.add(i) as *const v128), fy_uv));
+                ax = (ax + f64x2_extract_lane::<0>(fx_vu)) + f64x2_extract_lane::<1>(fx_vu);
+                ay = (ay + f64x2_extract_lane::<0>(fy_vu)) + f64x2_extract_lane::<1>(fy_vu);
+                i += 2;
+            }
+            if v128_any_true(coinc_mask) {
+                coincident = true;
+            }
+        }
+    }
+
     while i < len {
         let dx = vx - px[i];
         let dy = vy - py[i];
+        if dx == 0.0 && dy == 0.0 {
+            coincident = true;
+        }
         let length = (dx * dx + dy * dy).sqrt();
         if length > 0.0 {
             let ru = radii[i];
@@ -645,4 +1077,5 @@ fn process_repulsion_run_general(
     }
     *acc_x = ax;
     *acc_y = ay;
+    coincident
 }

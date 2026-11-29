@@ -5,11 +5,11 @@
 
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::panic::{self, AssertUnwindSafe};
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{json, Map, Value};
 
 use org_eclipse_elk_alg_disco::org::eclipse::elk::alg::disco::options::disco_meta_data_provider::DisCoMetaDataProvider;
@@ -127,18 +127,18 @@ fn panic_payload_to_string(payload: &(dyn Any + Send)) -> String {
 #[derive(Default)]
 pub(crate) struct GlobalOptions {
     values: Map<String, Value>,
-    canonical_ids: RefCell<HashMap<String, String>>,
+    canonical_ids: RefCell<FxHashMap<String, String>>,
 }
 
 impl GlobalOptions {
     pub(crate) fn parse(options_json: &str) -> Result<Self, String> {
-        if options_json.is_empty() {
+        if options_json.is_empty() || options_json == "{}" {
             return Ok(Self::default());
         }
         let global: Value = serde_json::from_str(options_json)
             .map_err(|e| format!("Failed to parse options JSON: {e}"))?;
-        let mut canonical_ids = HashMap::new();
-        let mut seen = std::collections::HashSet::new();
+        let mut canonical_ids = FxHashMap::default();
+        let mut seen = FxHashSet::default();
         let mut values = Map::new();
         if let Value::Object(options) = global {
             for (key, value) in options {
@@ -178,7 +178,7 @@ impl GlobalOptions {
         }
         let authored = selected.and_then(Value::as_object);
         let mut ids = self.canonical_ids.borrow_mut();
-        let mut existing = std::collections::HashSet::new();
+        let mut existing = FxHashSet::default();
         // Retain only temporary keys, not cloned JSON values. Using serde's
         // own Map preserves both sorted and preserve_order iteration semantics.
         let mut keys = Map::new();
@@ -242,8 +242,8 @@ fn merge_global_options(root_value: &mut Value, options_json: &str) -> Result<()
 
     // Resolve each distinct spelling once per merge, rather than cloning the
     // full metadata (including dependencies) for every port, edge and node.
-    let mut canonical_ids = HashMap::new();
-    let mut seen = std::collections::HashSet::new();
+    let mut canonical_ids = FxHashMap::default();
+    let mut seen = FxHashSet::default();
     let resolved: Vec<_> = global_opts
         .iter()
         .filter_map(|(key, value)| {
@@ -256,7 +256,7 @@ fn merge_global_options(root_value: &mut Value, options_json: &str) -> Result<()
     Ok(())
 }
 
-fn canonical_option_id(ids: &mut HashMap<String, String>, key: &str) -> String {
+fn canonical_option_id(ids: &mut FxHashMap<String, String>, key: &str) -> String {
     if let Some(canonical) = ids.get(key) {
         return canonical.clone();
     }
@@ -273,7 +273,7 @@ fn canonical_option_id(ids: &mut HashMap<String, String>, key: &str) -> String {
 fn apply_global_options_recursive(
     element: &mut Value,
     global_opts: &[(&str, &Value, String)],
-    canonical_ids: &mut HashMap<String, String>,
+    canonical_ids: &mut FxHashMap<String, String>,
 ) {
     if !element.is_object() {
         return;
@@ -290,7 +290,7 @@ fn apply_global_options_recursive(
             "layoutOptions"
         };
 
-        let mut existing_canonical_ids = std::collections::HashSet::new();
+        let mut existing_canonical_ids = FxHashSet::default();
         if let Some(Value::Object(existing)) = obj.get(field) {
             for key in existing.keys() {
                 existing_canonical_ids.insert(canonical_option_id(canonical_ids, key));
@@ -838,7 +838,7 @@ mod tests {
             })).collect::<Vec<_>>()
         });
         let globals = json!({"org.eclipse.elk.direction": "DOWN", "unknown.option": "global"});
-        let mut ids = HashMap::new();
+        let mut ids = FxHashMap::default();
         let resolved: Vec<_> = globals
             .as_object()
             .unwrap()

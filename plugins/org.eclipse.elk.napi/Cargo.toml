@@ -18,5 +18,10 @@ napi = { version = "2", features = ["napi4"] }
 napi-derive = "2"
 org-eclipse-elk-graph-json = { workspace = true }
 
+# Use mimalloc with local-dynamic TLS (safe for dlopen'd Node.js addons on macOS/Linux glibc).
+# Excluded on musl (no musl C cross-compiler in CI) and Windows (avoids static FLS worker_threads teardown risk).
+[target.'cfg(all(unix, not(target_env = "musl")))'.dependencies]
+mimalloc = { version = "0.1", features = ["local_dynamic_tls"] }
+
 [build-dependencies]
 napi-build = "2"

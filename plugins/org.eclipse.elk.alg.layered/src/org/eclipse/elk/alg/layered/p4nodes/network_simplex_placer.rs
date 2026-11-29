@@ -117,7 +117,7 @@ impl ILayoutPhase<LayeredPhases, LGraph> for NetworkSimplexPlacer {
 
         self.prepare(layered_graph);
         // Build arena after prepare() has assigned sequential element IDs
-        self.sync = Some(ArenaSync::from_lgraph(layered_graph));
+        self.sync = Some(ArenaSync::from_lgraph_geometry_only(layered_graph));
         self.build_initial_auxiliary_graph(layered_graph);
         self.insert_north_south_auxiliary_edges(layered_graph);
         self.insert_in_layer_edge_auxiliary_edges(layered_graph);

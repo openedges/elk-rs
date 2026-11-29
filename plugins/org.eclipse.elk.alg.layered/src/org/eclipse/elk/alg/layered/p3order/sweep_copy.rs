@@ -18,8 +18,11 @@ use crate::org::eclipse::elk::alg::layered::p3order::cross_min_snapshot::CrossMi
 pub struct SweepCopy {
     /// Flat node indices (from CrossMinSnapshot) per layer.
     node_order: Vec<Vec<u32>>,
-    /// Port IDs (graph_element().id) per node per layer.
+    /// Port IDs (graph_element().id) per node per layer (non-deferred fallback).
     port_orders: Vec<Vec<Vec<u32>>>,
+    /// Flat snapshot of `CrossMinSnapshot::live_port_ids` when `deferred_port_sync` is active.
+    /// Replaces ~N separate heap `Vec<u32>` allocations with a single contiguous buffer.
+    flat_live_ports: Vec<u32>,
 }
 
 impl SweepCopy {
@@ -34,7 +37,16 @@ impl SweepCopy {
             })
             .collect();
 
-        let deferred = snapshot.deferred_port_sync();
+        if snapshot.deferred_port_sync() {
+            let mut flat_live_ports = Vec::new();
+            snapshot.copy_all_live_ports(&mut flat_live_ports);
+            return SweepCopy {
+                node_order,
+                port_orders: Vec::new(),
+                flat_live_ports,
+            };
+        }
+
         let port_orders: Vec<Vec<Vec<u32>>> = node_order_in
             .iter()
             .enumerate()
@@ -44,11 +56,7 @@ impl SweepCopy {
                     .enumerate()
                     .map(|(j, node)| {
                         let flat = node_order[i][j];
-                        if deferred {
-                            let mut buf = Vec::with_capacity(snapshot.live_node_ports(flat).len());
-                            snapshot.read_live_node_ports(flat, &mut buf);
-                            buf
-                        } else if snapshot.node_ports_immutable_order(flat) {
+                        if snapshot.node_ports_immutable_order(flat) {
                             snapshot.node_ports(flat).to_vec()
                         } else {
                             let node_guard = node.lock();
@@ -66,6 +74,7 @@ impl SweepCopy {
         SweepCopy {
             node_order,
             port_orders,
+            flat_live_ports: Vec::new(),
         }
     }
 
@@ -82,8 +91,13 @@ impl SweepCopy {
                 .extend(layer.iter().map(|n| snapshot.node_flat_index(n)));
         }
 
+        if snapshot.deferred_port_sync() {
+            snapshot.copy_all_live_ports(&mut self.flat_live_ports);
+            return;
+        }
+        self.flat_live_ports.clear();
+
         // Reuse all 3 levels of Vec allocations for port_orders
-        let deferred = snapshot.deferred_port_sync();
         self.port_orders.resize_with(target_len, Vec::new);
         self.port_orders.truncate(target_len);
         for (i, layer) in node_order_in.iter().enumerate() {
@@ -92,9 +106,7 @@ impl SweepCopy {
             inner.truncate(layer.len());
             for (j, node) in layer.iter().enumerate() {
                 let flat = self.node_order[i][j];
-                if deferred {
-                    snapshot.read_live_node_ports(flat, &mut inner[j]);
-                } else if snapshot.node_ports_immutable_order(flat) {
+                if snapshot.node_ports_immutable_order(flat) {
                     inner[j].clear();
                     inner[j].extend_from_slice(snapshot.node_ports(flat));
                 } else {
@@ -119,6 +131,13 @@ impl SweepCopy {
             self.node_order[i].clear();
             self.node_order[i].extend_from_slice(layer);
         }
+
+        if !source.flat_live_ports.is_empty() {
+            self.flat_live_ports.clear();
+            self.flat_live_ports.extend_from_slice(&source.flat_live_ports);
+            return;
+        }
+        self.flat_live_ports.clear();
 
         // Reuse all 3 levels of Vec allocations for port_orders — copy from source's saved snapshot
         self.port_orders.resize_with(target_len, Vec::new);
@@ -188,7 +207,14 @@ impl SweepCopy {
                         north_south_port_dummies.push(node.clone());
                     }
                     node_guard.ports_mut().clear();
-                    if let Some(ports) = self
+                    if !self.flat_live_ports.is_empty() {
+                        let (s, e) = snapshot.node_port_range(flat_idx);
+                        for &pid in &self.flat_live_ports[s..e] {
+                            if let Some(port_ref) = snapshot.port_ref_opt(pid) {
+                                node_guard.ports_mut().push(port_ref.clone());
+                            }
+                        }
+                    } else if let Some(ports) = self
                         .port_orders
                         .get(layer_index)
                         .and_then(|layer_ports| layer_ports.get(node_index))

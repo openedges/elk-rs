@@ -65,30 +65,39 @@ pub struct LArenaBuilder {
 
 impl LArenaBuilder {
     pub fn new() -> Self {
+        Self::with_capacity(0, 0, 0, 0)
+    }
+
+    pub(crate) fn with_capacity(
+        n_layers: usize,
+        n_nodes: usize,
+        n_ports: usize,
+        n_edges: usize,
+    ) -> Self {
         LArenaBuilder {
-            node_pos: Vec::new(),
-            node_size: Vec::new(),
-            node_type: Vec::new(),
-            node_margin: Vec::new(),
-            node_padding: Vec::new(),
-            node_layer: Vec::new(),
-            node_element_id: Vec::new(),
-            node_properties: Vec::new(),
+            node_pos: Vec::with_capacity(n_nodes),
+            node_size: Vec::with_capacity(n_nodes),
+            node_type: Vec::with_capacity(n_nodes),
+            node_margin: Vec::with_capacity(n_nodes),
+            node_padding: Vec::with_capacity(n_nodes),
+            node_layer: Vec::with_capacity(n_nodes),
+            node_element_id: Vec::with_capacity(n_nodes),
+            node_properties: Vec::with_capacity(n_nodes),
 
-            port_pos: Vec::new(),
-            port_size: Vec::new(),
-            port_side: Vec::new(),
-            port_anchor: Vec::new(),
-            port_margin: Vec::new(),
-            port_owner: Vec::new(),
-            port_element_id: Vec::new(),
-            port_properties: Vec::new(),
+            port_pos: Vec::with_capacity(n_ports),
+            port_size: Vec::with_capacity(n_ports),
+            port_side: Vec::with_capacity(n_ports),
+            port_anchor: Vec::with_capacity(n_ports),
+            port_margin: Vec::with_capacity(n_ports),
+            port_owner: Vec::with_capacity(n_ports),
+            port_element_id: Vec::with_capacity(n_ports),
+            port_properties: Vec::with_capacity(n_ports),
 
-            edge_source: Vec::new(),
-            edge_target: Vec::new(),
-            edge_bend_points: Vec::new(),
-            edge_element_id: Vec::new(),
-            edge_properties: Vec::new(),
+            edge_source: Vec::with_capacity(n_edges),
+            edge_target: Vec::with_capacity(n_edges),
+            edge_bend_points: Vec::with_capacity(n_edges),
+            edge_element_id: Vec::with_capacity(n_edges),
+            edge_properties: Vec::with_capacity(n_edges),
 
             label_pos: Vec::new(),
             label_size: Vec::new(),
@@ -96,16 +105,16 @@ impl LArenaBuilder {
             label_element_id: Vec::new(),
             label_properties: Vec::new(),
 
-            layer_size: Vec::new(),
-            layer_element_id: Vec::new(),
+            layer_size: Vec::with_capacity(n_layers),
+            layer_element_id: Vec::with_capacity(n_layers),
 
-            node_ports: Vec::new(),
-            node_labels: Vec::new(),
-            port_in_edges: Vec::new(),
-            port_out_edges: Vec::new(),
-            port_labels: Vec::new(),
-            edge_labels: Vec::new(),
-            layer_nodes: Vec::new(),
+            node_ports: Vec::with_capacity(n_nodes),
+            node_labels: Vec::with_capacity(n_nodes),
+            port_in_edges: Vec::with_capacity(n_ports),
+            port_out_edges: Vec::with_capacity(n_ports),
+            port_labels: Vec::with_capacity(n_ports),
+            edge_labels: Vec::with_capacity(n_edges),
+            layer_nodes: Vec::with_capacity(n_layers),
         }
     }
 

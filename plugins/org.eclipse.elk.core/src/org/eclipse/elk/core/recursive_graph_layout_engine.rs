@@ -852,39 +852,16 @@ fn with_node_properties_mut<R>(
     f(props)
 }
 
-/// Read a node property via arena (lock-free) with borrow_mut fallback.
-/// Safe for properties that don't change during layout (set before layout_recursively).
+/// Read a node property directly via RefCell without materializing the lazy layout arena.
 fn read_node_prop<T: Clone + Send + Sync + 'static>(
     node: &ElkNodeRef,
     prop: &org_eclipse_elk_graph::org::eclipse::elk::graph::properties::Property<T>,
 ) -> Option<T> {
-    use crate::org::eclipse::elk::core::layout_arena_context::with_layout_arena;
-    if let Some(result) = with_layout_arena(|sync| {
-        sync.node_id(node)
-            .and_then(|nid| sync.arena().node_properties[nid.idx()].get_property(prop))
-    })
-    .flatten()
-    {
-        return Some(result);
-    }
     with_node_properties_mut(node, |props| props.get_property(prop))
 }
 
-/// Get node children via arena (lock-free) with borrow_mut fallback.
+/// Get node children directly via RefCell without materializing the lazy layout arena.
 fn arena_children(node: &ElkNodeRef) -> Vec<ElkNodeRef> {
-    use crate::org::eclipse::elk::core::layout_arena_context::with_layout_arena;
-    if let Some(children) = with_layout_arena(|sync| {
-        sync.node_id(node).map(|nid| {
-            sync.arena().node_children[nid.idx()]
-                .iter()
-                .map(|&cid| sync.node_ref(cid).clone())
-                .collect::<Vec<_>>()
-        })
-    })
-    .flatten()
-    {
-        return children;
-    }
     let mut node_mut = node.borrow_mut();
     node_mut.children().iter().cloned().collect()
 }

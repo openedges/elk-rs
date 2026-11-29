@@ -18,6 +18,9 @@ pub struct AllCrossingsCounter {
     in_layer_edge_counts: Vec<i32>,
     has_north_south_ports: Vec<bool>,
     n_ports: i32,
+    snapshot: Option<Arc<CrossMinSnapshot>>,
+    scratch_left_flats: Vec<u32>,
+    scratch_right_flats: Vec<u32>,
 }
 
 use org_eclipse_elk_core::org::eclipse::elk::core::util::elk_trace::ElkTrace;
@@ -34,10 +37,14 @@ impl AllCrossingsCounter {
             in_layer_edge_counts: vec![0; length],
             has_north_south_ports: vec![false; length],
             n_ports: 0,
+            snapshot: None,
+            scratch_left_flats: Vec::new(),
+            scratch_right_flats: Vec::new(),
         }
     }
 
     pub fn set_snapshot(&mut self, snapshot: Arc<CrossMinSnapshot>) {
+        self.snapshot = Some(snapshot.clone());
         self.crossing_counter.set_snapshot(snapshot);
     }
 
@@ -74,6 +81,82 @@ impl AllCrossingsCounter {
                 self.in_layer_edge_counts
             );
         }
+
+        // Fast path: roll pre-mapped flat node indices across layers so each interior layer's
+        // FxHashMap lookup is done once instead of twice, and avoid per-layer Arc::clone on snap.
+        if !trace_this_call {
+            if let Some(snap) = self.snapshot.take() {
+                if snap.deferred_port_sync() {
+                    let mut left_flats = std::mem::take(&mut self.scratch_left_flats);
+                    let mut right_flats = std::mem::take(&mut self.scratch_right_flats);
+                    left_flats.clear();
+                    for node in &current_order[0] {
+                        left_flats.push(snap.node_flat_index(node));
+                    }
+                    let num_layers = current_order.len();
+                    for layer_index in 0..num_layers {
+                        let left_layer = &current_order[layer_index];
+                        if layer_index + 1 < num_layers {
+                            let right_layer = &current_order[layer_index + 1];
+                            right_flats.clear();
+                            for node in right_layer {
+                                right_flats.push(snap.node_flat_index(node));
+                            }
+                            if self
+                                .has_hyper_edges_east_of_index
+                                .get(layer_index)
+                                .copied()
+                                .unwrap_or(false)
+                            {
+                                crossings += self
+                                    .hyperedge_crossings_counter
+                                    .count_crossings(left_layer, right_layer);
+                                crossings += self
+                                    .crossing_counter
+                                    .count_in_layer_crossings_on_side(left_layer, PortSide::East);
+                                crossings += self
+                                    .crossing_counter
+                                    .count_in_layer_crossings_on_side(right_layer, PortSide::West);
+                            } else if !left_flats.is_empty()
+                                && !right_flats.is_empty()
+                                && snap.node_layer_of(left_flats[0]) as usize == layer_index
+                                && snap.node_layer_of(right_flats[0]) as usize == layer_index + 1
+                                && snap.is_layer_pair_pure_bipartite(layer_index)
+                            {
+                                crossings += self
+                                    .crossing_counter
+                                    .count_crossings_pure_bipartite_flats(
+                                        &snap,
+                                        &left_flats,
+                                        &right_flats,
+                                    );
+                            } else {
+                                crossings += self
+                                    .crossing_counter
+                                    .count_crossings_between_layers(left_layer, right_layer);
+                            }
+                        }
+                        if self
+                            .has_north_south_ports
+                            .get(layer_index)
+                            .copied()
+                            .unwrap_or(false)
+                        {
+                            crossings += self
+                                .crossing_counter
+                                .count_north_south_port_crossings_in_layer(left_layer);
+                        }
+                        std::mem::swap(&mut left_flats, &mut right_flats);
+                    }
+                    self.scratch_left_flats = left_flats;
+                    self.scratch_right_flats = right_flats;
+                    self.snapshot = Some(snap);
+                    return crossings;
+                }
+                self.snapshot = Some(snap);
+            }
+        }
+
         for layer_index in 0..current_order.len() {
             let at = self.count_crossings_at(layer_index, current_order, trace_this_call);
             if trace_this_call {

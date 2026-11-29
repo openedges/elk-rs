@@ -31,6 +31,8 @@ pub struct CrossingsCounter {
     scratch_filtered: Vec<u32>,
     /// Reusable flat Vec for pending Fenwick tree insertions in snapshot paths
     scratch_ends: Vec<usize>,
+    /// Reusable power-of-2 Barth-Junger-Mutzel accumulator tree for branchless pure-bipartite counting
+    bjm_tree: Vec<i32>,
 }
 
 impl CrossingsCounter {
@@ -47,6 +49,7 @@ impl CrossingsCounter {
             scratch_port_ids: Vec::new(),
             scratch_filtered: Vec::new(),
             scratch_ends: Vec::new(),
+            bjm_tree: Vec::new(),
         }
     }
 
@@ -110,10 +113,131 @@ impl CrossingsCounter {
         }
     }
 
+    /// Exact fast path using pre-mapped flat node indices (`AllCrossingsCounter` hot path)
+    /// and a fixed-depth branchless Barth-Junger-Mutzel power-of-2 accumulator tree.
+    pub(crate) fn count_crossings_pure_bipartite_flats(
+        &mut self,
+        snap: &CrossMinSnapshot,
+        left_flats: &[u32],
+        right_flats: &[u32],
+    ) -> i32 {
+        let n_ports = snap.n_ports() as usize;
+        if self.port_positions.len() < n_ports {
+            self.port_positions.resize(n_ports, 0);
+        }
+
+        let mut right_count = 0i32;
+        let all_sorted = snap.all_nodes_sorted_by_side();
+        if all_sorted {
+            for &flat in right_flats.iter().rev() {
+                for slot in snap.live_node_west_ports(flat) {
+                    let pid = slot.load(AtomicOrdering::Relaxed);
+                    self.port_positions[pid as usize] = right_count;
+                    right_count += 1;
+                }
+            }
+        } else {
+            for &flat in right_flats.iter().rev() {
+                for slot in snap.live_node_ports(flat) {
+                    let pid = slot.load(AtomicOrdering::Relaxed);
+                    if snap.port_side_of(pid) == PortSide::West {
+                        self.port_positions[pid as usize] = right_count;
+                        right_count += 1;
+                    }
+                }
+            }
+        }
+
+        if right_count <= 1 {
+            return 0;
+        }
+        let rc = right_count as usize;
+        let first_index = rc.next_power_of_two();
+        let tree_len = first_index * 2;
+        if self.bjm_tree.len() < tree_len {
+            self.bjm_tree.resize(tree_len, 0);
+        }
+        let tree = &mut self.bjm_tree[..tree_len];
+        tree.fill(0);
+
+        let mut crossings = 0i32;
+        let port_positions = &self.port_positions;
+        let ends = &mut self.scratch_ends;
+
+        macro_rules! bjm_process_east_port {
+            ($pid:expr) => {{
+                let other = snap.port_single_neighbor($pid);
+                if other != u32::MAX {
+                    let end_pos = port_positions[other as usize] as usize;
+                    let mut idx = end_pos + first_index;
+                    tree[idx] += 1;
+                    while idx > 1 {
+                        let mask = -((idx & 1) as i32);
+                        crossings += tree[idx - 1] & mask;
+                        idx >>= 1;
+                        tree[idx] += 1;
+                    }
+                } else {
+                    let preds = snap.port_predecessors($pid);
+                    let succs = snap.port_successors($pid);
+                    if !preds.is_empty() || !succs.is_empty() {
+                        ends.clear();
+                        for &other_pid in preds {
+                            let end_pos = port_positions[other_pid as usize] as usize;
+                            let mut idx = end_pos + first_index;
+                            while idx > 1 {
+                                let mask = -((idx & 1) as i32);
+                                crossings += tree[idx - 1] & mask;
+                                idx >>= 1;
+                            }
+                            ends.push(end_pos);
+                        }
+                        for &other_pid in succs {
+                            let end_pos = port_positions[other_pid as usize] as usize;
+                            let mut idx = end_pos + first_index;
+                            while idx > 1 {
+                                let mask = -((idx & 1) as i32);
+                                crossings += tree[idx - 1] & mask;
+                                idx >>= 1;
+                            }
+                            ends.push(end_pos);
+                        }
+                        for &end_pos in ends.iter() {
+                            let mut idx = end_pos + first_index;
+                            while idx >= 1 {
+                                tree[idx] += 1;
+                                idx >>= 1;
+                            }
+                        }
+                    }
+                }
+            }};
+        }
+
+        if all_sorted {
+            for &flat in left_flats {
+                for slot in snap.live_node_east_ports(flat) {
+                    let pid = slot.load(AtomicOrdering::Relaxed);
+                    bjm_process_east_port!(pid);
+                }
+            }
+        } else {
+            for &flat in left_flats {
+                for slot in snap.live_node_ports(flat) {
+                    let pid = slot.load(AtomicOrdering::Relaxed);
+                    if snap.port_side_of(pid) == PortSide::East {
+                        bjm_process_east_port!(pid);
+                    }
+                }
+            }
+        }
+
+        crossings
+    }
+
     /// Exact fast path when every edge touching East of `left_layer` connects strictly
     /// to West of `right_layer` and vice versa (no in-layer or cross-side edges).
-    /// Uses a half-size Fenwick tree (K = right-layer West ports) with zero `remove_all`
-    /// calls and zero second-pass iteration over `right_layer`.
+    /// Uses a fixed-depth branchless Barth-Junger-Mutzel power-of-2 accumulator tree.
     fn count_crossings_pure_bipartite_snap(
         &mut self,
         snap: &CrossMinSnapshot,
@@ -172,15 +296,21 @@ impl CrossingsCounter {
             }
         }
 
-        if right_count == 0 {
+        if right_count <= 1 {
             return 0;
         }
-        self.index_tree.reset_sums_only(right_count as usize);
+        let rc = right_count as usize;
+        let first_index = rc.next_power_of_two();
+        let tree_len = first_index * 2;
+        if self.bjm_tree.len() < tree_len {
+            self.bjm_tree.resize(tree_len, 0);
+        }
+        let tree = &mut self.bjm_tree[..tree_len];
+        tree.fill(0);
 
         // 2. Sweep left_layer East ports top-down (need_reverse = false for East + top-down).
         let mut crossings = 0i32;
         let port_positions = &self.port_positions;
-        let index_tree = &mut self.index_tree;
         let ends = &mut self.scratch_ends;
 
         macro_rules! process_east_port {
@@ -188,8 +318,14 @@ impl CrossingsCounter {
                 let other = snap.port_single_neighbor($pid);
                 if other != u32::MAX {
                     let end_pos = port_positions[other as usize] as usize;
-                    crossings += index_tree.rank(end_pos);
-                    index_tree.add_sum_only(end_pos);
+                    let mut idx = end_pos + first_index;
+                    tree[idx] += 1;
+                    while idx > 1 {
+                        let mask = -((idx & 1) as i32);
+                        crossings += tree[idx - 1] & mask;
+                        idx >>= 1;
+                        tree[idx] += 1;
+                    }
                 } else {
                     let preds = snap.port_predecessors($pid);
                     let succs = snap.port_successors($pid);
@@ -197,16 +333,30 @@ impl CrossingsCounter {
                         ends.clear();
                         for &other_pid in preds {
                             let end_pos = port_positions[other_pid as usize] as usize;
-                            crossings += index_tree.rank(end_pos);
+                            let mut idx = end_pos + first_index;
+                            while idx > 1 {
+                                let mask = -((idx & 1) as i32);
+                                crossings += tree[idx - 1] & mask;
+                                idx >>= 1;
+                            }
                             ends.push(end_pos);
                         }
                         for &other_pid in succs {
                             let end_pos = port_positions[other_pid as usize] as usize;
-                            crossings += index_tree.rank(end_pos);
+                            let mut idx = end_pos + first_index;
+                            while idx > 1 {
+                                let mask = -((idx & 1) as i32);
+                                crossings += tree[idx - 1] & mask;
+                                idx >>= 1;
+                            }
                             ends.push(end_pos);
                         }
                         for &end_pos in ends.iter() {
-                            index_tree.add_sum_only(end_pos);
+                            let mut idx = end_pos + first_index;
+                            while idx >= 1 {
+                                tree[idx] += 1;
+                                idx >>= 1;
+                            }
                         }
                     }
                 }

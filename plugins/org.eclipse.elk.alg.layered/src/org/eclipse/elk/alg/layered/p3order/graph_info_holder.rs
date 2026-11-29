@@ -132,8 +132,15 @@ impl GraphInfoHolder {
             thoroughness,
             false,
         );
-        // Graph lock is NOT held here — safe to use from_graph.
-        holder.init_arena_sync(Arc::new(ArenaSync::from_graph(&graph)));
+        // Graph lock is NOT held here — safe to use from_graph_for_p3.
+        // Skip building ArenaSync completely when no P3 subcomponent will read from it.
+        let needs_arena = ElkTrace::global().crossmin_timing
+            || holder.snapshot.has_any_north_south()
+            || holder.snapshot.has_any_in_layer_constraints()
+            || holder.snapshot.has_any_barycenter_associates();
+        if needs_arena {
+            holder.init_arena_sync(Arc::new(ArenaSync::from_graph_for_p3(&graph)));
+        }
         holder
     }
 
@@ -208,8 +215,14 @@ impl GraphInfoHolder {
             thoroughness,
             true,
         );
-        // Graph is borrowed as &mut LGraph — use from_lgraph to avoid re-locking.
-        holder.init_arena_sync(Arc::new(ArenaSync::from_lgraph(graph)));
+        // Graph is borrowed as &mut LGraph — only build P3 ArenaSync when needed.
+        let needs_arena = ElkTrace::global().crossmin_timing
+            || holder.snapshot.has_any_north_south()
+            || holder.snapshot.has_any_in_layer_constraints()
+            || holder.snapshot.has_any_barycenter_associates();
+        if needs_arena {
+            holder.init_arena_sync(Arc::new(ArenaSync::from_lgraph_for_p3(graph)));
+        }
         holder
     }
 

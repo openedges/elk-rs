@@ -41,13 +41,15 @@ pub struct NetworkSimplex<'a> {
     e_tree: Vec<bool>,
     // Per-node adjacency: connected edge internal_ids (incoming first, then outgoing)
     node_edges: Vec<Vec<usize>>,
-    // Tree-only adjacency in the same incoming/outgoing edge order.
-    tree_edges: Vec<Vec<usize>>,
+    // Tree-only adjacency `(opposite_nid, edge_id)` in the same incoming/outgoing edge order.
+    tree_edges: Vec<Vec<(usize, usize)>>,
     // Cached node properties (indexed by node internal_id, synced during algorithm)
     n_layer: Vec<i32>,
     n_tree_node: Vec<bool>,
-    // Reusable stack for iterative postorder traversal (nid, adj_cursor, lowest)
-    postorder_stack: Vec<(usize, usize, i32)>,
+    // Reusable stack for iterative postorder traversal (nid, parent_eid, adj_cursor, lowest)
+    postorder_stack: Vec<(usize, usize, usize, i32)>,
+    // Reusable head-component membership buffer for enter_edge
+    head_buf: Vec<bool>,
 }
 
 impl<'a> NetworkSimplex<'a> {
@@ -79,6 +81,7 @@ impl<'a> NetworkSimplex<'a> {
             n_layer: Vec::new(),
             n_tree_node: Vec::new(),
             postorder_stack: Vec::new(),
+            head_buf: Vec::new(),
         }
     }
 
@@ -274,6 +277,7 @@ impl<'a> NetworkSimplex<'a> {
         self.lowest_po_id.clear();
         self.po_id.clear();
         self.sources.clear();
+        self.head_buf.clear();
         self.subtree_nodes_stack = None;
     }
 
@@ -308,9 +312,17 @@ impl<'a> NetworkSimplex<'a> {
         }
 
         for (nid, edges) in self.node_edges.iter().enumerate() {
-            self.tree_edges[nid].extend(edges.iter().copied().filter(|&eid| self.e_tree[eid]));
+            self.tree_edges[nid].extend(edges.iter().copied().filter(|&eid| self.e_tree[eid]).map(
+                |eid| {
+                    let opp = if self.e_src_id[eid] == nid {
+                        self.e_tgt_id[eid]
+                    } else {
+                        self.e_src_id[eid]
+                    };
+                    (opp, eid)
+                },
+            ));
         }
-        self.edge_visited.fill(false);
         if !self.graph.nodes.is_empty() {
             self.postorder_traversal(0);
             self.cutvalues();
@@ -442,45 +454,40 @@ impl<'a> NetworkSimplex<'a> {
     }
 
     fn postorder_traversal(&mut self, start_nid: usize) {
-        // Iterative post-order DFS using explicit stack: (nid, adj_cursor, lowest)
+        // Iterative post-order DFS using explicit stack: (nid, parent_eid, adj_cursor, lowest).
+        // `tree_edges` is guaranteed acyclic (spanning tree/forest), so skipping `parent_eid`
+        // avoids `edge_visited` array lookups and `edge_visited.fill(false)` on every pivot.
         let mut stack = std::mem::take(&mut self.postorder_stack);
         stack.clear();
-        stack.push((start_nid, 0, i32::MAX));
+        stack.push((start_nid, usize::MAX, 0, i32::MAX));
 
         while let Some(frame) = stack.last_mut() {
             let nid = frame.0;
-            let num_adj = self.tree_edges[nid].len();
+            let parent_eid = frame.1;
+            let adj = &self.tree_edges[nid];
+            let num_adj = adj.len();
 
-            // Advance through adjacency list to find next unvisited tree edge
             let mut pushed = false;
-            while frame.1 < num_adj {
-                let eid = self.tree_edges[nid][frame.1];
-                frame.1 += 1;
-                if self.e_tree[eid] && !self.edge_visited[eid] {
-                    self.edge_visited[eid] = true;
-                    let opp_id = if self.e_src_id[eid] == nid {
-                        self.e_tgt_id[eid]
-                    } else {
-                        self.e_src_id[eid]
-                    };
-                    stack.push((opp_id, 0, i32::MAX));
+            while frame.2 < num_adj {
+                let (opp_id, eid) = adj[frame.2];
+                frame.2 += 1;
+                if eid != parent_eid {
+                    stack.push((opp_id, eid, 0, i32::MAX));
                     pushed = true;
                     break;
                 }
             }
 
             if !pushed {
-                // Post-order: all children visited
-                let (nid, _, lowest) = stack.pop().unwrap();
+                let (nid, _, _, lowest) = stack.pop().unwrap();
                 let my_lowest = lowest.min(self.post_order);
                 if nid < self.po_id.len() {
                     self.po_id[nid] = self.post_order;
                     self.lowest_po_id[nid] = my_lowest;
                 }
                 self.post_order += 1;
-                // Propagate lowest to parent
                 if let Some(parent) = stack.last_mut() {
-                    parent.2 = parent.2.min(my_lowest);
+                    parent.3 = parent.3.min(my_lowest);
                 }
             }
         }
@@ -494,18 +501,18 @@ impl<'a> NetworkSimplex<'a> {
         }
     }
 
-    /// Check if `node` is in the head component of the spanning tree edge.
-    /// Uses pre-extracted edge source/target internal IDs to avoid repeated locks.
-    #[inline]
-    fn is_in_head_by_id(&self, node_id: usize, source_id: usize, target_id: usize) -> bool {
-        if self.lowest_po_id[source_id] <= self.po_id[node_id]
-            && self.po_id[node_id] <= self.po_id[source_id]
-            && self.lowest_po_id[target_id] <= self.po_id[node_id]
-            && self.po_id[node_id] <= self.po_id[target_id]
-        {
-            return self.po_id[source_id] >= self.po_id[target_id];
+    /// Returns `(sub_lo, sub_hi, sub_is_head)` for a spanning-tree edge `(source_id, target_id)`.
+    /// Since one endpoint is the DFS child of the other, `is_in_head(u)` reduces to a single
+    /// interval check `(po[u] >= sub_lo && po[u] <= sub_hi) == sub_is_head`.
+    #[inline(always)]
+    fn tree_edge_head_interval(&self, source_id: usize, target_id: usize) -> (i32, i32, bool) {
+        let po_s = self.po_id[source_id];
+        let po_t = self.po_id[target_id];
+        if po_s >= po_t {
+            (self.lowest_po_id[target_id], po_t, true)
+        } else {
+            (self.lowest_po_id[source_id], po_s, false)
         }
-        self.po_id[source_id] < self.po_id[target_id]
     }
 
     fn cutvalues(&mut self) {
@@ -684,18 +691,27 @@ impl<'a> NetworkSimplex<'a> {
             .copied()
     }
 
-    fn enter_edge(&self, leave_id: usize) -> Option<usize> {
+    fn enter_edge(&mut self, leave_id: usize) -> Option<usize> {
         if !self.e_tree[leave_id] {
             return None;
         }
         let leave_src_id = self.e_src_id[leave_id];
         let leave_tgt_id = self.e_tgt_id[leave_id];
+        let (sub_lo, sub_hi, sub_is_head) = self.tree_edge_head_interval(leave_src_id, leave_tgt_id);
 
-        // Each node's cut membership is constant for this search. Compute it
-        // once, rather than repeating interval tests for every incident edge.
-        let head: Vec<bool> = (0..self.n_layer.len())
-            .map(|nid| self.is_in_head_by_id(nid, leave_src_id, leave_tgt_id))
-            .collect();
+        let n = self.n_layer.len();
+        self.head_buf.clear();
+        self.head_buf.reserve(n);
+        if sub_is_head {
+            for &po in &self.po_id[..n] {
+                self.head_buf.push(po >= sub_lo && po <= sub_hi);
+            }
+        } else {
+            for &po in &self.po_id[..n] {
+                self.head_buf.push(!(po >= sub_lo && po <= sub_hi));
+            }
+        }
+        let head = &self.head_buf;
         let mut replace: Option<usize> = None;
         let mut rep_slack = i32::MAX;
         for eid in 0..self.edges.len() {
@@ -730,38 +746,47 @@ impl<'a> NetworkSimplex<'a> {
 
         self.e_tree[enter_id] = true;
         self.tree_edge_ids.push(enter_id);
-        for nid in [self.e_src_id[leave_id], self.e_tgt_id[leave_id]] {
-            self.tree_edges[nid].retain(|&eid| eid != leave_id);
-        }
-        for nid in [self.e_src_id[enter_id], self.e_tgt_id[enter_id]] {
-            // node_edges has incoming IDs followed by outgoing IDs, each in
-            // increasing internal-ID order. Preserve that exact DFS order.
-            let key = (self.e_src_id[enter_id] == nid, enter_id);
-            let at =
-                self.tree_edges[nid].partition_point(|&eid| (self.e_src_id[eid] == nid, eid) < key);
-            self.tree_edges[nid].insert(at, enter_id);
-        }
-
-        // Use cached IDs and layers — zero locks for leave/enter properties
         let leave_src_id = self.e_src_id[leave_id];
         let leave_tgt_id = self.e_tgt_id[leave_id];
         let enter_src_id = self.e_src_id[enter_id];
         let enter_tgt_id = self.e_tgt_id[enter_id];
+        for nid in [leave_src_id, leave_tgt_id] {
+            self.tree_edges[nid].retain(|&(_, eid)| eid != leave_id);
+        }
+        for (nid, opp) in [(enter_src_id, enter_tgt_id), (enter_tgt_id, enter_src_id)] {
+            // node_edges has incoming IDs followed by outgoing IDs, each in
+            // increasing internal-ID order. Preserve that exact DFS order.
+            let key = (enter_src_id == nid, enter_id);
+            let at = self.tree_edges[nid]
+                .partition_point(|&(_, eid)| (self.e_src_id[eid] == nid, eid) < key);
+            self.tree_edges[nid].insert(at, (opp, enter_id));
+        }
+
+        let (sub_lo, sub_hi, sub_is_head) = self.tree_edge_head_interval(leave_src_id, leave_tgt_id);
+        let enter_tgt_po = self.po_id[enter_tgt_id];
+        let enter_tgt_in_head = (enter_tgt_po >= sub_lo && enter_tgt_po <= sub_hi) == sub_is_head;
 
         let mut delta =
             self.n_layer[enter_tgt_id] - self.n_layer[enter_src_id] - self.e_delta[enter_id];
-        if !self.is_in_head_by_id(enter_tgt_id, leave_src_id, leave_tgt_id) {
+        if !enter_tgt_in_head {
             delta = -delta;
         }
 
-        for nid in 0..self.n_layer.len() {
-            if !self.is_in_head_by_id(nid, leave_src_id, leave_tgt_id) {
-                self.n_layer[nid] += delta;
+        if sub_is_head {
+            for (layer, &po) in self.n_layer.iter_mut().zip(self.po_id.iter()) {
+                if !(po >= sub_lo && po <= sub_hi) {
+                    *layer += delta;
+                }
+            }
+        } else {
+            for (layer, &po) in self.n_layer.iter_mut().zip(self.po_id.iter()) {
+                if po >= sub_lo && po <= sub_hi {
+                    *layer += delta;
+                }
             }
         }
 
         self.post_order = 1;
-        self.edge_visited.fill(false);
         if !self.graph.nodes.is_empty() {
             self.postorder_traversal(0);
         }
@@ -776,17 +801,18 @@ impl<'a> NetworkSimplex<'a> {
     /// Read the old tree's intervals before changing membership/postorder.
     fn update_cutvalues(&mut self, leave_id: usize, enter_id: usize) {
         let cut = self.cutvalue[leave_id];
-        let source = self.e_src_id[enter_id];
-        let target = self.e_tgt_id[enter_id];
+        let po_src = self.po_id[self.e_src_id[enter_id]];
+        let po_tgt = self.po_id[self.e_tgt_id[enter_id]];
         for &eid in &self.tree_edge_ids {
             if eid == leave_id {
                 continue;
             }
-            let source_in_head =
-                self.is_in_head_by_id(source, self.e_src_id[eid], self.e_tgt_id[eid]);
-            let target_in_head =
-                self.is_in_head_by_id(target, self.e_src_id[eid], self.e_tgt_id[eid]);
-            if source_in_head != target_in_head {
+            let (sub_lo, sub_hi, sub_is_head) =
+                self.tree_edge_head_interval(self.e_src_id[eid], self.e_tgt_id[eid]);
+            let src_in_sub = po_src >= sub_lo && po_src <= sub_hi;
+            let tgt_in_sub = po_tgt >= sub_lo && po_tgt <= sub_hi;
+            if src_in_sub != tgt_in_sub {
+                let target_in_head = tgt_in_sub == sub_is_head;
                 if target_in_head {
                     self.cutvalue[eid] += cut;
                 } else {
@@ -1078,7 +1104,9 @@ mod tests {
                             .copied()
                             .filter(|&eid| simplex.e_tree[eid])
                             .collect();
-                        assert_eq!(simplex.tree_edges[nid], expected, "same tree DFS order");
+                        let actual: Vec<_> =
+                            simplex.tree_edges[nid].iter().map(|&(_, eid)| eid).collect();
+                        assert_eq!(actual, expected, "same tree DFS order");
                     }
                     let incremental = simplex.cutvalue.clone();
                     simplex.cutvalues();

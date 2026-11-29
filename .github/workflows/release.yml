@@ -155,6 +155,8 @@ jobs:
         run: cargo install wasm-pack --locked
       - name: Build the WASM bundle of the main package
         working-directory: plugins/org.eclipse.elk.wasm
+        env:
+          RUSTFLAGS: -C target-feature=+simd128
         run: |
           wasm-pack build --target web --out-dir ../org.eclipse.elk.js/dist/wasm --release
           wasm-pack build --target nodejs --out-dir ../org.eclipse.elk.js/dist/wasm-node --release

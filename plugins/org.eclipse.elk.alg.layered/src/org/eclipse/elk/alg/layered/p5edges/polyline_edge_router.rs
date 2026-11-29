@@ -431,7 +431,7 @@ impl ILayoutPhase<LayeredPhases, LGraph> for PolylineEdgeRouter {
             (edge_spacing / node_spacing).min(1.0)
         };
 
-        let sync = ArenaSync::from_lgraph(layered_graph);
+        let sync = ArenaSync::from_lgraph_geometry_only(layered_graph);
         let arena = sync.arena();
 
         let mut xpos = 0.0;

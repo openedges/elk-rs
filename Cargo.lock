@@ -444,6 +444,7 @@ dependencies = [
 name = "org-eclipse-elk-napi"
 version = "0.12.3"
 dependencies = [
+ "mimalloc",
  "napi",
  "napi-build",
  "napi-derive",

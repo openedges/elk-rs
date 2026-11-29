@@ -56,3 +56,6 @@ org-eclipse-elk-alg-topdownpacking = { path = "plugins/org.eclipse.elk.alg.topdo
 org-eclipse-elk-alg-vertiflex = { path = "plugins/org.eclipse.elk.alg.vertiflex", version = "=0.12.3" }
 org-eclipse-elk-conn-gmf = { path = "plugins/org.eclipse.elk.conn.gmf", version = "=0.12.3" }
 org-eclipse-elk-graph-json = { path = "plugins/org.eclipse.elk.graph.json", version = "=0.12.3" }
+
+[profile.release]
+lto = "thin"

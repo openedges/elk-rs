@@ -44,7 +44,7 @@ impl ILayoutPhase<LayeredPhases, LGraph> for SimpleNodePlacer {
                 panic!("Missing spacings configuration for simple node placement");
             });
 
-        let mut sync = ArenaSync::from_lgraph(graph);
+        let mut sync = ArenaSync::from_lgraph_nodes_only(graph);
 
         let layer_ids: Vec<_> = sync.arena().all_layer_ids().collect();
         let mut max_height = 0.0;
