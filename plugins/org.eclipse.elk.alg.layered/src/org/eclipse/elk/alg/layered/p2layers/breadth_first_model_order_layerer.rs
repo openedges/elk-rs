@@ -9,7 +9,7 @@ use crate::org::eclipse::elk::alg::layered::graph::{
     LGraph, LNode, LNodeRef, Layer, LayerRef, NodeType,
 };
 use crate::org::eclipse::elk::alg::layered::intermediate::IntermediateProcessorStrategy;
-use crate::org::eclipse::elk::alg::layered::options::InternalProperties;
+use crate::org::eclipse::elk::alg::layered::options::{InternalProperties, LayeredOptions};
 use crate::org::eclipse::elk::alg::layered::LayeredPhases;
 
 static BASELINE_PROCESSING_CONFIGURATION: LazyLock<
@@ -181,6 +181,7 @@ impl ILayoutPhase<LayeredPhases, LGraph> for BreadthFirstModelOrderLayerer {
                 layer_guard.graph_element().id = index as i32;
             }
         }
+        check_edges_point_to_later_layers(graph);
 
         monitor.done();
     }
@@ -192,5 +193,45 @@ impl ILayoutPhase<LayeredPhases, LGraph> for BreadthFirstModelOrderLayerer {
         Some(LayoutProcessorConfiguration::create_from(
             &BASELINE_PROCESSING_CONFIGURATION,
         ))
+    }
+}
+
+fn check_edges_point_to_later_layers(graph: &LGraph) {
+    for layer in graph.layers() {
+        let (layer_id, nodes) = {
+            let mut layer_guard = layer.lock();
+            (layer_guard.graph_element().id, layer_guard.nodes().clone())
+        };
+        for node in nodes {
+            let outgoing = node.lock().outgoing_edges();
+            for edge in outgoing {
+                let target = edge
+                    .lock()
+                    .target()
+                    .and_then(|port| port.lock().node());
+                let Some(target) = target else {
+                    continue;
+                };
+                if Arc::ptr_eq(&target, &node) {
+                    continue;
+                }
+                let target_layer_id = target
+                    .lock()
+                    .layer()
+                    .map(|target_layer| target_layer.lock().graph_element().id);
+                if let Some(target_layer_id) = target_layer_id {
+                    if target_layer_id <= layer_id {
+                        let node_name = node.lock().designation();
+                        let target_name = target.lock().designation();
+                        panic!(
+                            "org.eclipse.elk.core.UnsupportedGraphException: The BF model order layer assigner placed the edge from {} to {} in the same or an earlier layer. It requires edges that follow the model order, which the cycle breaking strategy MODEL_ORDER ({}) ensures.",
+                            node_name,
+                            target_name,
+                            LayeredOptions::CYCLE_BREAKING_STRATEGY.id()
+                        );
+                    }
+                }
+            }
+        }
     }
 }

@@ -25,8 +25,8 @@
 - `org.eclipse.elk.radial` | 20 | 20 | +0
 - `org.eclipse.elk.random` | 4 | 4 | +0
 - `org.eclipse.elk.rectpacking` | 26 | 26 | +0
-- `org.eclipse.elk.sporeCompaction` | 11 | 11 | +0
-- `org.eclipse.elk.sporeOverlap` | 7 | 7 | +0
+- `org.eclipse.elk.sporeCompaction` | 12 | 12 | +0
+- `org.eclipse.elk.sporeOverlap` | 8 | 8 | +0
 - `org.eclipse.elk.stress` | 13 | 13 | +0
 - `org.eclipse.elk.topdownpacking` | 8 | 8 | +0
 - `org.eclipse.elk.vertiflex` | 11 | 11 | +0

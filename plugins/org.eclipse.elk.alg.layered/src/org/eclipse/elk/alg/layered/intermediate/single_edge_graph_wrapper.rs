@@ -15,6 +15,7 @@ use crate::org::eclipse::elk::alg::layered::graph::{
 };
 use crate::org::eclipse::elk::alg::layered::options::{
     CuttingStrategy, InternalProperties, LayeredOptions, Origin, ValidifyStrategy,
+    WrappingStrategy,
 };
 
 pub struct SingleEdgeGraphWrapper;
@@ -226,12 +227,14 @@ impl SingleEdgeGraphWrapper {
 pub struct GraphStats {
     pub dar: f64,
     pub longest_path: usize,
+    wrapping_strategy: WrappingStrategy,
     max_width: f64,
     max_height: f64,
     sum_width: f64,
     widths: Vec<f64>,
     heights: Vec<f64>,
     cuts_allowed: Vec<bool>,
+    multi_edge_cuts_allowed: Vec<bool>,
 }
 
 impl GraphStats {
@@ -245,6 +248,9 @@ impl GraphStats {
         let correction = graph
             .get_property(LayeredOptions::WRAPPING_CORRECTION_FACTOR)
             .unwrap_or(1.0);
+        let wrapping_strategy = graph
+            .get_property(LayeredOptions::WRAPPING_STRATEGY)
+            .unwrap_or(WrappingStrategy::Off);
         let dar = if matches!(
             direction,
             Direction::Left | Direction::Right | Direction::Undefined
@@ -266,25 +272,30 @@ impl GraphStats {
 
         let mut widths = Vec::with_capacity(longest_path);
         let mut heights = Vec::with_capacity(longest_path);
+        let mut label_layers = Vec::with_capacity(longest_path);
         for layer in &layers {
             widths.push(determine_layer_width(layer, spacing));
             heights.push(determine_layer_height(layer, in_layer_spacing));
+            label_layers.push(is_label_layer(layer));
         }
 
         let max_width = widths.iter().copied().reduce(f64::max).unwrap_or(0.0);
         let max_height = heights.iter().copied().reduce(f64::max).unwrap_or(0.0);
         let sum_width = widths.iter().sum();
-        let cuts_allowed = init_cut_allowed(graph, &layers);
+        let (cuts_allowed, multi_edge_cuts_allowed) =
+            init_cut_allowed(graph, &layers, &label_layers);
 
         Self {
             dar,
             longest_path,
+            wrapping_strategy,
             max_width,
             max_height,
             sum_width,
             widths,
             heights,
             cuts_allowed,
+            multi_edge_cuts_allowed,
         }
     }
 
@@ -308,8 +319,27 @@ impl GraphStats {
         self.heights.clone()
     }
 
+    pub fn get_cuts_allowed(&self) -> &[bool] {
+        &self.cuts_allowed
+    }
+
     pub fn is_cut_allowed(&self, layer_index: usize) -> bool {
         self.cuts_allowed.get(layer_index).copied().unwrap_or(false)
+    }
+
+    pub fn is_cut_allowed_for_multi_edge(&self, layer_index: usize) -> bool {
+        self.multi_edge_cuts_allowed
+            .get(layer_index)
+            .copied()
+            .unwrap_or(false)
+    }
+
+    pub fn is_cut_allowed_for_wrapping(&self, layer_index: usize) -> bool {
+        if self.wrapping_strategy == WrappingStrategy::MultiEdge {
+            self.is_cut_allowed_for_multi_edge(layer_index)
+        } else {
+            self.is_cut_allowed(layer_index)
+        }
     }
 }
 
@@ -378,10 +408,29 @@ fn determine_layer_height(layer: &LayerRef, in_layer_spacing: f64) -> f64 {
     layer_height
 }
 
-fn init_cut_allowed(graph: &mut LGraph, layers: &[LayerRef]) -> Vec<bool> {
+fn is_label_layer(layer: &LayerRef) -> bool {
+    let nodes = layer.lock().nodes().clone();
+    nodes
+        .iter()
+        .any(|node| node.lock().node_type() == NodeType::Label)
+}
+
+fn init_cut_allowed(
+    graph: &mut LGraph,
+    layers: &[LayerRef],
+    label_layers: &[bool],
+) -> (Vec<bool>, Vec<bool>) {
     let mut cuts_allowed = vec![false; layers.len()];
+    let mut multi_edge_cuts_allowed = vec![false; layers.len()];
     if !cuts_allowed.is_empty() {
         cuts_allowed[0] = false;
+        multi_edge_cuts_allowed[0] = false;
+    }
+
+    for idx in 1..layers.len() {
+        let adjacent_to_label = label_layers[idx] || label_layers[idx - 1];
+        multi_edge_cuts_allowed[idx] = !adjacent_to_label;
+        cuts_allowed[idx] = !adjacent_to_label && is_cut_allowed_layer(&layers[idx]);
     }
 
     if graph
@@ -395,16 +444,12 @@ fn init_cut_allowed(graph: &mut LGraph, layers: &[LayerRef]) -> Vec<bool> {
         for forbidden_index in forbidden {
             if forbidden_index > 0 && (forbidden_index as usize) < cuts_allowed.len() {
                 cuts_allowed[forbidden_index as usize] = false;
+                multi_edge_cuts_allowed[forbidden_index as usize] = false;
             }
         }
-        return cuts_allowed;
     }
 
-    for (idx, layer) in layers.iter().enumerate().skip(1) {
-        cuts_allowed[idx] = is_cut_allowed_layer(layer);
-    }
-
-    cuts_allowed
+    (cuts_allowed, multi_edge_cuts_allowed)
 }
 
 fn is_cut_allowed_layer(layer: &LayerRef) -> bool {
@@ -445,12 +490,12 @@ fn is_cut_allowed_layer(layer: &LayerRef) -> bool {
     true
 }
 
-trait CutIndexCalculator {
+pub trait CutIndexCalculator {
     fn get_cut_indexes(&self, graph: &mut LGraph, graph_stats: &GraphStats) -> Vec<i32>;
     fn guarantee_valid(&self) -> bool;
 }
 
-struct ManualCutIndexCalculator;
+pub struct ManualCutIndexCalculator;
 
 impl CutIndexCalculator for ManualCutIndexCalculator {
     fn get_cut_indexes(&self, graph: &mut LGraph, _graph_stats: &GraphStats) -> Vec<i32> {
@@ -464,10 +509,10 @@ impl CutIndexCalculator for ManualCutIndexCalculator {
     }
 }
 
-struct ARDCutIndexHeuristic;
+pub struct ARDCutIndexHeuristic;
 
 impl ARDCutIndexHeuristic {
-    fn get_chunk_count(graph_stats: &GraphStats) -> i32 {
+    pub fn get_chunk_count(graph_stats: &GraphStats) -> i32 {
         let denominator = graph_stats.dar * graph_stats.get_max_height();
         if denominator == 0.0 {
             return graph_stats.longest_path as i32;
@@ -485,9 +530,41 @@ impl CutIndexCalculator for ARDCutIndexHeuristic {
         }
 
         let mut cuts = Vec::new();
+        let longest_path = graph_stats.longest_path as i32;
         let step = graph_stats.longest_path as f64 / rows as f64;
         for idx in 1..rows {
-            cuts.push((idx as f64 * step).round() as i32);
+            // Compute ARD's ideal evenly spaced cut. The search below moves it to the nearest legal,
+            // unused index when this target would split an edge label or violate another cut constraint.
+            let desired_cut = (idx as f64 * step).round() as i32;
+            let mut lower = desired_cut - 1;
+            while lower > 0
+                && (!graph_stats.is_cut_allowed_for_wrapping(lower as usize)
+                    || cuts.contains(&lower))
+            {
+                lower -= 1;
+            }
+            let mut upper = desired_cut;
+            while upper < longest_path
+                && (!graph_stats.is_cut_allowed_for_wrapping(upper as usize)
+                    || cuts.contains(&upper))
+            {
+                upper += 1;
+            }
+            let cut = if lower <= 0 {
+                upper
+            } else if upper >= longest_path || desired_cut - lower <= upper - desired_cut {
+                lower
+            } else {
+                upper
+            };
+            if cut > 0
+                && cut < longest_path
+                && graph_stats.is_cut_allowed_for_wrapping(cut as usize)
+                && !cuts.contains(&cut)
+            {
+                cuts.push(cut);
+                cuts.sort();
+            }
         }
         cuts
     }
@@ -497,7 +574,7 @@ impl CutIndexCalculator for ARDCutIndexHeuristic {
     }
 }
 
-struct MSDCutIndexHeuristic;
+pub struct MSDCutIndexHeuristic;
 
 impl CutIndexCalculator for MSDCutIndexHeuristic {
     fn get_cut_indexes(&self, graph: &mut LGraph, graph_stats: &GraphStats) -> Vec<i32> {
@@ -541,7 +618,9 @@ impl CutIndexCalculator for MSDCutIndexHeuristic {
                 height = graph_stats.get_max_height();
             } else {
                 while index < graph_stats.longest_path {
-                    if width_at_index[index - 1] - sum_so_far >= row_sum {
+                    if width_at_index[index - 1] - sum_so_far >= row_sum
+                        && graph_stats.is_cut_allowed_for_wrapping(index)
+                    {
                         cuts.push(index as i32);
 
                         width = width.max(width_at_index[index - 1] - last_cut_width);

@@ -1,6 +1,9 @@
+mod label_placer_test;
 mod polyline_self_loop_parity_model_test;
 mod polyline_self_loop_router_test;
+mod port_restorer_test;
 mod ptides_self_loop_margin_test;
+mod routing_director_test;
 mod self_loop_holder_test;
 mod self_loop_issue_resources_test;
 mod self_loop_preprocessor_test;

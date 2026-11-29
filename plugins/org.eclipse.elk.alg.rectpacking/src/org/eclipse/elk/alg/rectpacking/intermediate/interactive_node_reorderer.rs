@@ -10,7 +10,7 @@ impl ILayoutProcessor<ElkNodeRef> for InteractiveNodeReorderer {
     fn process(&mut self, graph: &mut ElkNodeRef, progress_monitor: &mut dyn IElkProgressMonitor) {
         progress_monitor.begin("Interactive Node Reorderer", 1.0);
         let mut rectangles = collect_children(graph);
-        let mut fixed_nodes = Vec::new();
+        let mut fixed_nodes: Vec<(usize, ElkNodeRef)> = Vec::new();
 
         for rect in &rectangles {
             let has_property = {
@@ -23,23 +23,27 @@ impl ILayoutProcessor<ElkNodeRef> for InteractiveNodeReorderer {
                     .has_property(RectPackingOptions::DESIRED_POSITION)
             };
             if has_property {
-                fixed_nodes.push(rect.clone());
+                let order = fixed_nodes.len();
+                fixed_nodes.push((order, rect.clone()));
             }
         }
 
-        rectangles.retain(|node| !fixed_nodes.iter().any(|f| std::rc::Rc::ptr_eq(f, node)));
+        rectangles.retain(|node| !fixed_nodes.iter().any(|(_, f)| std::rc::Rc::ptr_eq(f, node)));
 
-        fixed_nodes.sort_by(|a, b| {
+        // Nodes with the same desired position are sorted later node first, since inserting them at the same index
+        // below reverses them again, so that they keep their model order. Comparing their model order instead of
+        // returning a constant keeps the comparator consistent, which the sort requires.
+        fixed_nodes.sort_by(|(order_a, a), (order_b, b)| {
             let position_a = get_desired_position(a);
             let position_b = get_desired_position(b);
             if position_a == position_b {
-                std::cmp::Ordering::Less
+                order_b.cmp(order_a)
             } else {
                 position_a.cmp(&position_b)
             }
         });
 
-        for node in fixed_nodes {
+        for (_, node) in fixed_nodes {
             let position = get_desired_position(&node);
             let insert_pos = position.min(rectangles.len() as i32).max(0) as usize;
             rectangles.insert(insert_pos, node);

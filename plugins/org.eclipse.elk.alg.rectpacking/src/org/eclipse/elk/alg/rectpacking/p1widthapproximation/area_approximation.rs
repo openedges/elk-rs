@@ -144,7 +144,10 @@ impl AreaApproximation {
         if candidates.len() == 1 {
             return candidates.pop().expect("candidate exists");
         }
-        if candidates.len() == 2 {
+        // Two or more options have the same value for every benchmark. These special cases are caught in the following.
+        // If more than two options remain, for example for a rectangle without a size and no spacing between the
+        // nodes, the first two are compared.
+        if candidates.len() >= 2 {
             return self.check_special_cases(&candidates[0], &candidates[1], last_placed, to_place);
         }
         candidates.into_iter().next().expect("candidate exists")

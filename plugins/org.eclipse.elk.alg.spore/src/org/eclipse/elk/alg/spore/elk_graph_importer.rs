@@ -19,6 +19,7 @@ pub struct ElkGraphImporter {
     node_map: HashMap<KVector, ElkNodeRef>,
     elk_graph: Option<ElkNodeRef>,
     spacing_node_node: f64,
+    random: Random,
 }
 
 impl ElkGraphImporter {
@@ -27,6 +28,19 @@ impl ElkGraphImporter {
             node_map: HashMap::new(),
             elk_graph: None,
             spacing_node_node: 0.0,
+            random: Random::new(1),
+        }
+    }
+
+    fn shift_until_unique<T>(
+        random: &mut Random,
+        vertex: &mut KVector,
+        vertex_map: &HashMap<KVector, T>,
+    ) {
+        while vertex_map.contains_key(vertex) {
+            let dx = (random.next_double() - 0.5) * 0.001;
+            let dy = (random.next_double() - 0.5) * 0.001;
+            vertex.add_values(dx, dy);
         }
     }
 }
@@ -72,6 +86,26 @@ impl IGraphImporter<ElkNodeRef> for ElkGraphImporter {
         self.spacing_node_node =
             property(input_graph, SporeCompactionOptions::SPACING_NODE_NODE).unwrap_or(0.0);
 
+        let random_seed = property(input_graph, SporeCompactionOptions::RANDOM_SEED);
+        self.random = match random_seed {
+            Some(0) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                let seed = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos() as u64;
+                #[cfg(target_arch = "wasm32")]
+                let seed = {
+                    use std::sync::atomic::{AtomicU64, Ordering};
+                    static COUNTER: AtomicU64 = AtomicU64::new(1);
+                    COUNTER.fetch_add(0x9E3779B97F4A7C15, Ordering::Relaxed)
+                };
+                Random::new(seed)
+            }
+            Some(seed) => Random::new(seed as i64 as u64),
+            None => Random::new(1),
+        };
+
         let mut graph = Graph::new(cost_function_id, tree_construction, compaction_strategy);
         let debug_mode = property(input_graph, SporeCompactionOptions::DEBUG_MODE).unwrap_or(false);
         graph.set_property(InternalProperties::DEBUG_SVG, Some(debug_mode));
@@ -86,7 +120,6 @@ impl IGraphImporter<ElkNodeRef> for ElkGraphImporter {
             return graph;
         }
 
-        let mut random = Random::new(0);
         for elk_node in children {
             let (x, y, width, height) = {
                 let mut node_mut = elk_node.borrow_mut();
@@ -98,9 +131,7 @@ impl IGraphImporter<ElkNodeRef> for ElkGraphImporter {
             let half_height = height / 2.0;
             let mut vertex = KVector::with_values(x + half_width, y + half_height);
 
-            while self.node_map.contains_key(&vertex) {
-                vertex.wiggle(&mut random, 0.001);
-            }
+            Self::shift_until_unique(&mut self.random, &mut vertex, &self.node_map);
 
             let margin = property(&elk_node, CoreOptions::MARGINS).unwrap_or_default();
             let rect = ElkRectangle::with_values(
@@ -176,7 +207,16 @@ impl IGraphImporter<ElkNodeRef> for ElkGraphImporter {
             let Some(elk_node) = self.node_map.get(&node.original_vertex).cloned() else {
                 continue;
             };
-            node.original_vertex = node.rect.get_center();
+            let mut center = node.rect.get_center();
+            // overlap removal can move a node onto the center of another one, keep the centers unique
+            if updated_map.contains_key(&center) {
+                let old_center = center;
+                Self::shift_until_unique(&mut self.random, &mut center, &updated_map);
+                let mut delta = center;
+                delta.sub(&old_center);
+                node.translate(&delta);
+            }
+            node.original_vertex = center;
             updated_map.insert(node.original_vertex, elk_node);
         }
 

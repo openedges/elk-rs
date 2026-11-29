@@ -266,10 +266,15 @@ impl CompoundGraphPreprocessor {
             if let Some(node_ref) = &node_ref {
                 {
                     let mut node_guard = node_ref.lock();
-                    node_guard.set_property(
-                        LayeredOptions::PORT_CONSTRAINTS,
-                        Some(PortConstraints::FixedSide),
-                    );
+                    let current_constraints = node_guard
+                        .get_property(LayeredOptions::PORT_CONSTRAINTS)
+                        .unwrap_or(PortConstraints::Undefined);
+                    if !current_constraints.is_side_fixed() {
+                        node_guard.set_property(
+                            LayeredOptions::PORT_CONSTRAINTS,
+                            Some(PortConstraints::FixedSide),
+                        );
+                    }
                 }
             }
 
@@ -347,17 +352,17 @@ impl CompoundGraphPreprocessor {
                         let mut dummy_node = dummy_node_map.get(&port_key).cloned();
 
                         if dummy_node.is_none() {
-                            let (port_side, port_size, port_net_flow) =
+                            let (port_side, port_position, port_size, port_net_flow) =
                                 {
                                     let mut port_guard = port.lock();
                                     (
                                         port_guard.side(),
+                                        *port_guard.shape().position_ref(),
                                         *port_guard.shape().size_ref(),
                                         port_guard.net_flow() as i32,
                                     )
                                 };
-                            let port_node_size = KVector::new();
-                            let port_position = KVector::new();
+                            let port_node_size = *node.lock().shape().size_ref();
                             let mut props = port_property_holder(&port);
                             let dummy = LGraphUtil::create_external_port_dummy(
                                 &mut props,
@@ -944,13 +949,17 @@ impl CompoundGraphPreprocessor {
         dummy_node_map: &mut HashMap<PortRefKey, LNodeRef>,
     ) {
         let trace_inside = ElkTrace::global().inside_yo;
-        let (inside_self_loops_active, ports) = {
-            let node_guard = node.lock();
+        let (inside_self_loops_active, port_constraints, node_size, ports) = {
+            let mut node_guard = node.lock();
             let active = node_guard
                 .get_property(CoreOptions::INSIDE_SELF_LOOPS_ACTIVATE)
                 .unwrap_or(false);
+            let constraints = node_guard
+                .get_property(LayeredOptions::PORT_CONSTRAINTS)
+                .unwrap_or(PortConstraints::Undefined);
+            let size = *node_guard.shape().size_ref();
             let ports = node_guard.ports().clone();
-            (active, ports)
+            (active, constraints, size, ports)
         };
         if trace_inside {
             let node_key = Arc::as_ptr(node) as usize;
@@ -997,15 +1006,17 @@ impl CompoundGraphPreprocessor {
                 let source_dummy = self.ensure_external_port_dummy(
                     nested_graph,
                     &source_port,
-                    PortConstraints::Free,
+                    port_constraints,
                     -1,
+                    &node_size,
                     dummy_node_map,
                 );
                 let target_dummy = self.ensure_external_port_dummy(
                     nested_graph,
                     &target_port,
-                    PortConstraints::Free,
+                    port_constraints,
                     1,
+                    &node_size,
                     dummy_node_map,
                 );
 
@@ -1044,8 +1055,9 @@ impl CompoundGraphPreprocessor {
         &self,
         graph: &LGraphRef,
         port: &LPortRef,
-        fallback_constraints: PortConstraints,
+        port_constraints: PortConstraints,
         net_flow: i32,
+        node_size: &KVector,
         dummy_node_map: &mut HashMap<PortRefKey, LNodeRef>,
     ) -> LNodeRef {
         let port_key = PortRefKey(port.clone());
@@ -1053,24 +1065,26 @@ impl CompoundGraphPreprocessor {
             return existing.clone();
         }
 
-        let (port_side, port_size, direction) = {
-            let (port_side, port_size) = {
+        let (port_side, port_position, port_size, direction) = {
+            let (port_side, port_position, port_size) = {
                 let mut port_guard = port.lock();
-                (port_guard.side(), *port_guard.shape().size_ref())
+                (
+                    port_guard.side(),
+                    *port_guard.shape().position_ref(),
+                    *port_guard.shape().size_ref(),
+                )
             };
-            (port_side, port_size, LGraphUtil::get_direction(graph))
+            (port_side, port_position, port_size, LGraphUtil::get_direction(graph))
         };
 
         let mut props = port_property_holder(port);
-        // Java inside-self-loop path uses PortConstraints.FREE with null position/node-size context.
-        // Match that behavior by keeping FREE constraints and zero vectors.
         let dummy_node = LGraphUtil::create_external_port_dummy(
             &mut props,
-            fallback_constraints,
+            port_constraints,
             port_side,
             net_flow,
-            &KVector::new(),
-            &KVector::new(),
+            node_size,
+            &port_position,
             &port_size,
             direction,
             graph,
@@ -1087,21 +1101,6 @@ impl CompoundGraphPreprocessor {
         {
             let mut graph_guard = graph.lock();
             graph_guard.layerless_nodes_mut().push(dummy_node.clone());
-            let mut props = graph_guard
-                .get_property(InternalProperties::GRAPH_PROPERTIES)
-                .unwrap_or_else(EnumSet::none_of);
-            props.insert(GraphProperties::ExternalPorts);
-            graph_guard.set_property(InternalProperties::GRAPH_PROPERTIES, Some(props));
-
-            let graph_constraints = graph_guard
-                .get_property(LayeredOptions::PORT_CONSTRAINTS)
-                .unwrap_or(PortConstraints::Undefined);
-            let new_constraints = if graph_constraints.is_side_fixed() {
-                PortConstraints::FixedSide
-            } else {
-                PortConstraints::Free
-            };
-            graph_guard.set_property(LayeredOptions::PORT_CONSTRAINTS, Some(new_constraints));
         }
 
         dummy_node
@@ -1608,9 +1607,10 @@ impl CompoundGraphPostprocessor {
             let target_node = target_port
                 .lock().node()
                 .expect("target port missing node");
+            let is_descendant = LGraphUtil::is_descendant(&target_node, &reference_node);
             let reference_graph = {
                 let node = reference_node.lock();
-                if LGraphUtil::is_descendant(&target_node, &reference_node) {
+                if is_descendant {
                     node.nested_graph()
                 } else {
                     node.graph()

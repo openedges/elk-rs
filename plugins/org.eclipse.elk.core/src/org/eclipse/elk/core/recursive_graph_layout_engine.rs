@@ -722,6 +722,18 @@ impl RecursiveGraphLayoutEngine {
                 }
             }
 
+            let labels: Vec<_> = {
+                let mut edge_mut = edge.borrow_mut();
+                edge_mut.element().labels().iter().cloned().collect()
+            };
+            for label in labels {
+                let mut label_mut = label.borrow_mut();
+                let shape = label_mut.shape();
+                let x = shape.x();
+                let y = shape.y();
+                shape.set_location(x + x_offset, y + y_offset);
+            }
+
             with_edge_properties_mut(edge, |props| {
                 if let Some(mut points) = props.get_property(CoreOptions::JUNCTION_POINTS) {
                     points.offset(x_offset, y_offset);

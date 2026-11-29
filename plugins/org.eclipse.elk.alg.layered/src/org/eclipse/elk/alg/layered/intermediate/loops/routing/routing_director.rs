@@ -157,12 +157,10 @@ fn determine_two_side_opposing_route(
         return;
     }
 
-    // Java parity: the Java reference uses a patched ArrayListMultimap replaced
-    // with MultimapBuilder.enumKeys(PortSide.class) for deterministic iteration.
-    // EnumMap iterates in enum ordinal (declaration) order, which for PortSide is
-    // the clockwise sequence: NORTH < EAST < SOUTH < WEST. Sorting sides by this
-    // rank ensures that `<=` tie-breaks produce the same routing direction as the
-    // patched Java reference for all opposing self-loop combinations.
+    // Java parity (ELK #1188): RoutingDirector calls PortRestorer.sortedTwoSideLoopPortSides(slLoop),
+    // which sorts by PortSide enum ordinal (NORTH < EAST < SOUTH < WEST). For opposing sides, this
+    // produces [NORTH, SOUTH] and [EAST, WEST], matching this clockwise rank and ensuring `<=`
+    // tie-breaks choose the same route deterministically.
     sides.sort_by_key(|s| opposing_side_order_rank(*s));
 
     let Some(option1_left) = lowest_port_on_side(sl_loop, sides[0]) else {

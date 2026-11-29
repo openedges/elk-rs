@@ -321,3 +321,27 @@ fn recompute_node_placement_is_an_optional_node_placement_enum() {
     assert_eq!(option.visibility(), LayoutOptionVisibility::Advanced);
     assert_eq!(option.choices().len(), 5);
 }
+
+#[test]
+fn layer_id_and_position_id_are_visible_output_options() {
+    init_layered_options();
+
+    for option_id in [
+        LayeredOptions::LAYERING_LAYER_ID.id(),
+        LayeredOptions::CROSSING_MINIMIZATION_POSITION_ID.id(),
+    ] {
+        let option = LayoutMetaDataService::get_instance()
+            .get_option_data(option_id)
+            .unwrap_or_else(|| panic!("missing option {option_id}"));
+        assert_eq!(
+            option.visibility(),
+            LayoutOptionVisibility::Visible,
+            "expected {option_id} to be Visible"
+        );
+        assert!(
+            option.description().contains("not usable as an input"),
+            "unexpected description for {option_id}: {}",
+            option.description()
+        );
+    }
+}

@@ -466,9 +466,13 @@ fn register_layering_options(registry: &mut dyn LayoutMetaDataRegistry) {
         LayeredOptions::LAYERING_LAYER_ID,
         LayoutOptionType::Int,
         "Layer ID",
-        "Layer identifier that was calculated by ELK Layered for a node.",
+        concat!(
+            "Layer identifier that was calculated by ELK Layered for a node. ",
+            "This is only generated if interactiveLayot or generatePositionAndLayerIds is set. ",
+            "This option is not usable as an input."
+        ),
         &TARGET_NODES,
-        LayoutOptionVisibility::Advanced,
+        LayoutOptionVisibility::Visible,
         Some("layering"),
         Some(bound_i32(-1)),
     );
@@ -675,9 +679,13 @@ fn register_crossing_minimization_options(registry: &mut dyn LayoutMetaDataRegis
         LayeredOptions::CROSSING_MINIMIZATION_POSITION_ID,
         LayoutOptionType::Int,
         "Position ID",
-        "Position within a layer that was determined by ELK Layered for a node.",
+        concat!(
+            "Position within a layer that was determined by ELK Layered for a node. ",
+            "This is only generated if interactiveLayot or generatePositionAndLayerIds is set. ",
+            "This option is not usable as an input."
+        ),
         &TARGET_NODES,
-        LayoutOptionVisibility::Advanced,
+        LayoutOptionVisibility::Visible,
         Some("crossingMinimization"),
         Some(bound_i32(-1)),
     );

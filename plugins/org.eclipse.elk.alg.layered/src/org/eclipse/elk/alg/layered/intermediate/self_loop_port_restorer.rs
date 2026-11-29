@@ -415,13 +415,12 @@ fn compute_port_list_split_index(sorted_ports: &[SelfLoopPortRef]) -> usize {
 
     let mut non_negative_net_flow_index = 0usize;
     while non_negative_net_flow_index < sorted_ports.len() {
-        // Keep Java behavior: second pass checks > 0 again.
-        if sl_port_net_flow(&sorted_ports[non_negative_net_flow_index]) > 0 {
+        if sl_port_net_flow(&sorted_ports[non_negative_net_flow_index]) >= 0 {
             break;
         }
         non_negative_net_flow_index += 1;
     }
-    if non_negative_net_flow_index > 0 && positive_net_flow_index < sorted_ports.len() - 1 {
+    if non_negative_net_flow_index > 0 && non_negative_net_flow_index < sorted_ports.len() - 1 {
         return non_negative_net_flow_index;
     }
 
@@ -788,9 +787,7 @@ fn sl_port_side(sl_port: &SelfLoopPortRef) -> PortSide {
 }
 
 fn sl_port_net_flow(sl_port: &SelfLoopPortRef) -> isize {
-    let port_guard = sl_port.lock();
-    let l_port_guard = port_guard.l_port().lock();
-    l_port_guard.net_flow()
+    sl_port.lock().sl_net_flow()
 }
 
 fn loop_port_sides(sl_loop: &SelfHyperLoopRef) -> Vec<PortSide> {

@@ -1313,3 +1313,76 @@ fn given_nested_graph_with_wrongly_sorted_dummy_nodes_should_sort_and_resolve_cr
         CrossMinType::OneSidedGreedySwitch,
     );
 }
+
+#[test]
+fn port_influence_alone_triggers_model_order_crossing_comparison_issue_1210() {
+    // Regression for ELK #1210: port_influence > 0 must be respected even when node_influence == 0.
+    // Layer 0 has node `s` with two East ports (p0, p1) in model order 0, 1.
+    // Layer 1 has two nodes (t0, t1) connected p0 -> t0 and p1 -> t1.
+    // Both layouts ([t0, t1] with [p0, p1]) and ([t1, t0] with [p1, p0]) have 0 edge crossings,
+    // so only port model-order influence distinguishes them.
+    use org_eclipse_elk_alg_layered::org::eclipse::elk::alg::layered::options::{
+        OrderingStrategy, PortType,
+    };
+
+    for seed in [1_u64, 2, 3, 4, 5] {
+        let graph = new_graph();
+        {
+            let mut graph_guard = graph.lock();
+            graph_guard.set_property(InternalProperties::RANDOM, Some(Random::new(seed)));
+            graph_guard.set_property(LayeredOptions::THOROUGHNESS, Some(20));
+            graph_guard.set_property(
+                LayeredOptions::CONSIDER_MODEL_ORDER_STRATEGY,
+                Some(OrderingStrategy::NodesAndEdges),
+            );
+            graph_guard.set_property(
+                LayeredOptions::CONSIDER_MODEL_ORDER_PORT_MODEL_ORDER,
+                Some(true),
+            );
+            graph_guard.set_property(
+                LayeredOptions::CONSIDER_MODEL_ORDER_CROSSING_COUNTER_NODE_INFLUENCE,
+                Some(0.0),
+            );
+            graph_guard.set_property(
+                LayeredOptions::CONSIDER_MODEL_ORDER_CROSSING_COUNTER_PORT_INFLUENCE,
+                Some(1.0),
+            );
+        }
+
+        let left = make_layer(&graph);
+        let right = make_layer(&graph);
+        let s = add_node(&graph, &left);
+        let t0 = add_node(&graph, &right);
+        let t1 = add_node(&graph, &right);
+
+        let p0 = add_port_on_side(&s, PortSide::East);
+        let p1 = add_port_on_side(&s, PortSide::East);
+        p0.lock()
+            .set_property(InternalProperties::MODEL_ORDER, Some(0));
+        p1.lock()
+            .set_property(InternalProperties::MODEL_ORDER, Some(1));
+        let q0 = add_port_on_side(&t0, PortSide::West);
+        let q1 = add_port_on_side(&t1, PortSide::West);
+        add_edge_between_ports(&p0, &q0);
+        add_edge_between_ports(&p1, &q1);
+
+        // Start in the reversed right-layer order [t1, t0] with ports [p0, p1],
+        // so forward/backward sweeps must consider port model order rather than stopping
+        // at the first 0-crossing layout [t1, t0] / [p1, p0].
+        {
+            let mut right_guard = right.lock();
+            right_guard.nodes_mut().swap(0, 1);
+        }
+
+        set_up_ids(&graph);
+        let mut minimizer = LayerSweepCrossingMinimizer::new(CrossMinType::Barycenter);
+        let mut monitor = BasicProgressMonitor::new();
+        minimizer.process(&mut graph.lock(), &mut monitor);
+
+        let east_ports: Vec<LPortRef> = s.lock().ports_by_type(PortType::Output);
+        assert!(
+            same_port_order(&east_ports, &[p0.clone(), p1.clone()]),
+            "seed {seed}: expected port model order [p0, p1] to be preserved when port_influence > 0"
+        );
+    }
+}

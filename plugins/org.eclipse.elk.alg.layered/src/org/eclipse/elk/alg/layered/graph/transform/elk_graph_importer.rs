@@ -13,6 +13,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::options::port_constraints::Po
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_label_placement::PortLabelPlacement;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_side::PortSide;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::size_constraint::SizeConstraint;
+use org_eclipse_elk_core::org::eclipse::elk::core::unsupported_configuration::UnsupportedConfigurationException;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::adapters::{
     ElkGraphAdapters, PortAdapter,
 };
@@ -30,8 +31,9 @@ use crate::org::eclipse::elk::alg::layered::graph::{
     LEdge, LGraph, LGraphRef, LGraphUtil, LLabel, LLabelRef, LNode, LNodeRef, LPort, LPortRef,
 };
 use crate::org::eclipse::elk::alg::layered::options::{
-    CycleBreakingStrategy, GraphProperties, InternalProperties, LayeredOptions, LayeringStrategy,
-    NodePromotionStrategy, OrderingStrategy, Origin, OriginId, PortType,
+    CrossingMinimizationStrategy, CycleBreakingStrategy, GraphProperties, GroupOrderStrategy,
+    InternalProperties, LayeredOptions, LayeringStrategy, NodePromotionStrategy, OrderingStrategy,
+    Origin, OriginId, PortType,
 };
 
 pub struct ElkGraphImporter<'a> {
@@ -219,6 +221,7 @@ impl<'a> ElkGraphImporter<'a> {
                     node_guard.set_nested_graph(Some(nested_graph.clone()));
                     node_guard.set_property(InternalProperties::COMPOUND_NODE, Some(true));
                 }
+                self.ensure_no_model_order_strategies(&child, &lnode, &nested_graph);
                 self.import_hierarchical_graph(&child, &nested_graph);
             }
         }
@@ -236,6 +239,144 @@ impl<'a> ElkGraphImporter<'a> {
         }
 
         self.import_flat_graph_edges(elkgraph, lgraph);
+    }
+
+    fn ensure_no_model_order_strategies(
+        &self,
+        elknode: &ElkNodeRef,
+        lnode: &LNodeRef,
+        nested_graph: &LGraphRef,
+    ) {
+        let (
+            cycle_breaking,
+            cb_group_order,
+            ordering_strategy,
+            force_node_model_order,
+            crossing_minimization,
+        ) = {
+            let graph_guard = nested_graph.lock();
+            (
+                graph_guard
+                    .get_property(LayeredOptions::CYCLE_BREAKING_STRATEGY)
+                    .unwrap_or(CycleBreakingStrategy::Greedy),
+                graph_guard
+                    .get_property(
+                        LayeredOptions::GROUP_MODEL_ORDER_CB_GROUP_ORDER_STRATEGY,
+                    )
+                    .unwrap_or(GroupOrderStrategy::OnlyWithinGroup),
+                graph_guard
+                    .get_property(LayeredOptions::CONSIDER_MODEL_ORDER_STRATEGY)
+                    .unwrap_or(OrderingStrategy::None),
+                graph_guard
+                    .get_property(LayeredOptions::CROSSING_MINIMIZATION_FORCE_NODE_MODEL_ORDER)
+                    .unwrap_or(false),
+                graph_guard
+                    .get_property(LayeredOptions::CROSSING_MINIMIZATION_STRATEGY)
+                    .unwrap_or(CrossingMinimizationStrategy::LayerSweep),
+            )
+        };
+
+        let mut setting: Option<String> = match cycle_breaking {
+            CycleBreakingStrategy::ModelOrder => Some(format!(
+                "{} MODEL_ORDER",
+                LayeredOptions::CYCLE_BREAKING_STRATEGY.id()
+            )),
+            CycleBreakingStrategy::GreedyModelOrder => Some(format!(
+                "{} GREEDY_MODEL_ORDER",
+                LayeredOptions::CYCLE_BREAKING_STRATEGY.id()
+            )),
+            CycleBreakingStrategy::SccConnectivity => Some(format!(
+                "{} SCC_CONNECTIVITY",
+                LayeredOptions::CYCLE_BREAKING_STRATEGY.id()
+            )),
+            CycleBreakingStrategy::SccNodeType => Some(format!(
+                "{} SCC_NODE_TYPE",
+                LayeredOptions::CYCLE_BREAKING_STRATEGY.id()
+            )),
+            CycleBreakingStrategy::DfsNodeOrder => {
+                if cb_group_order == GroupOrderStrategy::Enforced {
+                    Some(format!(
+                        "{} DFS_NODE_ORDER with {} ENFORCED",
+                        LayeredOptions::CYCLE_BREAKING_STRATEGY.id(),
+                        LayeredOptions::GROUP_MODEL_ORDER_CB_GROUP_ORDER_STRATEGY.id()
+                    ))
+                } else {
+                    None
+                }
+            }
+            CycleBreakingStrategy::BfsNodeOrder => {
+                if cb_group_order == GroupOrderStrategy::Enforced {
+                    Some(format!(
+                        "{} BFS_NODE_ORDER with {} ENFORCED",
+                        LayeredOptions::CYCLE_BREAKING_STRATEGY.id(),
+                        LayeredOptions::GROUP_MODEL_ORDER_CB_GROUP_ORDER_STRATEGY.id()
+                    ))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+
+        if setting.is_none() && ordering_strategy != OrderingStrategy::None {
+            let strategy_name = match ordering_strategy {
+                OrderingStrategy::NodesAndEdges => "NODES_AND_EDGES",
+                OrderingStrategy::PreferEdges => "PREFER_EDGES",
+                OrderingStrategy::PreferNodes => "PREFER_NODES",
+                OrderingStrategy::None => "NONE",
+            };
+            setting = Some(format!(
+                "{} {}",
+                LayeredOptions::CONSIDER_MODEL_ORDER_STRATEGY.id(),
+                strategy_name
+            ));
+        }
+
+        // Only the barycenter heuristic of the layer sweep crossing minimizer reads the model order
+        if setting.is_none()
+            && force_node_model_order
+            && crossing_minimization == CrossingMinimizationStrategy::LayerSweep
+        {
+            setting = Some(format!(
+                "{} true",
+                LayeredOptions::CROSSING_MINIMIZATION_FORCE_NODE_MODEL_ORDER.id()
+            ));
+        }
+
+        if let Some(setting) = setting {
+            // Matches Java LNode.getDesignation(): first non-empty label, else origin identifier,
+            // else node index.
+            let designation = {
+                let node_guard = lnode.lock();
+                let label_text = node_guard.labels().first().and_then(|label| {
+                    let text = label.lock().text().to_owned();
+                    if text.is_empty() {
+                        None
+                    } else {
+                        Some(text)
+                    }
+                });
+                if let Some(text) = label_text {
+                    text
+                } else {
+                    let origin_id = elknode
+                        .borrow_mut()
+                        .connectable()
+                        .shape()
+                        .graph_element()
+                        .identifier()
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_owned);
+                    origin_id.unwrap_or_else(|| node_guard.designation())
+                }
+            };
+            panic!(
+                "{}",
+                UnsupportedConfigurationException::new(format!(
+                    "Node '{designation}' sets {setting}, but it is laid out as part of its parent's hierarchy (hierarchy handling INCLUDE_CHILDREN), which does not support model order strategies in nested graphs. Remove the option or lay this subgraph out with hierarchy handling SEPARATE_CHILDREN."
+                ))
+            );
+        }
     }
 
     fn import_flat_graph(&mut self, elkgraph: &ElkNodeRef, lgraph: &LGraphRef) {

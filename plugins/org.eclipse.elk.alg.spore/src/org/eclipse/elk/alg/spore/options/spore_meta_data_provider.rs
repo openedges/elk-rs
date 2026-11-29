@@ -220,6 +220,7 @@ fn register_supports(registry: &mut dyn LayoutMetaDataRegistry) {
         None,
     );
     registry.add_option_support(overlap, CoreOptions::DEBUG_MODE.id(), arc_any(false));
+    registry.add_option_support(overlap, CoreOptions::RANDOM_SEED.id(), arc_any(1_i32));
 
     let compaction = SporeCompactionOptions::ALGORITHM_ID;
     registry.add_option_support(
@@ -273,6 +274,7 @@ fn register_supports(registry: &mut dyn LayoutMetaDataRegistry) {
         None,
     );
     registry.add_option_support(compaction, CoreOptions::DEBUG_MODE.id(), arc_any(false));
+    registry.add_option_support(compaction, CoreOptions::RANDOM_SEED.id(), arc_any(1_i32));
 }
 
 #[allow(clippy::too_many_arguments)]

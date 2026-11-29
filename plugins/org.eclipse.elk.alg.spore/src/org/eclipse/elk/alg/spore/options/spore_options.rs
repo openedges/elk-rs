@@ -97,4 +97,5 @@ impl SporeCommonOptions {
     pub const PADDING: &'static LazyLock<Property<ElkPadding>> = CoreOptions::PADDING;
     pub const SPACING_NODE_NODE: &'static LazyLock<Property<f64>> = CoreOptions::SPACING_NODE_NODE;
     pub const DEBUG_MODE: &'static LazyLock<Property<bool>> = CoreOptions::DEBUG_MODE;
+    pub const RANDOM_SEED: &'static LazyLock<Property<i32>> = CoreOptions::RANDOM_SEED;
 }

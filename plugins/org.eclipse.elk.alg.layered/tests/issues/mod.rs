@@ -33,3 +33,5 @@ mod issue_734_test;
 mod issue_870_test;
 mod issue_871_test;
 mod issue_905_test;
+mod issue_1230_test;
+mod issue_1232_test;

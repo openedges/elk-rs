@@ -390,6 +390,7 @@ impl Compaction {
                 row.borrow().y(),
             );
             row.borrow_mut().add_block(next_block.clone());
+            next_block.borrow_mut().set_parent_row(row.clone());
 
             if rows.len() > next_row_index {
                 rows[next_row_index].borrow_mut().remove_block(next_block);

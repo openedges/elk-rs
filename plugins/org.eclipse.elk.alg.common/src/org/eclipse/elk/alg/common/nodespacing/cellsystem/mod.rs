@@ -159,6 +159,10 @@ where
         &self.labels
     }
 
+    pub fn labels_mut(&mut self) -> &mut Vec<A> {
+        &mut self.labels
+    }
+
     pub fn has_labels(&self) -> bool {
         !self.labels.is_empty()
     }

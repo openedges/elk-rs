@@ -97,6 +97,13 @@ fn graph_ref_for(layered_graph: &LGraph) -> LGraphRef {
             return graph_ref;
         }
     }
+    if let Some(hidden_nodes) = layered_graph.get_property(InternalProperties::HIDDEN_NODES) {
+        for node in hidden_nodes {
+            if let Some(graph_ref) = node.lock().graph() {
+                return graph_ref;
+            }
+        }
+    }
     LGraph::new()
 }
 

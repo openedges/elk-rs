@@ -116,5 +116,8 @@ pub use self_loop_postprocessor::SelfLoopPostProcessor;
 pub use self_loop_preprocessor::SelfLoopPreProcessor;
 pub use self_loop_router::SelfLoopRouter;
 pub use semi_interactive_cross_min_processor::SemiInteractiveCrossMinProcessor;
-pub use single_edge_graph_wrapper::SingleEdgeGraphWrapper;
+pub use single_edge_graph_wrapper::{
+    ARDCutIndexHeuristic, CutIndexCalculator, GraphStats, MSDCutIndexHeuristic,
+    ManualCutIndexCalculator, SingleEdgeGraphWrapper,
+};
 pub use sort_by_input_model_processor::SortByInputModelProcessor;

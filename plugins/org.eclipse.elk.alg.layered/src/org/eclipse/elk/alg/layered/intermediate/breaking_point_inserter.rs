@@ -10,7 +10,10 @@ use crate::org::eclipse::elk::alg::layered::graph::{
     LEdge, LEdgeRef, LGraph, LGraphRef, LNode, LNodeRef, LPort, Layer, LayerRef, NodeType,
 };
 use crate::org::eclipse::elk::alg::layered::intermediate::breaking_point_info::BreakingPointInfo;
-use crate::org::eclipse::elk::alg::layered::intermediate::single_edge_graph_wrapper::GraphStats;
+use crate::org::eclipse::elk::alg::layered::intermediate::single_edge_graph_wrapper::{
+    ARDCutIndexHeuristic, CutIndexCalculator, GraphStats, MSDCutIndexHeuristic,
+    ManualCutIndexCalculator,
+};
 use crate::org::eclipse::elk::alg::layered::intermediate::SingleEdgeGraphWrapper;
 use crate::org::eclipse::elk::alg::layered::options::{
     CuttingStrategy, InternalProperties, LayeredOptions, ValidifyStrategy,
@@ -44,7 +47,7 @@ impl ILayoutProcessor<LGraph> for BreakingPointInserter {
             .get_property(LayeredOptions::WRAPPING_MULTI_EDGE_IMPROVE_CUTS)
             .unwrap_or(true)
         {
-            cuts = self.improve_cuts(graph, cuts);
+            cuts = self.improve_cuts(graph, &graph_stats, cuts);
         }
 
         if !calculator.guarantee_valid()
@@ -66,6 +69,9 @@ impl ILayoutProcessor<LGraph> for BreakingPointInserter {
                 ValidifyStrategy::No => cuts,
             };
         }
+
+        // Label-adjacent cuts are invalid for multi-edge wrapping, even when cut validification is disabled.
+        cuts = self.remove_label_adjacent_cuts(&graph_stats, cuts);
 
         if cuts.is_empty() {
             progress_monitor.done();
@@ -212,7 +218,18 @@ impl BreakingPointInserter {
         no_split_edges
     }
 
-    fn improve_cuts(&self, graph: &mut LGraph, cuts: Vec<i32>) -> Vec<i32> {
+    fn remove_label_adjacent_cuts(&self, graph_stats: &GraphStats, cuts: Vec<i32>) -> Vec<i32> {
+        cuts.into_iter()
+            .filter(|&cut| cut >= 0 && graph_stats.is_cut_allowed_for_multi_edge(cut as usize))
+            .collect()
+    }
+
+    fn improve_cuts(
+        &self,
+        graph: &mut LGraph,
+        graph_stats: &GraphStats,
+        cuts: Vec<i32>,
+    ) -> Vec<i32> {
         if cuts.is_empty() {
             return Vec::new();
         }
@@ -243,6 +260,10 @@ impl BreakingPointInserter {
             let mut best_score = f64::INFINITY;
 
             for (idx, span) in spans.iter().enumerate().take(graph.layers().len()).skip(1) {
+                if !graph_stats.is_cut_allowed_for_multi_edge(idx) {
+                    continue;
+                }
+
                 let r_dist = if let Some(r_cut_idx) = r_cut {
                     (cut_states[r_cut_idx].index - idx as i32).abs()
                 } else if let Some(l_cut_idx) = l_cut {
@@ -428,146 +449,6 @@ fn remove_edge(edges: &mut Vec<LEdgeRef>, edge: &LEdgeRef) {
         .position(|candidate| Arc::ptr_eq(candidate, edge))
     {
         edges.remove(index);
-    }
-}
-
-trait CutIndexCalculator {
-    fn get_cut_indexes(&self, graph: &mut LGraph, graph_stats: &GraphStats) -> Vec<i32>;
-    fn guarantee_valid(&self) -> bool;
-}
-
-struct ManualCutIndexCalculator;
-
-impl CutIndexCalculator for ManualCutIndexCalculator {
-    fn get_cut_indexes(&self, graph: &mut LGraph, _graph_stats: &GraphStats) -> Vec<i32> {
-        graph
-            .get_property(LayeredOptions::WRAPPING_CUTTING_CUTS)
-            .unwrap_or_default()
-    }
-
-    fn guarantee_valid(&self) -> bool {
-        false
-    }
-}
-
-struct ARDCutIndexHeuristic;
-
-impl ARDCutIndexHeuristic {
-    fn get_chunk_count(graph_stats: &GraphStats) -> i32 {
-        let denominator = graph_stats.dar * graph_stats.get_max_height();
-        if denominator == 0.0 {
-            return graph_stats.longest_path as i32;
-        }
-        let rows = (graph_stats.get_sum_width() / denominator).sqrt().round() as i32;
-        rows.min(graph_stats.longest_path as i32)
-    }
-}
-
-impl CutIndexCalculator for ARDCutIndexHeuristic {
-    fn get_cut_indexes(&self, _graph: &mut LGraph, graph_stats: &GraphStats) -> Vec<i32> {
-        let rows = Self::get_chunk_count(graph_stats);
-        if rows <= 1 {
-            return Vec::new();
-        }
-
-        let mut cuts = Vec::new();
-        let step = graph_stats.longest_path as f64 / rows as f64;
-        for idx in 1..rows {
-            cuts.push((idx as f64 * step).round() as i32);
-        }
-        cuts
-    }
-
-    fn guarantee_valid(&self) -> bool {
-        false
-    }
-}
-
-struct MSDCutIndexHeuristic;
-
-impl CutIndexCalculator for MSDCutIndexHeuristic {
-    fn get_cut_indexes(&self, graph: &mut LGraph, graph_stats: &GraphStats) -> Vec<i32> {
-        let widths = graph_stats.get_widths();
-        let heights = graph_stats.get_heights();
-        if widths.is_empty() {
-            return Vec::new();
-        }
-
-        let mut width_at_index = vec![0.0; widths.len()];
-        width_at_index[0] = widths[0];
-        let mut total = widths[0];
-        for i in 1..widths.len() {
-            width_at_index[i] = width_at_index[i - 1] + widths[i];
-            total += widths[i];
-        }
-
-        let cut_count = ARDCutIndexHeuristic::get_chunk_count(graph_stats) - 1;
-        let freedom = graph
-            .get_property(LayeredOptions::WRAPPING_CUTTING_MSD_FREEDOM)
-            .unwrap_or(1);
-
-        let mut best_max_scale = f64::NEG_INFINITY;
-        let mut best_cuts = Vec::new();
-
-        let min_m = (cut_count - freedom).max(0);
-        let max_m = (cut_count + freedom).min(graph_stats.longest_path as i32 - 1);
-        for m in min_m..=max_m {
-            let row_sum = total / (m as f64 + 1.0);
-            let mut sum_so_far = 0.0;
-            let mut index = 1usize;
-            let mut cuts = Vec::new();
-
-            let mut width = f64::NEG_INFINITY;
-            let mut last_cut_width = 0.0;
-            let mut height = 0.0;
-            let mut row_height_max = heights[0];
-
-            if m == 0 {
-                width = total;
-                height = graph_stats.get_max_height();
-            } else {
-                while index < graph_stats.longest_path {
-                    if width_at_index[index - 1] - sum_so_far >= row_sum {
-                        cuts.push(index as i32);
-
-                        width = width.max(width_at_index[index - 1] - last_cut_width);
-                        height += row_height_max;
-
-                        sum_so_far += width_at_index[index - 1] - sum_so_far;
-                        last_cut_width = width_at_index[index - 1];
-                        row_height_max = heights[index];
-                    }
-
-                    row_height_max = row_height_max.max(heights[index]);
-                    index += 1;
-                }
-
-                height += row_height_max;
-            }
-
-            let width_scale = if width == 0.0 {
-                f64::INFINITY
-            } else {
-                1.0 / width
-            };
-            let height_scale = if height == 0.0 {
-                f64::INFINITY
-            } else {
-                (1.0 / graph_stats.dar) / height
-            };
-            let max_scale = width_scale.min(height_scale);
-
-            if max_scale > best_max_scale {
-                best_max_scale = max_scale;
-                best_cuts = cuts;
-            }
-        }
-
-        best_cuts
-    }
-
-    fn guarantee_valid(&self) -> bool {
-        false
     }
 }
 

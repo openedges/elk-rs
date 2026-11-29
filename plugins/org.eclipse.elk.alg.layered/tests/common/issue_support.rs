@@ -129,6 +129,24 @@ pub fn label_bounds(label: &ElkLabelRef) -> (f64, f64, f64, f64) {
     (shape.x(), shape.y(), shape.width(), shape.height())
 }
 
+pub fn port_bounds(port: &ElkPortRef) -> (f64, f64, f64, f64) {
+    let mut port_mut = port.borrow_mut();
+    let shape = port_mut.connectable().shape();
+    (shape.x(), shape.y(), shape.width(), shape.height())
+}
+
+pub fn set_edge_property<T: Clone + Send + Sync + 'static>(
+    edge: &ElkEdgeRef,
+    property: &Property<T>,
+    value: T,
+) {
+    let mut edge_mut = edge.borrow_mut();
+    edge_mut
+        .element()
+        .properties_mut()
+        .set_property(property, Some(value));
+}
+
 pub fn set_node_property<T: Clone + Send + Sync + 'static>(
     node: &ElkNodeRef,
     property: &Property<T>,

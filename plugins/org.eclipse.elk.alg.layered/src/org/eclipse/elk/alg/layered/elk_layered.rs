@@ -264,6 +264,12 @@ pub struct TestExecutionState {
     step: usize,
 }
 
+impl TestExecutionState {
+    pub fn graphs(&self) -> &[LGraphRef] {
+        &self.graphs
+    }
+}
+
 impl ElkLayered {
     pub fn new() -> Self {
         ElkLayered {
@@ -455,7 +461,7 @@ impl ElkLayered {
         state.step >= processors.len()
     }
 
-    pub fn run_layout_test_until<T: 'static + ILayoutProcessor<LGraph>>(
+    pub fn run_layout_test_until<T: 'static>(
         &mut self,
         inclusive: bool,
         state: &mut TestExecutionState,
@@ -466,11 +472,13 @@ impl ElkLayered {
         };
 
         let target_id = TypeId::of::<T>();
+        let target_name = std::any::type_name::<T>();
         let mut phase_index = state.step;
         while phase_index < processors.len() {
             let matches = {
                 let proc_guard = processors[phase_index].lock();
                 proc_guard.as_ref().type_id() == target_id
+                    || proc_guard.as_ref().type_name() == target_name
             };
             if matches {
                 if inclusive {

@@ -214,4 +214,5 @@ if (_parentPort) {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports.Worker = FakeWorker;
+  module.exports.default = FakeWorker;
 }

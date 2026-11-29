@@ -112,7 +112,6 @@ impl<'a, H: IOverlapHandler> OverlapsScanlineHandler<'a, H> {
             .unwrap_or(self.intervals.len());
         self.intervals.insert(insert_pos, index);
 
-        let mut overlaps_found = false;
         for &other_idx in &self.intervals {
             let other = &self.nodes[other_idx];
             if overlap(node, other) {
@@ -130,8 +129,14 @@ impl<'a, H: IOverlapHandler> OverlapsScanlineHandler<'a, H> {
                     other.vertex.y,
                     "stroke=\"blue\"",
                 );
-                overlaps_found = true;
-            } else if overlaps_found {
+            } else if fuzzy_compare(
+                other.rect.x,
+                node.rect.x + node.rect.width,
+                InternalProperties::FUZZINESS,
+            ) >= 0
+            {
+                // other starts at or right of the inserted node's right side; the set is sorted by left
+                // sides, so no later node can overlap the inserted node either
                 break;
             }
         }

@@ -171,9 +171,7 @@ impl LayerSweepCrossingMinimizer {
             );
         }
 
-        // Java has a copy-paste bug: checks NODE_INFLUENCE twice instead of NODE_INFLUENCE || PORT_INFLUENCE.
-        // Match Java's behavior for parity.
-        if node_influence != 0.0 {
+        if node_influence != 0.0 || port_influence != 0.0 {
             let mut best_crossings = f64::MAX;
             let consider_model_order = consider_model_order_strategy != OrderingStrategy::None;
             if consider_model_order {

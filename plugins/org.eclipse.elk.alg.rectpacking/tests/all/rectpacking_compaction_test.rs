@@ -174,6 +174,89 @@ fn test_place_block_from_current_row_on_top() {
     assert_node_position(&n4, 40.0, 20.0);
 }
 
+#[test]
+fn test_place_block_from_next_row_right_with_row_height_reevaluation() {
+    init_rectpacking_options();
+
+    let parent = ElkGraphUtil::create_graph();
+    set_node_property(
+        &parent,
+        CoreOptions::ALGORITHM,
+        RectPackingOptions::ALGORITHM_ID.to_string(),
+    );
+    set_node_property(
+        &parent,
+        RectPackingOptions::WIDTH_APPROXIMATION_TARGET_WIDTH,
+        288.0,
+    );
+    set_node_property(
+        &parent,
+        RectPackingOptions::WIDTH_APPROXIMATION_STRATEGY,
+        WidthApproximationStrategy::TargetWidth,
+    );
+    set_node_property(
+        &parent,
+        RectPackingOptions::PACKING_COMPACTION_ROW_HEIGHT_REEVALUATION,
+        true,
+    );
+
+    let sizes = [
+        (117.0, 91.0),
+        (31.0, 64.0),
+        (124.0, 27.0),
+        (88.0, 86.0),
+        (38.0, 24.0),
+        (23.0, 86.0),
+        (38.0, 90.0),
+    ];
+    let nodes: Vec<_> = sizes
+        .into_iter()
+        .map(|(w, h)| create_node(&parent, w, h))
+        .collect();
+
+    run_layout(&parent);
+
+    let (parent_w, parent_h) = {
+        let mut p = parent.borrow_mut();
+        let s = p.connectable().shape();
+        (s.width(), s.height())
+    };
+    let rects: Vec<_> = nodes
+        .iter()
+        .map(|node| {
+            let mut n = node.borrow_mut();
+            let s = n.connectable().shape();
+            org_eclipse_elk_core::org::eclipse::elk::core::math::ElkRectangle::with_values(
+                s.x(),
+                s.y(),
+                s.width(),
+                s.height(),
+            )
+        })
+        .collect();
+
+    for (i, rect) in rects.iter().enumerate() {
+        assert!(
+            rect.x >= 0.0
+                && rect.y >= 0.0
+                && rect.x + rect.width <= parent_w
+                && rect.y + rect.height <= parent_h,
+            "Node outside of its parent: {:?}",
+            rect
+        );
+        for (j, other) in rects.iter().enumerate() {
+            if i != j {
+                assert!(
+                    !rect.intersects(other),
+                    "Nodes overlap: {:?} and {:?}",
+                    rect,
+                    other
+                );
+            }
+        }
+    }
+}
+
 fn create_compaction_graph(target_width: f64, spacing: f64) -> ElkNodeRef {
     let parent = ElkGraphUtil::create_graph();
     set_node_property(

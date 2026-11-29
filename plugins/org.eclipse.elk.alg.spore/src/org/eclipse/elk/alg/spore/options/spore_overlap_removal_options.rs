@@ -26,4 +26,5 @@ impl SporeOverlapRemovalOptions {
     pub const SPACING_NODE_NODE: &'static LazyLock<Property<f64>> =
         SporeCommonOptions::SPACING_NODE_NODE;
     pub const DEBUG_MODE: &'static LazyLock<Property<bool>> = SporeCommonOptions::DEBUG_MODE;
+    pub const RANDOM_SEED: &'static LazyLock<Property<i32>> = SporeCommonOptions::RANDOM_SEED;
 }
