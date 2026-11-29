@@ -3,10 +3,58 @@
 - 본 문서는 기존 `AGENTS.md`의 `진행된 작업` 섹션을 분리 보관한 기록이다.
 - 신규 단계 완료 시 이 문서에 누적 기록하고, `AGENTS.md`의 핵심 스냅샷/우선순위를 동기화한다.
 
+## Phase 3 API 호환 최종 최적화 및 NAPI/WASM 검증·최적화 (0.12.3, 2026-11-30)
+
+- **배경 및 범위 결정**:
+  - 사용자 확정方針: 이번 **`0.12.3`** 릴리스는 **공개 API 100% 호환 범위(Tier 1 + 안전한 Tier 2)**까지만 최적화하고, Rust 저수준 내부 그래프(`Arc<Mutex<LNode/LPort/LEdge>>`, `Rc<RefCell<ElkNode/ElkEdge>>`)를 인덱스 기반으로 교체하는 **Zero-Copy Arena**는 **`0.13.0`** 마이너 버전 업그레이드 계획으로 분리한다. 또한 **NAPI와 WASM** 양쪽 모두 직접 프로파일링·최적화·검증한다.
+  - 이전 `port/0.12.2` 커밋 8건의 author/committer를 모두 `luuvish <luuvish@gmail.com>`으로 재작성(`5c94afa2..edc6c772`, 트리·메시지·타임스탬프 100% 보존)했다.
+- **구현 내용 (공개 API 파괴 변경 0건, 100% parity 보존)**:
+  1. **Force/Stress 명시적 SIMD (NEON / SSE2 / WASM `simd128`) & distinctness sort 제거 (`org.eclipse.elk.alg.force/`)**:
+     - `otool -tv` 역어셈블리 분석으로 Phase 2의 `if length > 0.0` 분기가 스칼라 `fsqrt`/`fdiv`를 유발함을 확인.
+     - `FruchtermanReingoldModel`에서 매 반복 O(n log n) `sort_unstable_by` 사전 검사를 제거하고 SIMD `dx == 0 && dy == 0` 인라인 비트마스크 감지 + 정확 폴백으로 전환.
+     - `fruchterman_reingold_model.rs`와 `stress_majorization.rs`에 `aarch64` NEON(`float64x2_t`), `x86_64` SSE2(`__m128d`), `wasm32` `simd128`(`f64x2`) 명시적 커널 구현(FMA 미사용, 엄격한 오름차순 스칼라 IEEE-754 누산으로 비트 동일 parity 유지).
+  2. **Layered P3 분기 제거 BJM 트리, 평탄 `SweepCopy`, `u64` 포트 정렬 키, `port_io_flags` (`p3order/`)**:
+     - `CrossingsCounter`의 분기 예측 실패 Fenwick 루프를 고정 깊이 분기 제거 Barth-Jünger-Mutzel 2의 거듭제곱 트리(`bjm_tree`, 단일 엣지 포트 1패스 fused query+update)로 교체하고 `AllCrossingsCounter`에 롤링 평탄 노드 인덱스 버퍼 도입.
+     - `SweepCopy::flat_live_ports`로 `deferred_port_sync` 시 단일 연속 `Vec<u32>` 복사, `AbstractBarycenterPortDistributor`에 `(side_u8, encode_bary_key_u64)` 레지스터 안정 삽입 정렬(`len <= 16`, NaN 폴백)과 1바이트 `port_io_flags`(`port_has_in`/`port_has_out`) 기반 `calculate_port_ranks_flat_layer` 도입.
+  3. **Layered P5 스크래치 버퍼 재사용 & swap 제거 1-to-1 sweep-line (`p5edges/orthogonal/`)**:
+     - `HyperEdgeCycleDetector`에 `FlatCycleScratch` + `detect_cycles_flat_with_scratch` / `solve_marks_in_place` 도입, `OrthogonalRoutingGenerator`에 `RoutingScratch`(`topological_numbering_flat_into` 포함, `port_to_segment_map` 즉시 clear로 `Rc` 잔존 0 보장) 및 50% 분기 미스 `a.idx < b.idx` 스왑 제거 + `crit_le_conf` 게이팅 적용.
+  4. **`ArenaSync` PropertyMap 클론 제거 & `NetworkSimplex` 최적화 (`layered/graph/arena_sync.rs`, P4/P5, `alg.common/networksimplex/`)**:
+     - `LArenaBuilder::with_capacity` 및 `ArenaSyncOptions`(`from_lgraph_geometry_only`, `from_graph_for_p3`, `from_lgraph_for_p3`, `from_lgraph_nodes_only`) 추가로 P3/P4/P5의 미사용 `MapPropertyHolder`/라벨/bend/포트/엣지 복제 제거; `GraphInfoHolder`는 N/S 포트·제약·associate·타이밍 부재 시 `ArenaSync` 구축 완전 생략; `ConstraintsPostprocessor`와 `LayerSizeAndGraphHeightCalculator`를 직접 단일 패스 루프로 전환.
+     - `NetworkSimplex`에 `(opp_nid, eid)` 인접 리스트 기반 parent-edge DFS(`postorder_traversal`의 `edge_visited` 제거), 단일 구간 `tree_edge_head_interval`, 재사용 `head_buf`(`dispose` 정리) 도입.
+  5. **코어 `ElkGraph` O(1) 삽입, 지연 `LayoutArenaGuard`, JSON 단일 패스/중복 Arena 제거 (`org.eclipse.elk.graph/`, `org.eclipse.elk.core/`, `org.eclipse.elk.graph.json/`)**:
+     - `sample` 프로파일링으로 발견한 `NodeEdgeList`/`NodeChildList`/`NodePortList`/`LabelList`/`EdgeSectionList`/`ConnectableEdgeList` `add_internal`의 O(N²)/O(E²) 선형 스캔을 기존 1:1 소유/중복 불변식 활용해 O(1) `push`로 전환.
+     - `layout_arena_context.rs`의 `LAYOUT_ARENA`를 지연 `LayoutArenaSlot::Lazy(ElkNodeRef)` / `Ready(Box<ElkGraphArenaSync>)`로 전환하고 `RecursiveGraphLayoutEngine::read_node_prop`/`arena_children`을 직접 `RefCell` 읽기로 변경해 매 레이아웃 호출마다 발생하던 전체 그래프 복제 제거.
+     - `JsonImporter::transfer_layout`의 이중 `ElkGraphArenaSync::from_root` 제거, 문자열/정수 분리 `IdMap`(무할당 `Value::String` 조회), 단일 `RefCell` borrow 통합, 희소 `shape_coords_map`/`edge_coords_map` + 지연 메모이제이션 `resolve_global_xy`, `GlobalOptions::parse` `"{}"` 즉시 반환 및 `FxHashMap`/`FxHashSet` 전면 전환.
+  6. **릴리스 LTO, NAPI `mimalloc`, WASM `simd128` 최적화 (`Cargo.toml`, `org.eclipse.elk.napi/`, `org.eclipse.elk.wasm/`, `build.sh`, `.github/workflows/release.yml`, `plugins/org.eclipse.elk.js/README.md`)**:
+     - 워크스페이스 `[profile.release] lto = "thin"` 활성화(크레이트 간 인라이닝 및 `.wasm` 크기 `5.3 → 5.2 MiB` 감소).
+     - `org-eclipse-elk-napi`에 Unix 비-musl 대상 `mimalloc` (`features = ["local_dynamic_tls"]`, `#[cfg(all(unix, not(target_env = "musl")))]`) 적용(dlopen 안전, Windows FLS `worker_threads` 종료 리스크 및 musl 크로스 컴파일 리스크 차단).
+     - `build.sh`·`release.yml`에 `RUSTFLAGS="-C target-feature=+simd128"` 및 `org.eclipse.elk.wasm/Cargo.toml`에 `wasm-opt -O3 --enable-simd --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-reference-types` 반영, `README.md`에 브라우저 최소 지원(Chrome 91+, Firefox 89+, Safari 16.4+, Node 18+) 및 `ELK 0.12.2` 명시.
+- **독립 코드리뷰 반영 (`Phase 3 Code Reviewer`, 치명 결함·UB·누수·API 파괴 변경 0건)**:
+  - Medium 2건: NAPI `mimalloc`을 `all(unix, not(target_env = "musl"))`로 한정해 Windows FLS 종료 위험 제거, `README.md`에 WASM `simd128` 브라우저 호환성 기준 명시.
+  - Low 2건: `layout_arena_context.rs` 지연 초기화 `RefCell` 사전조건 문서화, `stress_majorization.rs` `assert!` 루프 밖 이동, `fruchterman_reingold_model.rs` `// SAFETY:` 주석 위치 정렬, `orthogonal_routing_generator.rs` `can_interval_skip`에 두 임계값 `is_finite()` 명시.
+- **전체 품질 게이트 통과 (최종 코드 기준)**:
+  - `cargo build --workspace` / `cargo clippy --workspace --all-targets -- -D warnings` / `cargo build --workspace --release` / `cargo check -p org-eclipse-elk-wasm --target wasm32-unknown-unknown` (기본 및 `+simd128`): 모두 warning 0, error 0.
+  - `cargo test --workspace`: **1,160 passed / 0 failed / 2 ignored** (`memory_lifecycle` 14/14, `memory_allocations` 1/1, doc-test 1/1 포함).
+  - 정적 위상 배선 parity (`check_layered_phase_wiring_parity.sh`) `ok` (12/12 ELK `v0.12.2` 정적 메타데이터 기준 불변).
+  - Full Model Parity (`MODEL_PARITY_STRICT=true`, ELK `v0.12.2` Java export): **`total=1998, compared=1989, matches=1989, drift=0, skipped=9, errors=0, total_diffs=0`**.
+  - Strict Full Phase-Step Trace (`verify_phase_corpus.py`, ELK `v0.12.2` + 3 패치): **`expected_inputs=1998, successful_layouts=1997, expected_errors=1, verified_steps=196407, failed_models=0, status=pass`**.
+  - JS/NAPI/WASM: Vitest **55/55 (15 files)**; Node `v18.15.0` `simd128` WASM direct/fakeWorker/`worker_threads` 일치 통과; 3-way JS parity(`--require-java`, `elkjs 0.12.2` + Java `0.12.2`) NAPI·Web WASM 각각 **`total=550, PASS=547, ELKJS_DRIFT=3, javaMatches=550/550, missingJava=0, failures=0`**; `publish_crates.py --dry-run --allow-dirty` **18/18**; `publish_npm.sh --dry-run --expect-version 0.12.3` **7/7**; recursive 60 ms budget **8/8 통과 (`status: ok`, `violations: 0`, `box_sparse` `0.13 ms`, `fixed_dense` `0.41 ms`, 최대 `4.51 ms`)**.
+- **동일 머신 정식 성능 검증 (Mac mini `Macmini9,1`, Apple M1 8코어 4P+4E, 8 GB RAM, macOS `27.2` `26B123`, Rust `1.97.1`, Node 24, `mimalloc-alloc`, load 3.75→3.73)**:
+  - **정식 3라운드 교대 A/B (`main` `0.12.2` `be2f0770` vs `0.12.3` Phase 3, 26 synthetic 10/3)**:
+    - **`rust_native` 평균**: `26.7509 → 6.8127 ms` (**-74.53%, 3.93x vs `0.12.2`**, **26/26 개선, +5% 초과 0건**; Java ELK `0.12.2` `115.283 ms` 대비 **16.92x**, 전 26/26 우세 1.83x~35.84x).
+    - **`rust_api` 평균**: `27.3628 → 7.5620 ms` (**-72.36%, 3.62x vs `0.12.2`**, **26/26 개선, +5% 초과 0건**; `elkjs 0.12.2` `1,452.949 ms` 대비 **192.14x**; 26시나리오 평균 JSON 오버헤드 단 `0.75 ms`).
+    - 주요 시나리오(`rust_native` / `rust_api`): `layered_xlarge` `282.61 → 72.93 ms`(**-74.19%**, Java 대비 **6.28x**) / `271.19 → 79.51 ms`(**-70.68%**), `force_xlarge` `142.36 → 29.56 ms`(**-79.24%**, Java 대비 **35.84x**) / `31.25 ms`(**-78.76%**), `stress_xlarge` `176.14 → 43.23 ms`(**-75.46%**, Java 대비 **25.96x**) / `44.92 ms`(**-74.83%**), `radial_xlarge` `12.73 → 1.11 ms`(**-91.28%**, Java 대비 **15.68x**), `radial_medium` `1.368 → 0.057 ms`(**-95.85%**), `mrtree_xlarge` `4.05 → 2.49 ms`(**-38.46%**) / `8.47 → 4.21 ms`(**-50.26%**), `rectpacking_xlarge` `4.00 → 2.16 ms`(**-45.89%**) / `5.70 → 2.80 ms`(**-50.88%**).
+  - **정식 3라운드 중앙값 NAPI & WASM (`simd128`) (`tests/upgrade_0_12_2/perf/napi-wasm-0123.csv`, 26 synthetic 10/3)**:
+    - **NAPI (`darwin-arm64`, `mimalloc`)**: 평균 **`7.619 ms`** (Phase 2 NAPI `11.281 ms` 대비 **-32.5%**, 26/26 개선; Java ELK `0.12.2` 대비 **15.13x**, `elkjs 0.12.2` 대비 **190.7x**, 순수 Rust `rust_api` `7.562 ms` 대비 오버헤드 `0.057 ms` = 99.3% 도달). `layered_xlarge` `80.41 ms`, `force_xlarge` `31.47 ms`, `stress_xlarge` `45.31 ms`.
+    - **Web WASM (`simd128` + `wasm-opt -O3`)**: 평균 **`11.005 ms`** (Phase 2 WASM `14.112 ms` 대비 **-22.0%**, 26/26 개선; Java ELK `0.12.2` 대비 **10.48x**, `elkjs 0.12.2` 대비 **132.0x**). `layered_xlarge` `107.97 ms`, `force_xlarge` `43.50 ms` (Java 대비 **24.35x**), `stress_xlarge` `59.24 ms` (Java 대비 **18.94x**).
+  - 상세 리포트·원본 CSV·SHA-256: `tests/upgrade_0_12_2.md`, `tests/upgrade_0_12_2/perf/performance-summary.json`, `tests/upgrade_0_12_2/perf/napi-wasm-0123.csv`.
+- **향후 로드맵 (`0.13.0` 계획)**:
+  - `0.12.3` 이후 추가 대형 도약(Layered P1/P2/P4/P5 및 `ElkGraph` 전반의 `Arc<Mutex<>>`/`Rc<RefCell<>>` 힙 할당·락 완전 제거)을 위한 **Zero-Copy Arena** 전환은 저수준 Rust 크레이트 공개 API 변경을 수반하므로 **`0.13.0`** 마이너 릴리스에서 진행하도록 계획한다(npm `@openedges/elk-layout` 및 Rust `elk-layout` JSON API는 호환 유지).
+
 ## Phase 2 심화 성능 최적화: Property 기본값 캐싱, Force/Stress 대칭 4-lane SIMD, Radial 해석적 점프, P3/P5 심화 (0.12.3, 2026-11-29)
 
 - **배경 및 CPU 프로파일링 (`sample`)**:
-  - Phase 1(`33ff34d1`) 후 동일 머신(Mac mini `Macmini9,1`, Apple M1 8코어 4P+4E, 8 GB RAM, macOS `27.2` `26B123`)에서 `rust_native` 평균이 `17.169 ms`까지 내려갔으나, 26개 시나리오 전체 시간의 86%를 차지하던 4개 병목이 `sample` 프로파일로 명확히 식별되었다:
+  - Phase 1(`08ecfa87`) 후 동일 머신(Mac mini `Macmini9,1`, Apple M1 8코어 4P+4E, 8 GB RAM, macOS `27.2` `26B123`)에서 `rust_native` 평균이 `17.169 ms`까지 내려갔으나, 26개 시나리오 전체 시간의 86%를 차지하던 4개 병목이 `sample` 프로파일로 명확히 식별되었다:
     1. `stress_xlarge`(139.9 ms)의 **87.5%**가 초기 배치용 `FruchtermanReingoldModel`에 집중(`force_xlarge` 122.8 ms와 동일 커널)되며, 1 MB 밀집 `n×n` 연결 행렬 + 대칭 쌍 중복 `fsqrt`/`fdiv` + 비벡터화 스칼라 루프가 병목.
     2. 전역 `Property::get_default()`가 미설정 속성 조회마다 `ElkReflect::has_clone` + `ElkReflect::clone_value`로 전역 `Mutex` 2회·SipHash `TypeId` 조회 2회·`Box<dyn Any>` 힙 할당/해제를 수행해 모든 알고리즘(layered/mrtree/rectpacking/recursive 등)에 고정 오버헤드 유발.
     3. `radial_xlarge`(9.50 ms)가 1-step 반복 확장(`contract_layer_soa`)으로 수백 회 반복.
@@ -38,7 +86,7 @@
 ## Phase 1 심화 성능 최적화: P3 lock-free 포트 순서, P5 flat sweep-line, Radial overlap 버그 수정 (0.12.3, 2026-11-29)
 
 - **배경 및 CPU 프로파일링 (`sample`)**:
-  - 1차 최적화(`a12601b4`) 후 동일 머신(Mac mini `Macmini9,1`, Apple M1 8코어 4P+4E, 8 GB RAM, macOS `27.2` `26B123`) 6-way 비교에서 Java ELK `0.12.2` 대비 평균 **5.35x** (`115.28 → 21.55 ms`), `elkjs 0.12.2` 대비 NAPI **62.36x** (`1452.95 → 23.30 ms`)였으나, `layered_xlarge`(204.2 ms)와 `radial_medium`/`radial_large`(Java보다 1.8~2.4배 느림)에 큰 최적화 여지가 확인되었다.
+  - 1차 최적화(`addec90c`) 후 동일 머신(Mac mini `Macmini9,1`, Apple M1 8코어 4P+4E, 8 GB RAM, macOS `27.2` `26B123`) 6-way 비교에서 Java ELK `0.12.2` 대비 평균 **5.35x** (`115.28 → 21.55 ms`), `elkjs 0.12.2` 대비 NAPI **62.36x** (`1452.95 → 23.30 ms`)였으나, `layered_xlarge`(204.2 ms)와 `radial_medium`/`radial_large`(Java보다 1.8~2.4배 느림)에 큰 최적화 여지가 확인되었다.
   - `sample` CPU 프로파일 결과 `layered_xlarge`는 P3 `LayerSweepCrossingMinimizer`(43.0%)와 P5 `OrthogonalEdgeRouter`(36.8%, 특히 `HyperEdgeSegmentDependency::remove` 1위 핫스팟)가 합계 80%를 차지했고, `radial_large`는 `RadiusExtensionOverlapRemoval::extend`가 81.0%를 차지하는 실버그(`AbstractRadiusExtensionCompaction` `#[derive(Default)]`로 `compaction_step = 0`이 되어 매 겹침 레이어마다 10,000회 무효 반복)가 원인임이 드러났다.
 - **구현 내용 (100% parity 보존)**:
   1. **Layered P3 Crossing Minimization (`p3order/`)**:
