@@ -128,7 +128,17 @@ impl CrossingsCounter {
 
         // 1. Index right_layer West ports bottom-up (need_reverse = false for West + bottom-up).
         let mut right_count = 0i32;
-        if deferred {
+        let all_sorted = snap.all_nodes_sorted_by_side();
+        if deferred && all_sorted {
+            for node in right_layer.iter().rev() {
+                let flat = snap.node_flat_index(node);
+                for slot in snap.live_node_west_ports(flat) {
+                    let pid = slot.load(AtomicOrdering::Relaxed);
+                    self.port_positions[pid as usize] = right_count;
+                    right_count += 1;
+                }
+            }
+        } else if deferred {
             for node in right_layer.iter().rev() {
                 let flat = snap.node_flat_index(node);
                 for slot in snap.live_node_ports(flat) {
@@ -175,34 +185,43 @@ impl CrossingsCounter {
 
         macro_rules! process_east_port {
             ($pid:expr) => {{
-                let preds = snap.port_predecessors($pid);
-                let succs = snap.port_successors($pid);
-                let deg = preds.len() + succs.len();
-                if deg == 1 {
-                    let other_pid = if !succs.is_empty() { succs[0] } else { preds[0] };
-                    let end_pos = port_positions[other_pid as usize] as usize;
+                let other = snap.port_single_neighbor($pid);
+                if other != u32::MAX {
+                    let end_pos = port_positions[other as usize] as usize;
                     crossings += index_tree.rank(end_pos);
                     index_tree.add_sum_only(end_pos);
-                } else if deg > 1 {
-                    ends.clear();
-                    for &other_pid in preds {
-                        let end_pos = port_positions[other_pid as usize] as usize;
-                        crossings += index_tree.rank(end_pos);
-                        ends.push(end_pos);
-                    }
-                    for &other_pid in succs {
-                        let end_pos = port_positions[other_pid as usize] as usize;
-                        crossings += index_tree.rank(end_pos);
-                        ends.push(end_pos);
-                    }
-                    for &end_pos in ends.iter() {
-                        index_tree.add_sum_only(end_pos);
+                } else {
+                    let preds = snap.port_predecessors($pid);
+                    let succs = snap.port_successors($pid);
+                    if !preds.is_empty() || !succs.is_empty() {
+                        ends.clear();
+                        for &other_pid in preds {
+                            let end_pos = port_positions[other_pid as usize] as usize;
+                            crossings += index_tree.rank(end_pos);
+                            ends.push(end_pos);
+                        }
+                        for &other_pid in succs {
+                            let end_pos = port_positions[other_pid as usize] as usize;
+                            crossings += index_tree.rank(end_pos);
+                            ends.push(end_pos);
+                        }
+                        for &end_pos in ends.iter() {
+                            index_tree.add_sum_only(end_pos);
+                        }
                     }
                 }
             }};
         }
 
-        if deferred {
+        if deferred && all_sorted {
+            for node in left_layer {
+                let flat = snap.node_flat_index(node);
+                for slot in snap.live_node_east_ports(flat) {
+                    let pid = slot.load(AtomicOrdering::Relaxed);
+                    process_east_port!(pid);
+                }
+            }
+        } else if deferred {
             for node in left_layer {
                 let flat = snap.node_flat_index(node);
                 for slot in snap.live_node_ports(flat) {

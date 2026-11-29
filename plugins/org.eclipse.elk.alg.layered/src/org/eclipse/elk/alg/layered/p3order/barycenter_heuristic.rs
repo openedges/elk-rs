@@ -300,8 +300,41 @@ impl BarycenterHeuristic {
             String::new()
         };
 
-        // CSR traversal — no locks for port/edge iteration
+        // CSR traversal — no locks for port/edge iteration; accumulate in registers and
+        // update `bary_state_mut(li, ni)` once instead of indexing per edge.
+        let mut local_sum = 0.0f64;
+        let mut local_deg = 0i32;
         for &pid in snap.node_ports(flat) {
+            let enc = snap.port_single_non_in_layer_edge(pid);
+            if enc != -1 {
+                if forward {
+                    if enc <= -2 {
+                        let fixed_pid = (-enc - 2) as u32;
+                        let rank = port_ranks.get(fixed_pid as usize).copied().unwrap_or(0.0);
+                        if trace_cm {
+                            eprintln!(
+                                "[CROSSMIN] calc_bary: node={} fixed_port=pid:{} port_id={} rank={}",
+                                node_name, fixed_pid, fixed_pid, rank
+                            );
+                        }
+                        local_sum += rank;
+                        local_deg += 1;
+                    }
+                } else if enc >= 0 {
+                    let fixed_pid = enc as u32;
+                    let rank = port_ranks.get(fixed_pid as usize).copied().unwrap_or(0.0);
+                    if trace_cm {
+                        eprintln!(
+                            "[CROSSMIN] calc_bary: node={} fixed_port=pid:{} port_id={} rank={}",
+                            node_name, fixed_pid, fixed_pid, rank
+                        );
+                    }
+                    local_sum += rank;
+                    local_deg += 1;
+                }
+                continue;
+            }
+
             let connected = if forward {
                 snap.port_predecessors(pid)
             } else {
@@ -313,17 +346,21 @@ impl BarycenterHeuristic {
                 let fixed_li = snap.node_layer_of(fixed_flat) as usize;
 
                 if fixed_li == li {
-                    // Same layer — recursive barycenter computation
+                    // Same layer — recursive barycenter computation.
+                    // Flush current registers before recursing so any back-edge/associate
+                    // reading `state(li, ni)` sees the exact partial sums Java produces.
                     if fixed_flat != flat {
+                        if let Some(state) = self.bary_state_mut(li, ni) {
+                            state.summed_weight = local_sum;
+                            state.degree = local_deg;
+                        }
                         self.calculate_barycenter_snap(snap, fixed_flat, forward, port_ranks, random, flat_to_node);
                         let fixed_ni = snap.node_graph_id_of(fixed_flat) as usize;
                         let (degree, weight) = self.bary_state(fixed_li, fixed_ni)
                             .map(|s| (s.degree, s.summed_weight))
                             .unwrap_or((0, 0.0));
-                        if let Some(state) = self.bary_state_mut(li, ni) {
-                            state.degree += degree;
-                            state.summed_weight += weight;
-                        }
+                        local_deg += degree;
+                        local_sum += weight;
                     }
                 } else {
                     // Cross-layer — use port rank directly
@@ -334,11 +371,15 @@ impl BarycenterHeuristic {
                             node_name, fixed_pid, fixed_pid, rank
                         );
                     }
-                    if let Some(state) = self.bary_state_mut(li, ni) {
-                        state.summed_weight += rank;
-                        state.degree += 1;
-                    }
+                    local_sum += rank;
+                    local_deg += 1;
                 }
+            }
+        }
+        if local_deg != 0 || local_sum != 0.0 {
+            if let Some(state) = self.bary_state_mut(li, ni) {
+                state.summed_weight = local_sum;
+                state.degree = local_deg;
             }
         }
 

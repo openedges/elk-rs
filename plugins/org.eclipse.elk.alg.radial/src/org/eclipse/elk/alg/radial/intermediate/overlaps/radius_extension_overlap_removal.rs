@@ -60,6 +60,117 @@ impl RadiusExtensionOverlapRemoval {
         let step = self.base.get_compaction_step() as f64;
         let mut iterations = 0usize;
         let mut overlap_hint = 0usize;
+
+        // Analytical O(n) jump: each node moves strictly along its fixed unit ray from root
+        // by `step` per iteration. Compute the exact minimum number of steps required to
+        // separate all currently overlapping adjacent pairs, jump to `k_max - 2`, and finish
+        // with the exact iterative check so we never overshoot.
+        if n >= 2
+            && step > 0.0
+            && AbstractRadiusExtensionCompaction::overlap_layer_soa_from(
+                &xs,
+                &ys,
+                &ws,
+                &hs,
+                spacing,
+                &mut overlap_hint,
+            )
+        {
+            let mut ux = Vec::with_capacity(n);
+            let mut uy = Vec::with_capacity(n);
+            let mut all_finite = true;
+            for i in 0..n {
+                let cx = xs[i] + ws[i] / 2.0;
+                let cy = ys[i] + hs[i] / 2.0;
+                let dx = cx - root_cx;
+                let dy = cy - root_cy;
+                let len = (dx * dx + dy * dy).sqrt();
+                let vx = dx * step / len;
+                let vy = dy * step / len;
+                if !vx.is_finite() || !vy.is_finite() {
+                    all_finite = false;
+                    break;
+                }
+                ux.push(vx);
+                uy.push(vy);
+            }
+            if all_finite {
+                #[inline]
+                fn steps_to_separate_1d(a: f64, b: f64, lo: f64, hi: f64) -> usize {
+                    if !(a > lo && a < hi) {
+                        return 0;
+                    }
+                    let needed = if b > 0.0 {
+                        (hi - a) / b
+                    } else if b < 0.0 {
+                        (lo - a) / b
+                    } else {
+                        return 10_000;
+                    };
+                    if needed.is_nan() || needed <= 0.0 {
+                        0
+                    } else if !needed.is_finite() || needed >= 10_000.0 {
+                        10_000
+                    } else {
+                        needed.ceil() as usize
+                    }
+                }
+
+                let half_s = spacing / 2.0;
+                let mut k_max = 0usize;
+                for i in 0..n {
+                    let j = if i + 1 < n { i + 1 } else { 0 };
+                    // Gate on the exact overlap_layer_soa_from predicate so non-overlapping
+                    // pairs never contribute to k_max (even under 1-ULP boundary rounding).
+                    let x1 = xs[i] - half_s;
+                    let y1 = ys[i] - half_s;
+                    let w1 = ws[i] + spacing;
+                    let h1 = hs[i] + spacing;
+                    let x2 = xs[j] - half_s;
+                    let y2 = ys[j] - half_s;
+                    let w2 = ws[j] + spacing;
+                    let h2 = hs[j] + spacing;
+                    if !(x1 < x2 + w2 && x2 < x1 + w1 && y1 < y2 + h2 && y2 < y1 + h1) {
+                        continue;
+                    }
+                    // x1 < x2 + w2  <=>  xs[i] - xs[j] < +(ws[j] + spacing)
+                    // x2 < x1 + w1  <=>  xs[i] - xs[j] > -(ws[i] + spacing)
+                    let kx = steps_to_separate_1d(
+                        xs[i] - xs[j],
+                        ux[i] - ux[j],
+                        -(ws[i] + spacing),
+                        ws[j] + spacing,
+                    );
+                    if kx == 0 {
+                        continue;
+                    }
+                    let ky = steps_to_separate_1d(
+                        ys[i] - ys[j],
+                        uy[i] - uy[j],
+                        -(hs[i] + spacing),
+                        hs[j] + spacing,
+                    );
+                    if ky == 0 {
+                        continue;
+                    }
+                    let k_pair = kx.min(ky);
+                    if k_pair > k_max {
+                        k_max = k_pair;
+                    }
+                }
+
+                let k_jump = k_max.min(10_000).saturating_sub(2);
+                if k_jump >= 4 {
+                    let kf = k_jump as f64;
+                    for i in 0..n {
+                        xs[i] += kf * ux[i];
+                        ys[i] += kf * uy[i];
+                    }
+                    iterations = k_jump;
+                }
+            }
+        }
+
         while AbstractRadiusExtensionCompaction::overlap_layer_soa_from(
             &xs,
             &ys,

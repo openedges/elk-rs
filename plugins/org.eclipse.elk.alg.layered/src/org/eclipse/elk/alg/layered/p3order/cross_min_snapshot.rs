@@ -41,6 +41,18 @@ pub struct CrossMinSnapshot {
     node_ports_immutable_order: Vec<bool>,
     /// Whether node has any North or South ports
     node_has_ns_ports: Vec<bool>,
+    /// Number of ports on `flat` with at least one incoming edge (predecessor)
+    node_input_port_count: Vec<u32>,
+    /// Number of North ports on `flat` with at least one incoming edge (predecessor)
+    node_north_input_port_count: Vec<u32>,
+    /// Contiguous `[start, end)` range of East ports in `node_port_ids`/`live_port_ids`
+    /// (valid when `node_ports_sorted_by_side[flat]` is true)
+    node_east_range: Vec<(u32, u32)>,
+    /// Contiguous `[start, end)` range of West ports in `node_port_ids`/`live_port_ids`
+    /// (valid when `node_ports_sorted_by_side[flat]` is true)
+    node_west_range: Vec<(u32, u32)>,
+    /// Whether every node in this snapshot has ports sorted by `PortSide`
+    all_nodes_sorted_by_side: bool,
     /// Whether any node in the snapshot has a nested graph
     has_any_nested_graph: bool,
     /// Whether any node in the snapshot is a NorthSouthPort dummy
@@ -69,6 +81,12 @@ pub struct CrossMinSnapshot {
     port_owner: Vec<u32>,
     /// Whether this port has at least one incident in-layer edge
     port_has_in_layer_edge: Vec<bool>,
+    /// Single connected neighbor port ID when total degree == 1 (`u32::MAX` otherwise)
+    port_single_neighbor: Vec<u32>,
+    /// Encoded single cross-layer neighbor when total degree == 1 and `!port_has_in_layer_edge`:
+    /// `>= 0` => outgoing target port ID; `<= -2` => incoming source port ID `(-v - 2) as u32`;
+    /// `-1` => fallback (degree 0, degree > 1, or in-layer edge).
+    port_single_non_in_layer_edge: Vec<i32>,
 
     // ── Layer-level precomputed flags ────────────────────────────────
     /// Whether layer `l` has any in-layer edge incident to West ports (`[l*2]`) or East ports (`[l*2+1]`)
@@ -326,6 +344,91 @@ impl CrossMinSnapshot {
             port_out_offset.push(port_out_tgt.len() as u32);
         }
 
+        // Precompute per-port single-edge fast-path tables
+        let mut port_single_neighbor = vec![u32::MAX; n_ports];
+        let mut port_single_non_in_layer_edge = vec![-1i32; n_ports];
+        for pid in 0..n_ports {
+            let in_len = (port_in_offset[pid + 1] - port_in_offset[pid]) as usize;
+            let out_len = (port_out_offset[pid + 1] - port_out_offset[pid]) as usize;
+            if in_len + out_len == 1 {
+                if out_len == 1 {
+                    let other = port_out_tgt[port_out_offset[pid] as usize];
+                    let other_in_snap = (other as usize) < n_ports
+                        && port_refs_vec[other as usize].is_some();
+                    if other_in_snap && other != u32::MAX {
+                        port_single_neighbor[pid] = other;
+                        if !port_has_in_layer_edge[pid] && other < i32::MAX as u32 {
+                            port_single_non_in_layer_edge[pid] = other as i32;
+                        }
+                    }
+                } else {
+                    let other = port_in_src[port_in_offset[pid] as usize];
+                    let other_in_snap = (other as usize) < n_ports
+                        && port_refs_vec[other as usize].is_some();
+                    if other_in_snap && other != u32::MAX {
+                        port_single_neighbor[pid] = other;
+                        if !port_has_in_layer_edge[pid] && other < i32::MAX as u32 {
+                            port_single_non_in_layer_edge[pid] = -(other as i32) - 2;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Precompute per-node input counts and contiguous East/West port sub-ranges
+        let num_nodes = flat_node_idx as usize;
+        let mut node_input_port_count = Vec::with_capacity(num_nodes);
+        let mut node_north_input_port_count = Vec::with_capacity(num_nodes);
+        let mut node_east_range = Vec::with_capacity(num_nodes);
+        let mut node_west_range = Vec::with_capacity(num_nodes);
+        let mut all_nodes_sorted_by_side = true;
+        for ni in 0..num_nodes {
+            let start = node_port_offset[ni] as usize;
+            let end = node_port_offset[ni + 1] as usize;
+            let mut in_cnt = 0u32;
+            let mut north_in_cnt = 0u32;
+            let mut east_s = end as u32;
+            let mut east_e = end as u32;
+            let mut west_s = end as u32;
+            let mut west_e = end as u32;
+            let sorted = node_ports_sorted_by_side[ni];
+            if !sorted {
+                all_nodes_sorted_by_side = false;
+            }
+            for (pos, &pid) in node_port_ids[start..end].iter().enumerate() {
+                let abs_pos = (start + pos) as u32;
+                let pid_u = pid as usize;
+                let side = if pid_u < port_side.len() {
+                    port_side[pid_u]
+                } else {
+                    PortSide::Undefined
+                };
+                if pid_u < n_ports && port_in_offset[pid_u] < port_in_offset[pid_u + 1] {
+                    in_cnt += 1;
+                    if side == PortSide::North {
+                        north_in_cnt += 1;
+                    }
+                }
+                if sorted {
+                    if side == PortSide::East {
+                        if east_s == end as u32 {
+                            east_s = abs_pos;
+                        }
+                        east_e = abs_pos + 1;
+                    } else if side == PortSide::West {
+                        if west_s == end as u32 {
+                            west_s = abs_pos;
+                        }
+                        west_e = abs_pos + 1;
+                    }
+                }
+            }
+            node_input_port_count.push(in_cnt);
+            node_north_input_port_count.push(north_in_cnt);
+            node_east_range.push(if east_s < east_e { (east_s, east_e) } else { (0, 0) });
+            node_west_range.push(if west_s < west_e { (west_s, west_e) } else { (0, 0) });
+        }
+
         CrossMinSnapshot {
             node_map,
             port_map,
@@ -337,6 +440,11 @@ impl CrossMinSnapshot {
             node_ports_sorted_by_side,
             node_ports_immutable_order,
             node_has_ns_ports,
+            node_input_port_count,
+            node_north_input_port_count,
+            node_east_range,
+            node_west_range,
+            all_nodes_sorted_by_side,
             has_any_nested_graph,
             has_any_north_south,
             has_any_hyperedges,
@@ -351,6 +459,8 @@ impl CrossMinSnapshot {
             port_side,
             port_owner,
             port_has_in_layer_edge,
+            port_single_neighbor,
+            port_single_non_in_layer_edge,
             layer_side_has_in_layer,
             layer_pure_bipartite,
             port_in_offset,
@@ -475,6 +585,71 @@ impl CrossMinSnapshot {
     pub fn node_has_ns_ports(&self, flat_node: u32) -> bool {
         let idx = flat_node as usize;
         idx < self.node_has_ns_ports.len() && self.node_has_ns_ports[idx]
+    }
+
+    /// Number of ports on `flat_node` with at least one incoming edge.
+    #[inline]
+    pub fn node_input_port_count(&self, flat_node: u32) -> usize {
+        self.node_input_port_count[flat_node as usize] as usize
+    }
+
+    /// Number of North ports on `flat_node` with at least one incoming edge.
+    #[inline]
+    pub fn node_north_input_port_count(&self, flat_node: u32) -> usize {
+        self.node_north_input_port_count[flat_node as usize] as usize
+    }
+
+    /// Whether every node in this snapshot has ports grouped in `PortSide` order.
+    #[inline]
+    pub fn all_nodes_sorted_by_side(&self) -> bool {
+        self.all_nodes_sorted_by_side
+    }
+
+    /// Contiguous live East ports slice for `flat_node` (valid when `node_ports_sorted_by_side`).
+    #[inline]
+    pub fn live_node_east_ports(&self, flat_node: u32) -> &[AtomicU32] {
+        let (s, e) = self.node_east_range[flat_node as usize];
+        &self.live_port_ids[s as usize..e as usize]
+    }
+
+    /// Contiguous live West ports slice for `flat_node` (valid when `node_ports_sorted_by_side`).
+    #[inline]
+    pub fn live_node_west_ports(&self, flat_node: u32) -> &[AtomicU32] {
+        let (s, e) = self.node_west_range[flat_node as usize];
+        &self.live_port_ids[s as usize..e as usize]
+    }
+
+    /// Contiguous static East or West ports slice for `flat_node` (valid when `node_ports_sorted_by_side`).
+    #[inline]
+    pub fn node_side_ports(&self, flat_node: u32, side: PortSide) -> &[u32] {
+        let (s, e) = match side {
+            PortSide::East => self.node_east_range[flat_node as usize],
+            PortSide::West => self.node_west_range[flat_node as usize],
+            _ => (0, 0),
+        };
+        &self.node_port_ids[s as usize..e as usize]
+    }
+
+    /// Single connected neighbor port ID when total degree == 1 (`u32::MAX` otherwise).
+    #[inline]
+    pub fn port_single_neighbor(&self, port_id: u32) -> u32 {
+        let pid = port_id as usize;
+        if pid < self.port_single_neighbor.len() {
+            self.port_single_neighbor[pid]
+        } else {
+            u32::MAX
+        }
+    }
+
+    /// Encoded single cross-layer neighbor (`>= 0` outgoing target, `<= -2` incoming `(-v-2)`, `-1` fallback).
+    #[inline]
+    pub fn port_single_non_in_layer_edge(&self, port_id: u32) -> i32 {
+        let pid = port_id as usize;
+        if pid < self.port_single_non_in_layer_edge.len() {
+            self.port_single_non_in_layer_edge[pid]
+        } else {
+            -1
+        }
     }
 
     /// Whether a port has at least one incident in-layer edge.

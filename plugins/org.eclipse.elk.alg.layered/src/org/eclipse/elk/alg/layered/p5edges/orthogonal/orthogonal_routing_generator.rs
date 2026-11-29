@@ -234,31 +234,149 @@ impl OrthogonalRoutingGenerator {
         }
 
         if use_sweep_line {
-            active_indices.sort_unstable_by(|&a, &b| {
-                seg_start[a].total_cmp(&seg_start[b]).then_with(|| a.cmp(&b))
+            #[derive(Clone, Copy)]
+            struct ActiveSeg {
+                idx: u32,
+                is_simple: bool,
+                start: f64,
+                end: f64,
+                out0: f64,
+                in0: f64,
+            }
+
+            let mut active_segs: Vec<ActiveSeg> = active_indices
+                .iter()
+                .map(|&idx| {
+                    let os = out_offsets[idx];
+                    let oe = out_offsets[idx + 1];
+                    let is = in_offsets[idx];
+                    let ie = in_offsets[idx + 1];
+                    let is_simple = oe - os == 1 && ie - is == 1;
+                    ActiveSeg {
+                        idx: idx as u32,
+                        is_simple,
+                        start: seg_start[idx],
+                        end: seg_end[idx],
+                        out0: if is_simple { out_coords[os] } else { 0.0 },
+                        in0: if is_simple { in_coords[is] } else { 0.0 },
+                    }
+                })
+                .collect();
+            active_segs.sort_unstable_by(|a, b| {
+                a.start.total_cmp(&b.start).then_with(|| a.idx.cmp(&b.idx))
             });
-            let active_len = active_indices.len();
+
+            let crit_t = self.critical_conflict_threshold;
+            let conf_t = self.conflict_threshold;
+            let active_len = active_segs.len();
             for pos_a in 0..active_len {
-                let a = active_indices[pos_a];
-                let a_end = seg_end[a];
-                for &b in &active_indices[(pos_a + 1)..active_len] {
-                    if a_end < seg_start[b] - max_thresh {
+                let a = active_segs[pos_a];
+                let a_end = a.end;
+                for &b in &active_segs[(pos_a + 1)..active_len] {
+                    if a_end < b.start - max_thresh {
                         break;
                     }
-                    let (i, j) = if a < b { (a, b) } else { (b, a) };
-                    evaluate_pair(
-                        self,
-                        i,
-                        j,
-                        &seg_start,
-                        &seg_end,
-                        &out_offsets,
-                        &out_coords,
-                        &in_offsets,
-                        &in_coords,
-                        &mut deps,
-                        &mut crit_deps,
-                    );
+                    if a.is_simple && b.is_simple {
+                        // Inline 1-in/1-out scalar fast path: zero scattered memory gathers,
+                        // zero loop overhead, bit-identical to `evaluate_pair`.
+                        let (s1, e1, o1, i1, pi, s2, e2, o2, i2, pj) = if a.idx < b.idx {
+                            (a.start, a.end, a.out0, a.in0, a.idx, b.start, b.end, b.out0, b.in0, b.idx)
+                        } else {
+                            (b.start, b.end, b.out0, b.in0, b.idx, a.start, a.end, a.out0, a.in0, a.idx)
+                        };
+                        let c1 = if o1 > i2 - crit_t && o1 < i2 + crit_t {
+                            Self::CRITICAL_CONFLICTS_DETECTED
+                        } else if o1 > i2 - conf_t && o1 < i2 + conf_t {
+                            1
+                        } else {
+                            0
+                        };
+                        let c2 = if o2 > i1 - crit_t && o2 < i1 + crit_t {
+                            Self::CRITICAL_CONFLICTS_DETECTED
+                        } else if o2 > i1 - conf_t && o2 < i1 + conf_t {
+                            1
+                        } else {
+                            0
+                        };
+                        if c1 == Self::CRITICAL_CONFLICTS_DETECTED
+                            || c2 == Self::CRITICAL_CONFLICTS_DETECTED
+                        {
+                            if c1 == Self::CRITICAL_CONFLICTS_DETECTED {
+                                let dep = SegmentDep {
+                                    source: pj,
+                                    target: pi,
+                                    weight: CRITICAL_DEPENDENCY_WEIGHT,
+                                    is_critical: true,
+                                };
+                                deps.push(dep);
+                                crit_deps.push(dep);
+                            }
+                            if c2 == Self::CRITICAL_CONFLICTS_DETECTED {
+                                let dep = SegmentDep {
+                                    source: pi,
+                                    target: pj,
+                                    weight: CRITICAL_DEPENDENCY_WEIGHT,
+                                    is_critical: true,
+                                };
+                                deps.push(dep);
+                                crit_deps.push(dep);
+                            }
+                        } else {
+                            let cr1 = i32::from(o1 >= s2 && o1 <= e2)
+                                + i32::from(i2 >= s1 && i2 <= e1);
+                            let cr2 = i32::from(o2 >= s1 && o2 <= e1)
+                                + i32::from(i1 >= s2 && i1 <= e2);
+                            let d1 = Self::CONFLICT_PENALTY * c1 + Self::CROSSING_PENALTY * cr1;
+                            let d2 = Self::CONFLICT_PENALTY * c2 + Self::CROSSING_PENALTY * cr2;
+                            if d1 < d2 {
+                                deps.push(SegmentDep {
+                                    source: pi,
+                                    target: pj,
+                                    weight: d2 - d1,
+                                    is_critical: false,
+                                });
+                            } else if d1 > d2 {
+                                deps.push(SegmentDep {
+                                    source: pj,
+                                    target: pi,
+                                    weight: d1 - d2,
+                                    is_critical: false,
+                                });
+                            } else if d1 > 0 && d2 > 0 {
+                                deps.push(SegmentDep {
+                                    source: pi,
+                                    target: pj,
+                                    weight: 0,
+                                    is_critical: false,
+                                });
+                                deps.push(SegmentDep {
+                                    source: pj,
+                                    target: pi,
+                                    weight: 0,
+                                    is_critical: false,
+                                });
+                            }
+                        }
+                    } else {
+                        let (i, j) = if a.idx < b.idx {
+                            (a.idx as usize, b.idx as usize)
+                        } else {
+                            (b.idx as usize, a.idx as usize)
+                        };
+                        evaluate_pair(
+                            self,
+                            i,
+                            j,
+                            &seg_start,
+                            &seg_end,
+                            &out_offsets,
+                            &out_coords,
+                            &in_offsets,
+                            &in_coords,
+                            &mut deps,
+                            &mut crit_deps,
+                        );
+                    }
                 }
             }
         } else {

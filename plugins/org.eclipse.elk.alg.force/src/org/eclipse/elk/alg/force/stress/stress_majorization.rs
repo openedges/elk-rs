@@ -338,6 +338,8 @@ impl StressMajorization {
     }
 
     /// Flat-matrix compute_stress when node_ids[i] == i (common case).
+    /// Processes 4-lane chunks with strictly ordered scalar accumulation so LLVM can vectorize
+    /// `fsqrt` + `fmul` with exact bit-for-bit IEEE-754 parity.
     fn compute_stress_identity(&self, pos_x: &[f64], pos_y: &[f64], n: usize) -> f64 {
         let mut stress = 0.0;
         let stride = self.n;
@@ -347,12 +349,28 @@ impl StressMajorization {
             let w_row = &self.w[row..row + n];
             let px_i = pos_x[i];
             let py_i = pos_y[i];
-            for j in (i + 1)..n {
+            let mut j = i + 1;
+            let end4 = i + 1 + ((n - (i + 1)) / 4) * 4;
+            while j < end4 {
+                let mut terms = [0.0f64; 4];
+                for (lane, term) in terms.iter_mut().enumerate() {
+                    let k = j + lane;
+                    let dx = px_i - pos_x[k];
+                    let dy = py_i - pos_y[k];
+                    let euc_dist = (dx * dx + dy * dy).sqrt();
+                    let euc_displacement = euc_dist - apsp_row[k];
+                    *term = w_row[k] * euc_displacement * euc_displacement;
+                }
+                stress = (((stress + terms[0]) + terms[1]) + terms[2]) + terms[3];
+                j += 4;
+            }
+            while j < n {
                 let dx = px_i - pos_x[j];
                 let dy = py_i - pos_y[j];
                 let euc_dist = (dx * dx + dy * dy).sqrt();
                 let euc_displacement = euc_dist - apsp_row[j];
                 stress += w_row[j] * euc_displacement * euc_displacement;
+                j += 1;
             }
         }
         stress
@@ -405,33 +423,94 @@ impl StressMajorization {
 
         match self.dim {
             Dimension::XY => {
-                for j in 0..node_idx {
-                    let wij = w_row[j];
-                    weight_sum += wij;
-                    let vx = pos_x[j];
-                    let vy = pos_y[j];
-                    let dx = ux - vx;
-                    let dy = uy - vy;
-                    let euc_dist = (dx * dx + dy * dy).sqrt();
-                    if euc_dist > 0.0 {
-                        let d = apsp_row[j];
-                        x_disp += wij * (vx + d * dx / euc_dist);
-                        y_disp += wij * (vy + d * dy / euc_dist);
+                #[inline(always)]
+                #[allow(clippy::too_many_arguments)]
+                fn accum_xy_range(
+                    ux: f64,
+                    uy: f64,
+                    px: &[f64],
+                    py: &[f64],
+                    w: &[f64],
+                    apsp: &[f64],
+                    weight_sum: &mut f64,
+                    x_disp: &mut f64,
+                    y_disp: &mut f64,
+                ) {
+                    let mut ws = *weight_sum;
+                    let mut xd = *x_disp;
+                    let mut yd = *y_disp;
+                    let len = px.len();
+                    let end4 = (len / 4) * 4;
+                    let mut j = 0;
+                    while j < end4 {
+                        let mut wb = [0.0f64; 4];
+                        let mut xb = [0.0f64; 4];
+                        let mut yb = [0.0f64; 4];
+                        for lane in 0..4 {
+                            let k = j + lane;
+                            let wij = w[k];
+                            wb[lane] = wij;
+                            let vx = px[k];
+                            let vy = py[k];
+                            let dx = ux - vx;
+                            let dy = uy - vy;
+                            let euc_dist = (dx * dx + dy * dy).sqrt();
+                            let d = apsp[k];
+                            if euc_dist > 0.0 {
+                                xb[lane] = wij * (vx + d * dx / euc_dist);
+                                yb[lane] = wij * (vy + d * dy / euc_dist);
+                            }
+                        }
+                        ws = (((ws + wb[0]) + wb[1]) + wb[2]) + wb[3];
+                        xd = (((xd + xb[0]) + xb[1]) + xb[2]) + xb[3];
+                        yd = (((yd + yb[0]) + yb[1]) + yb[2]) + yb[3];
+                        j += 4;
                     }
+                    while j < len {
+                        let wij = w[j];
+                        ws += wij;
+                        let vx = px[j];
+                        let vy = py[j];
+                        let dx = ux - vx;
+                        let dy = uy - vy;
+                        let euc_dist = (dx * dx + dy * dy).sqrt();
+                        if euc_dist > 0.0 {
+                            let d = apsp[j];
+                            xd += wij * (vx + d * dx / euc_dist);
+                            yd += wij * (vy + d * dy / euc_dist);
+                        }
+                        j += 1;
+                    }
+                    *weight_sum = ws;
+                    *x_disp = xd;
+                    *y_disp = yd;
                 }
-                for j in (node_idx + 1)..n {
-                    let wij = w_row[j];
-                    weight_sum += wij;
-                    let vx = pos_x[j];
-                    let vy = pos_y[j];
-                    let dx = ux - vx;
-                    let dy = uy - vy;
-                    let euc_dist = (dx * dx + dy * dy).sqrt();
-                    if euc_dist > 0.0 {
-                        let d = apsp_row[j];
-                        x_disp += wij * (vx + d * dx / euc_dist);
-                        y_disp += wij * (vy + d * dy / euc_dist);
-                    }
+
+                if node_idx > 0 {
+                    accum_xy_range(
+                        ux,
+                        uy,
+                        &pos_x[..node_idx],
+                        &pos_y[..node_idx],
+                        &w_row[..node_idx],
+                        &apsp_row[..node_idx],
+                        &mut weight_sum,
+                        &mut x_disp,
+                        &mut y_disp,
+                    );
+                }
+                if node_idx + 1 < n {
+                    accum_xy_range(
+                        ux,
+                        uy,
+                        &pos_x[node_idx + 1..n],
+                        &pos_y[node_idx + 1..n],
+                        &w_row[node_idx + 1..n],
+                        &apsp_row[node_idx + 1..n],
+                        &mut weight_sum,
+                        &mut x_disp,
+                        &mut y_disp,
+                    );
                 }
                 (x_disp / weight_sum, y_disp / weight_sum)
             }

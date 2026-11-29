@@ -161,6 +161,100 @@ fn test_overlap_removal_uses_nonzero_default_step() {
     }
 }
 
+#[test]
+fn test_overlap_removal_unequal_node_sizes_no_overshoot() {
+    init_radial_options();
+    let parent = ElkGraphUtil::create_graph();
+    let root = ElkGraphUtil::create_node(Some(parent.clone()));
+    set_dimensions(&root, 40.0, 40.0);
+
+    // Alternating extreme aspect ratios / unequal sizes so swapped lo/hi bounds would
+    // either catastrophically overshoot or leave overlaps unresolved.
+    let sizes: [(f64, f64); 12] = [
+        (140.0, 12.0),
+        (12.0, 110.0),
+        (120.0, 18.0),
+        (14.0, 95.0),
+        (150.0, 16.0),
+        (10.0, 120.0),
+        (130.0, 14.0),
+        (16.0, 100.0),
+        (110.0, 20.0),
+        (12.0, 90.0),
+        (135.0, 15.0),
+        (15.0, 105.0),
+    ];
+    let mut children = Vec::new();
+    for &(w, h) in &sizes {
+        let child = ElkGraphUtil::create_node(Some(parent.clone()));
+        set_dimensions(&child, w, h);
+        ElkGraphUtil::create_simple_edge(
+            ElkConnectableShapeRef::Node(root.clone()),
+            ElkConnectableShapeRef::Node(child.clone()),
+        );
+        children.push(child);
+    }
+
+    set_node_property(
+        &parent,
+        CoreOptions::ALGORITHM,
+        RadialOptions::ALGORITHM_ID.to_string(),
+    );
+    set_node_property(&parent, RadialOptions::RADIUS, 30.0);
+    set_node_property(&parent, CoreOptions::SPACING_NODE_NODE, 10.0);
+
+    let mut layout_provider = RadialLayoutProvider::new();
+    layout_provider.layout(&parent, &mut BasicProgressMonitor::new());
+
+    let spacing = 10.0;
+    let half_s = spacing / 2.0;
+    let n = children.len();
+    let (rx, ry, rw, rh) = node_bounds(&root);
+    let root_cx = rx + rw / 2.0;
+    let root_cy = ry + rh / 2.0;
+
+    // 1. No adjacent pair may overlap (including spacing).
+    let mut min_gap = f64::INFINITY;
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let (x1, y1, w1, h1) = node_bounds(&children[i]);
+        let (x2, y2, w2, h2) = node_bounds(&children[j]);
+        let ax1 = x1 - half_s;
+        let ay1 = y1 - half_s;
+        let aw1 = w1 + spacing;
+        let ah1 = h1 + spacing;
+        let ax2 = x2 - half_s;
+        let ay2 = y2 - half_s;
+        let aw2 = w2 + spacing;
+        let ah2 = h2 + spacing;
+        let overlaps = ax1 < ax2 + aw2 && ax2 < ax1 + aw1 && ay1 < ay2 + ah2 && ay2 < ay1 + ah1;
+        assert!(
+            !overlaps,
+            "adjacent heterogeneous radial nodes {i} and {j} still overlap"
+        );
+        // Track tightest separation across all adjacent pairs to verify we did not overshoot.
+        let gap_x = (ax1 - (ax2 + aw2)).max(ax2 - (ax1 + aw1));
+        let gap_y = (ay1 - (ay2 + ah2)).max(ay2 - (ay1 + ah1));
+        let pair_gap = gap_x.max(gap_y);
+        if pair_gap < min_gap {
+            min_gap = pair_gap;
+        }
+    }
+
+    // 2. The stopping radius must be tight (within ~2 step units of the last separating pair,
+    //    not inflated by hundreds of units from an analytical jump overshoot).
+    assert!(
+        min_gap <= 2.5,
+        "overlap removal overshot stopping radius: tightest adjacent gap = {min_gap}"
+    );
+    let (cx0, cy0, cw0, ch0) = node_bounds(&children[0]);
+    let radius = (cx0 + cw0 / 2.0 - root_cx).hypot(cy0 + ch0 / 2.0 - root_cy);
+    assert!(
+        radius < 600.0,
+        "unexpectedly huge final radius {radius} indicating overshoot"
+    );
+}
+
 fn set_dimensions(node: &ElkNodeRef, width: f64, height: f64) {
     let mut node_mut = node.borrow_mut();
     let shape = node_mut.connectable().shape();

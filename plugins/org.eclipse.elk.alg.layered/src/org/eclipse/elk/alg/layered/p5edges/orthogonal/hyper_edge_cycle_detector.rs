@@ -22,11 +22,35 @@ pub(crate) struct SegmentDep {
     pub(crate) is_critical: bool,
 }
 
+const CRIT_BIT: u32 = 1u32 << 31;
+
+/// Compact 8-byte CSR adjacency edge (packs `is_critical` into bit 31 of `neighbor_and_crit`).
 #[derive(Clone, Copy)]
 struct FlatDep {
-    neighbor: usize,
+    neighbor_and_crit: u32,
     weight: i32,
-    is_critical: bool,
+}
+
+impl FlatDep {
+    #[inline(always)]
+    fn new(neighbor: usize, weight: i32, is_critical: bool) -> Self {
+        debug_assert!(neighbor < CRIT_BIT as usize);
+        let raw = (neighbor as u32) | if is_critical { CRIT_BIT } else { 0 };
+        FlatDep {
+            neighbor_and_crit: raw,
+            weight,
+        }
+    }
+
+    #[inline(always)]
+    fn neighbor(self) -> usize {
+        (self.neighbor_and_crit & !CRIT_BIT) as usize
+    }
+
+    #[inline(always)]
+    fn is_critical(self) -> bool {
+        (self.neighbor_and_crit & CRIT_BIT) != 0
+    }
 }
 
 impl HyperEdgeCycleDetector {
@@ -89,11 +113,7 @@ impl HyperEdgeCycleDetector {
             in_offsets.push(in_sum);
         }
 
-        let dummy = FlatDep {
-            neighbor: 0,
-            weight: 0,
-            is_critical: false,
-        };
+        let dummy = FlatDep::new(0, 0, false);
         let mut out_edges = vec![dummy; out_sum];
         let mut in_edges = vec![dummy; in_sum];
         let mut out_cursor = out_offsets[..n].to_vec();
@@ -110,18 +130,10 @@ impl HyperEdgeCycleDetector {
             let tgt = dep.target as usize;
             let pos_o = out_cursor[src];
             out_cursor[src] = pos_o + 1;
-            out_edges[pos_o] = FlatDep {
-                neighbor: tgt,
-                weight: dep.weight,
-                is_critical: dep.is_critical,
-            };
+            out_edges[pos_o] = FlatDep::new(tgt, dep.weight, dep.is_critical);
             let pos_i = in_cursor[tgt];
             in_cursor[tgt] = pos_i + 1;
-            in_edges[pos_i] = FlatDep {
-                neighbor: src,
-                weight: dep.weight,
-                is_critical: dep.is_critical,
-            };
+            in_edges[pos_i] = FlatDep::new(src, dep.weight, dep.is_critical);
         }
 
         if sort_neighbors {
@@ -129,12 +141,12 @@ impl HyperEdgeCycleDetector {
                 let os = out_offsets[u];
                 let oe = out_offsets[u + 1];
                 if oe - os > 1 {
-                    out_edges[os..oe].sort_unstable_by_key(|d| d.neighbor);
+                    out_edges[os..oe].sort_unstable_by_key(|d| d.neighbor());
                 }
                 let is = in_offsets[u];
                 let ie = in_offsets[u + 1];
                 if ie - is > 1 {
-                    in_edges[is..ie].sort_unstable_by_key(|d| d.neighbor);
+                    in_edges[is..ie].sort_unstable_by_key(|d| d.neighbor());
                 }
             }
         }
@@ -201,11 +213,7 @@ impl HyperEdgeCycleDetector {
                 if (!critical_only || is_crit) && w > 0 {
                     if let Some(src) = d.source() {
                         if let Some(&src_idx) = ptr_to_idx.get(&(Rc::as_ptr(&src) as usize)) {
-                            in_edges.push(FlatDep {
-                                neighbor: src_idx,
-                                weight: w,
-                                is_critical: is_crit,
-                            });
+                            in_edges.push(FlatDep::new(src_idx, w, is_crit));
                         }
                     }
                 }
@@ -225,11 +233,7 @@ impl HyperEdgeCycleDetector {
                 if (!critical_only || is_crit) && w > 0 {
                     if let Some(tgt) = d.target() {
                         if let Some(&tgt_idx) = ptr_to_idx.get(&(Rc::as_ptr(&tgt) as usize)) {
-                            out_edges.push(FlatDep {
-                                neighbor: tgt_idx,
-                                weight: w,
-                                is_critical: is_crit,
-                            });
+                            out_edges.push(FlatDep::new(tgt_idx, w, is_crit));
                         }
                     }
                 }
@@ -374,11 +378,11 @@ impl HyperEdgeCycleDetector {
             sinks: &mut VecDeque<usize>,
         ) {
             for dep in &out_edges[out_offsets[node_idx]..out_offsets[node_idx + 1]] {
-                let tgt = dep.neighbor;
+                let tgt = dep.neighbor();
                 if mark[tgt] < 0 {
                     let new_in = in_weight[tgt] - dep.weight;
                     in_weight[tgt] = new_in;
-                    if dep.is_critical {
+                    if dep.is_critical() {
                         crit_in_weight[tgt] -= dep.weight;
                     }
                     if new_in <= 0 && out_weight[tgt] > 0 {
@@ -387,11 +391,11 @@ impl HyperEdgeCycleDetector {
                 }
             }
             for dep in &in_edges[in_offsets[node_idx]..in_offsets[node_idx + 1]] {
-                let src = dep.neighbor;
+                let src = dep.neighbor();
                 if mark[src] < 0 {
                     let new_out = out_weight[src] - dep.weight;
                     out_weight[src] = new_out;
-                    if dep.is_critical {
+                    if dep.is_critical() {
                         crit_out_weight[src] -= dep.weight;
                     }
                     if new_out <= 0 && in_weight[src] > 0 {

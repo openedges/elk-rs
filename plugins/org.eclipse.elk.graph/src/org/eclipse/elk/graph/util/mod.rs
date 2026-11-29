@@ -1,6 +1,7 @@
 use std::any::{Any, TypeId};
-use std::collections::HashMap;
 use std::sync::OnceLock;
+
+use rustc_hash::FxHashMap;
 
 use crate::org::eclipse::elk::graph::{
     ElkConnectableShapeRef, ElkEdgeRef, ElkGraphElementRef, ElkGraphFactory, ElkLabelRef,
@@ -19,8 +20,8 @@ pub struct ElkReflect;
 type NewInstanceFn = Box<dyn Fn() -> Box<dyn Any + Send + Sync> + Send + Sync>;
 type CloneFn = Box<dyn Fn(&dyn Any) -> Option<Box<dyn Any + Send + Sync>> + Send + Sync>;
 
-static NEW_REGISTRY: OnceLock<Mutex<HashMap<TypeId, NewInstanceFn>>> = OnceLock::new();
-static CLONE_REGISTRY: OnceLock<Mutex<HashMap<TypeId, CloneFn>>> = OnceLock::new();
+static NEW_REGISTRY: OnceLock<Mutex<FxHashMap<TypeId, NewInstanceFn>>> = OnceLock::new();
+static CLONE_REGISTRY: OnceLock<Mutex<FxHashMap<TypeId, CloneFn>>> = OnceLock::new();
 
 impl ElkReflect {
     pub fn register<T: Send + Sync + 'static>(
@@ -28,14 +29,14 @@ impl ElkReflect {
         clone_fn: Option<fn(&T) -> T>,
     ) {
         if let Some(new_instance) = new_instance {
-            let registry = NEW_REGISTRY.get_or_init(|| Mutex::new(HashMap::new()));
+            let registry = NEW_REGISTRY.get_or_init(|| Mutex::new(FxHashMap::default()));
             registry.lock().insert(
                 TypeId::of::<T>(),
                 Box::new(move || Box::new(new_instance()) as Box<dyn Any + Send + Sync>),
             );
         }
         if let Some(clone_fn) = clone_fn {
-            let registry = CLONE_REGISTRY.get_or_init(|| Mutex::new(HashMap::new()));
+            let registry = CLONE_REGISTRY.get_or_init(|| Mutex::new(FxHashMap::default()));
             registry.lock().insert(
                 TypeId::of::<T>(),
                 Box::new(move |value: &dyn Any| {
@@ -60,7 +61,7 @@ impl ElkReflect {
     }
 
     pub fn new_instance<T: Send + Sync + 'static>() -> Option<T> {
-        let registry = NEW_REGISTRY.get_or_init(|| Mutex::new(HashMap::new()));
+        let registry = NEW_REGISTRY.get_or_init(|| Mutex::new(FxHashMap::default()));
         registry
             .lock()
             .get(&TypeId::of::<T>())
@@ -69,7 +70,7 @@ impl ElkReflect {
     }
 
     pub fn clone_value<T: Send + Sync + 'static>(value: &T) -> Option<T> {
-        let registry = CLONE_REGISTRY.get_or_init(|| Mutex::new(HashMap::new()));
+        let registry = CLONE_REGISTRY.get_or_init(|| Mutex::new(FxHashMap::default()));
         registry
             .lock()
             .get(&TypeId::of::<T>())
@@ -79,7 +80,7 @@ impl ElkReflect {
     }
 
     pub fn clone_any(value: &dyn Any) -> Option<Box<dyn Any + Send + Sync>> {
-        let registry = CLONE_REGISTRY.get_or_init(|| Mutex::new(HashMap::new()));
+        let registry = CLONE_REGISTRY.get_or_init(|| Mutex::new(FxHashMap::default()));
         registry
             .lock()
             .get(&value.type_id())
@@ -87,7 +88,7 @@ impl ElkReflect {
     }
 
     pub fn has_clone<T: Send + Sync + 'static>() -> bool {
-        let registry = CLONE_REGISTRY.get_or_init(|| Mutex::new(HashMap::new()));
+        let registry = CLONE_REGISTRY.get_or_init(|| Mutex::new(FxHashMap::default()));
         registry.lock().contains_key(&TypeId::of::<T>())
     }
 }

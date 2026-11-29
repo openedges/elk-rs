@@ -2,6 +2,7 @@ use std::any::Any;
 use std::borrow::Cow;
 use std::fmt;
 use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use rustc_hash::FxHashMap;
 
@@ -140,6 +141,7 @@ pub struct Property<T: Clone + Send + Sync + 'static> {
     default_value: Option<T>,
     lower_bound: Bound<T>,
     upper_bound: Bound<T>,
+    clone_verified: AtomicBool,
 }
 
 impl<T: Clone + Send + Sync + 'static> Property<T> {
@@ -149,6 +151,7 @@ impl<T: Clone + Send + Sync + 'static> Property<T> {
             default_value: None,
             lower_bound: Bound::negative_infinity(),
             upper_bound: Bound::positive_infinity(),
+            clone_verified: AtomicBool::new(false),
         }
     }
 
@@ -164,6 +167,7 @@ impl<T: Clone + Send + Sync + 'static> Property<T> {
             default_value: None,
             lower_bound: Bound::negative_infinity(),
             upper_bound: Bound::positive_infinity(),
+            clone_verified: AtomicBool::new(false),
         }
     }
 
@@ -179,6 +183,7 @@ impl<T: Clone + Send + Sync + 'static> Property<T> {
             default_value: Some(default_value),
             lower_bound: Bound::negative_infinity(),
             upper_bound: Bound::positive_infinity(),
+            clone_verified: AtomicBool::new(other.clone_verified.load(Ordering::Relaxed)),
         }
     }
 
@@ -213,20 +218,24 @@ impl<T: Clone + Send + Sync + 'static> Property<T> {
         self.id.clone()
     }
 
+    /// Returns a cloned copy of the property's default value.
+    ///
+    /// Verifies that `T` is registered with [`ElkReflect::register_clone`] on first call
+    /// (panicking identically to `ElkReflect::clone_value` if unregistered) and caches the
+    /// verification so subsequent lookups clone `T` directly without acquiring registry locks.
+    #[inline]
     pub fn get_default(&self) -> Option<T> {
         let value = self.default_value.as_ref()?;
-        if !ElkReflect::has_clone::<T>() {
-            panic!(
-                "Couldn't clone property '{}'. Make sure its type is registered with ElkReflect.",
-                self.id
-            );
+        if !self.clone_verified.load(Ordering::Relaxed) {
+            if !ElkReflect::has_clone::<T>() {
+                panic!(
+                    "Couldn't clone property '{}'. Make sure its type is registered with ElkReflect.",
+                    self.id
+                );
+            }
+            self.clone_verified.store(true, Ordering::Relaxed);
         }
-        ElkReflect::clone_value(value).or_else(|| {
-            panic!(
-                "Couldn't clone property '{}'. Make sure its type is registered with ElkReflect.",
-                self.id
-            );
-        })
+        Some(value.clone())
     }
 
     pub fn get_lower_bound(&self) -> &Bound<T> {
@@ -237,8 +246,17 @@ impl<T: Clone + Send + Sync + 'static> Property<T> {
         &self.upper_bound
     }
 
+    #[inline]
     pub fn is_cloneable(&self) -> bool {
-        ElkReflect::has_clone::<T>()
+        if self.clone_verified.load(Ordering::Relaxed) {
+            return true;
+        }
+        if ElkReflect::has_clone::<T>() {
+            self.clone_verified.store(true, Ordering::Relaxed);
+            true
+        } else {
+            false
+        }
     }
 }
 
@@ -368,14 +386,16 @@ impl MapPropertyHolder {
         &self,
         property: &Property<T>,
     ) -> Option<T> {
-        if let Some(value) = self.property_map.get(property.id()) {
-            match value {
-                PropertyValue::Resolved(value) => {
-                    return (**value).downcast_ref::<T>().cloned();
-                }
-                PropertyValue::Proxy(proxy) => {
-                    if let Some(resolved) = proxy.resolve_value(property.id()) {
-                        return (*resolved).downcast_ref::<T>().cloned();
+        if !self.property_map.is_empty() {
+            if let Some(value) = self.property_map.get(property.id()) {
+                match value {
+                    PropertyValue::Resolved(value) => {
+                        return (**value).downcast_ref::<T>().cloned();
+                    }
+                    PropertyValue::Proxy(proxy) => {
+                        if let Some(resolved) = proxy.resolve_value(property.id()) {
+                            return (*resolved).downcast_ref::<T>().cloned();
+                        }
                     }
                 }
             }
