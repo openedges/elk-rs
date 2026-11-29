@@ -3,6 +3,38 @@
 - 본 문서는 기존 `AGENTS.md`의 `진행된 작업` 섹션을 분리 보관한 기록이다.
 - 신규 단계 완료 시 이 문서에 누적 기록하고, `AGENTS.md`의 핵심 스냅샷/우선순위를 동기화한다.
 
+## Phase 2 심화 성능 최적화: Property 기본값 캐싱, Force/Stress 대칭 4-lane SIMD, Radial 해석적 점프, P3/P5 심화 (0.12.3, 2026-11-29)
+
+- **배경 및 CPU 프로파일링 (`sample`)**:
+  - Phase 1(`33ff34d1`) 후 동일 머신(Mac mini `Macmini9,1`, Apple M1 8코어 4P+4E, 8 GB RAM, macOS `27.2` `26B123`)에서 `rust_native` 평균이 `17.169 ms`까지 내려갔으나, 26개 시나리오 전체 시간의 86%를 차지하던 4개 병목이 `sample` 프로파일로 명확히 식별되었다:
+    1. `stress_xlarge`(139.9 ms)의 **87.5%**가 초기 배치용 `FruchtermanReingoldModel`에 집중(`force_xlarge` 122.8 ms와 동일 커널)되며, 1 MB 밀집 `n×n` 연결 행렬 + 대칭 쌍 중복 `fsqrt`/`fdiv` + 비벡터화 스칼라 루프가 병목.
+    2. 전역 `Property::get_default()`가 미설정 속성 조회마다 `ElkReflect::has_clone` + `ElkReflect::clone_value`로 전역 `Mutex` 2회·SipHash `TypeId` 조회 2회·`Box<dyn Any>` 힙 할당/해제를 수행해 모든 알고리즘(layered/mrtree/rectpacking/recursive 등)에 고정 오버헤드 유발.
+    3. `radial_xlarge`(9.50 ms)가 1-step 반복 확장(`contract_layer_soa`)으로 수백 회 반복.
+    4. `layered_xlarge`(112.3 ms) P3의 포트 분배/교차 계산(`distribute_ports_flat`, `sort_ports_flat`, `count_crossings_pure_bipartite_snap`, `calculate_barycenter_snap`) 및 P5의 분산 sweep-line 조회 + 16B `FlatDep`.
+- **구현 내용 (100% parity 보존)**:
+  1. **`Property::get_default()` & `ElkReflect` (`org.eclipse.elk.graph/`)**: `Property<T>`에 `clone_verified: AtomicBool` 추가(최초 호출 시 `ElkReflect::has_clone::<T>()` 검증·미등록 패닉 100% 유지 후 캐싱하여 이후 락·해시·힙 할당 없이 `value.clone()` 직접 반환), `MapPropertyHolder::get_property()` 빈 맵 가드, `ElkReflect` 레지스트리를 `rustc_hash::FxHashMap`으로 전환.
+  2. **Force/Stress 대칭 4-lane SIMD (`org.eclipse.elk.alg.force/`)**:
+     - `FruchtermanReingoldModel`: 밀집 `n×n` 연결 행렬을 `c > 0` 상삼각 sparse CSR(`adj_offsets`, `adj_targets`, `adj_weights`)로 대체. 매 반복 O(n log n) distinctness 판별(유한성 + `-0.0→0.0` 정규화) 통과 시 상삼각 대칭 패스로 `(vi+1)..n`을 sparse 이웃 사이 연속 edge-free 구간으로 분할하고, `process_repulsion_run_uniform`(반지름·우선순위 균일 시 `(vi, ui)`·`(ui, vi)` 간 `fsqrt` 1회 + `fdiv` 2회 공유)·`process_repulsion_run_general`(`fsqrt` 공유)에서 4-lane 스택 청크 계산 후 엄격한 오름차순 `(((ax + fx[0]) + fx[1]) + fx[2]) + fx[3]` 누산으로 ARM64 NEON `fsqrt.2d`/`fdiv.2d` 자동 벡터화와 100% 비트 동일 IEEE-754 합산 순서를 동시 달성.
+     - `StressMajorization`: `compute_stress_identity`·`compute_new_position_identity`(`Dimension::XY`)에도 동일한 4-lane 청크 + 엄격한 오름차순 스칼라 누산 패턴 적용.
+  3. **Radial 해석적 O(n) Overlap 점프 (`org.eclipse.elk.alg.radial/`)**: `RadiusExtensionOverlapRemoval::extend`에서 단위 광선 `(ux, uy)`를 O(n) 사전 계산하고, 정확한 `overlap_layer_soa_from` 사각형 겹침 가드 + 정확한 `(-(ws[i]+s), ws[j]+s)`·`(-(hs[i]+s), hs[j]+s)` 경계로 `k_max`를 산출해 `k_jump = k_max.min(10_000).saturating_sub(2)`를 1패스 O(n) 점프한 뒤 마지막 ~2스텝을 정확한 `contract_layer_soa`로 마무리. 불균일 노드 크기 회귀 테스트 `test_overlap_removal_unequal_node_sizes_no_overshoot` 추가.
+  4. **Layered P3 단일 이웃·side 범위·스택 삽입 정렬 (`org.eclipse.elk.alg.layered/p3order/`)**: `CrossMinSnapshot`에 `node_input_port_count`, `node_north_input_port_count`, `node_east_range`, `node_west_range`, `all_nodes_sorted_by_side`, `port_single_neighbor`, `port_single_non_in_layer_edge`(경계·`i32` 안전 검사 포함) 사전 계산 추가. `count_crossings_pure_bipartite_snap`의 side 범위 직접 순회, `AbstractBarycenterPortDistributor`의 Pass 1 제거 + inline zero-copy `distribute_ports_flat` + `deferred_port_sync && len <= 16` 스택 `[u32; 16]` 안정 삽입 정렬, `BarycenterHeuristic::calculate_barycenter_snap` 레지스터 누산(동일 레이어 재귀 전 `bary_state` flush 포함) 적용.
+  5. **Layered P5 연속 `ActiveSeg` 1-to-1 fast path & 8B `FlatDep` (`p5edges/orthogonal/`)**: `OrthogonalRoutingGenerator` sweep-line에 연속 `ActiveSeg` 배열과 인라인 1-in/1-out 스칼라 conflict/crossing fast path 도입; `HyperEdgeCycleDetector` `FlatDep`을 16B → 8B(`neighbor_and_crit: u32` bit 31 `CRIT_BIT`, `weight: i32`)로 압축.
+- **독립 코드리뷰 반영 (6건 전량 수정)**:
+  - High 2건: Radial 해석적 점프의 불균일 노드 크기 `lo`/`hi` 경계 반전(`ws[i]`/`ws[j]`·`hs[i]`/`hs[j]` 스왑 수정 + 불균일 크기 회귀 테스트 추가), `calculate_barycenter_snap` 동일 레이어 재귀 호출 전 `bary_state` flush 및 루프 종료 시 `=` 대입 수정.
+  - Medium 2건: Radial 점프에 정확한 `overlap_layer_soa_from` 사각형 판정 가드 + NaN/Inf 안전 비교 적용, `CrossMinSnapshot` 단일 이웃 테이블에 snapshot 내 존재/`i32::MAX` 상한 가드 및 접근자 범위 검사 추가.
+  - Low 2건: `FlatDep::new`에 `debug_assert!(neighbor < CRIT_BIT as usize)`, `Property::get_default()` 문서 주석 추가.
+- **검증 게이트 (코드리뷰 수정 후 전 항목 재실행 통과)**:
+  - `cargo build --workspace` / `cargo clippy --workspace --all-targets -- -D warnings` / `cargo build --workspace --release` / `cargo check -p org-eclipse-elk-wasm --target wasm32-unknown-unknown`: 모두 warning 0, error 0.
+  - `cargo test --workspace`: **1,160 passed / 0 failed / 2 ignored** (불균일 크기 Radial 회귀 테스트 +1).
+  - Full Model Parity (`MODEL_PARITY_STRICT=true`, ELK `v0.12.2` Java export): **`total=1998, compared=1989, matches=1989, drift=0, skipped=9, errors=0, total_diffs=0`**.
+  - Strict Full Phase-Step Trace (`verify_phase_corpus.py`, ELK `v0.12.2` + 3 패치): **`expected_inputs=1998, successful_layouts=1997, expected_errors=1, verified_steps=196407, failed_models=0, status=pass`**.
+  - WASM(`dist/wasm/`, `dist/wasm-node/`) + `darwin-arm64` NAPI 재빌드; Vitest **55/55 (15 files)**; 3-way JS parity(`--require-java`, `elkjs 0.12.2` + Java `0.12.2`) NAPI·WASM 각각 **550/550 Java 일치 (`PASS 547 + ELKJS_DRIFT 3`, failures 0)**; `publish_crates.py --dry-run --allow-dirty` **18/18**; `publish_npm.sh --dry-run --expect-version 0.12.3` **7/7** (main 20파일 3.4 MB); recursive 60 ms budget **8/8 통과 (최대 1.31 ms, 기존 2.43 ms 대비 -46%)**.
+- **동일 머신 성능 검증 (Mac mini `Macmini9,1`, Apple M1 8코어 4P+4E, 8 GB RAM, macOS `27.2` `26B123`, Rust `1.97.1`, `mimalloc-alloc`)**:
+  - 정식 3라운드 교대 A/B (`main` `0.12.2` `be2f0770` vs `0.12.3` Phase 2, 26 synthetic 10/3, load 18.04→18.09):
+    - **`rust_native` 평균**: `28.5634 → 11.0627 ms` (**-61.27%, 2.58x**, **26/26 개선, +5% 초과 0건**; `layered_xlarge` `298.67 → 109.38 ms` **-63.38%**, `layered_large` **-46.59%**, `crossmin_layer_sweep` **-49.32%**, `routing_orthogonal` **-47.04%**, `force_xlarge` `151.58 → 57.49 ms` **-62.07%**, `stress_xlarge` `186.51 → 74.26 ms` **-60.19%**, `radial_medium` `1.56 → 0.081 ms` **-94.82%**, `radial_large` `3.48 → 0.314 ms` **-90.98%**, `radial_xlarge` `15.06 → 2.08 ms` **-86.21%**, `rectpacking_xlarge` **-38.71%**, `mrtree_xlarge` **-24.92%**).
+    - **`rust_api` 평균**: `35.0301 → 15.3626 ms` (**-56.14%, 2.28x**, 25/26 개선; 유일한 +5% 초과는 load 18 스파이크 중 `mrtree_large` +0.21 ms — 비경합 라운드 1.13 ms vs 1.75 ms = -35.3%, `rust_native`는 -15.71%).
+  - 동일 머신 Java ELK `0.12.2` (`115.283 ms`) 대비 `rust_native` 정식 중앙값 평균 **10.42x** (전 26/26 시나리오 1.46x~18.43x 우세; 저부하 단일 패스 **10.452 ms = 11.03x**, `layered_xlarge` 92.46 ms = 4.95x, `force_xlarge` 52.33 ms = 20.24x, `stress_xlarge` 75.93 ms = 14.78x), `elkjs 0.12.2` (`1,452.95 ms`) 대비 `rust_api` **94.58x**. 상세·CSV·해시: `tests/upgrade_0_12_2.md`, `tests/upgrade_0_12_2/perf/performance-summary.json`.
+
 ## Phase 1 심화 성능 최적화: P3 lock-free 포트 순서, P5 flat sweep-line, Radial overlap 버그 수정 (0.12.3, 2026-11-29)
 
 - **배경 및 CPU 프로파일링 (`sample`)**:
