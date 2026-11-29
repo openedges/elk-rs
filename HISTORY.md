@@ -3,6 +3,35 @@
 - 본 문서는 기존 `AGENTS.md`의 `진행된 작업` 섹션을 분리 보관한 기록이다.
 - 신규 단계 완료 시 이 문서에 누적 기록하고, `AGENTS.md`의 핵심 스냅샷/우선순위를 동기화한다.
 
+## Phase 1 심화 성능 최적화: P3 lock-free 포트 순서, P5 flat sweep-line, Radial overlap 버그 수정 (0.12.3, 2026-11-29)
+
+- **배경 및 CPU 프로파일링 (`sample`)**:
+  - 1차 최적화(`a12601b4`) 후 동일 머신(Mac mini `Macmini9,1`, Apple M1 8코어 4P+4E, 8 GB RAM, macOS `27.2` `26B123`) 6-way 비교에서 Java ELK `0.12.2` 대비 평균 **5.35x** (`115.28 → 21.55 ms`), `elkjs 0.12.2` 대비 NAPI **62.36x** (`1452.95 → 23.30 ms`)였으나, `layered_xlarge`(204.2 ms)와 `radial_medium`/`radial_large`(Java보다 1.8~2.4배 느림)에 큰 최적화 여지가 확인되었다.
+  - `sample` CPU 프로파일 결과 `layered_xlarge`는 P3 `LayerSweepCrossingMinimizer`(43.0%)와 P5 `OrthogonalEdgeRouter`(36.8%, 특히 `HyperEdgeSegmentDependency::remove` 1위 핫스팟)가 합계 80%를 차지했고, `radial_large`는 `RadiusExtensionOverlapRemoval::extend`가 81.0%를 차지하는 실버그(`AbstractRadiusExtensionCompaction` `#[derive(Default)]`로 `compaction_step = 0`이 되어 매 겹침 레이어마다 10,000회 무효 반복)가 원인임이 드러났다.
+- **구현 내용 (100% parity 보존)**:
+  1. **Layered P3 Crossing Minimization (`p3order/`)**:
+     - `CrossMinSnapshot`에 lock-free mutable `live_port_ids: Vec<AtomicU32>`(`deferred_port_sync`), `node_has_ns_ports`, `has_any_nested_graph`, `has_any_north_south`, `has_any_hyperedges`, `port_has_in_layer_edge`, `layer_side_has_in_layer`, `layer_pure_bipartite` 추가. `LayerSweepCrossingMinimizer::new_with_graph` 경로에서만 활성화해 종료 시 `SweepCopy::transfer_node_and_port_orders_to_graph`가 승자 포트 순서를 `LNode.ports()`에 일괄 반영하며, 직접 `GraphInfoHolder::new` 호출 단위 테스트는 즉시 반영을 유지한다.
+     - `AbstractBarycenterPortDistributor`에 단일 패스 `free_flat_buf`/`fixed_flat_buf` 레이어 매핑과 `calculate_port_ranks_*_flat`, `distribute_ports_flat`, `distribute_ports_for_iter_flat`(degree-1 fast-path + N/S 스킵), `sort_ports_flat`(lock-free `live_port_ids` 정렬·기록, `LNode::lock()`/`Arc` 클론/`cache_port_sides()` 제거) 추가.
+     - `CrossingsCounter`에 half-size Fenwick tree(`BinaryIndexedTree::add_sum_only`/`reset_sums_only`) 기반 `count_crossings_pure_bipartite_snap`, flat `scratch_ends`, O(1) in-layer 부재 조기 반환 추가; `SweepCopy::new`/`copy_from` lock-free 읽기 전환.
+  2. **Layered P5 Orthogonal Edge Routing (`p5edges/orthogonal/`)**:
+     - `OrthogonalRoutingGenerator::route_edges`에 sweep-line(`O(S log S + K)`) 구간 탐색과 16B flat `SegmentDep` 아레나, 별도 `crit_deps` 수집, 추출 좌표 버퍼 재사용(`minimum_difference`) 도입.
+     - `HyperEdgeCycleDetector::detect_cycles_flat`에 2-pass counting CSR + 노드별 neighbor 오름차순 정렬(`sort_neighbors`)을 추가해 O(S²) `(i, j)` 삽입 순서와 100% 동일한 `sources`/`sinks` 큐 순서를 보장.
+     - `crit_deps.len() >= 2`일 때 먼저 `detect_cycles_flat(..., &crit_deps, true)`로 실제 critical cycle 유무를 판별(프로파일에서 `layered_xlarge`가 critical cycle 0건임에도 `Rc<RefCell>` 경로로 떨어지던 44% 병목 해소). 실제 critical cycle이 없을 때는 100% zero-`Rc` flat 아레나(`detect_cycles_flat` → in-place cycle break → `topological_numbering_flat`)로 처리해 `HyperEdgeSegmentDependency::remove()`/`reverse()` O(deg) 스캔을 완전 제거.
+  3. **Radial Layout (`plugins/org.eclipse.elk.alg.radial/`)**:
+     - `AbstractRadiusExtensionCompaction::default()`를 `Self::new()`(`compaction_step: 1`, Java 원본 일치)로 수정하고 회귀 테스트 `test_overlap_removal_uses_nonzero_default_step` 추가.
+     - `overlap_layer_soa_from`에 persistent overlap index hint 도입(반복 확장 시 O(1) 조기 판별), `rustc-hash = "2"` 추가 및 `radial_util.rs`·`eades_radial.rs`·`radius_extension_overlap_removal.rs`·`straight_line_edge_router.rs`·`annulus_wedge_compaction.rs`의 포인터 키 맵/셋을 `FxHashMap`/`FxHashSet`으로 전환.
+- **검증 게이트 (전 항목 통과)**:
+  - `cargo build --workspace` / `cargo clippy --workspace --all-targets -- -D warnings` / `cargo build --workspace --release` / `cargo check -p org-eclipse-elk-wasm --target wasm32-unknown-unknown`: 모두 warning 0, error 0.
+  - `cargo test --workspace`: **1,159 passed / 0 failed / 2 ignored** (기존 1,158 + radial 회귀 테스트 1건).
+  - Full Model Parity (`MODEL_PARITY_STRICT=true`, ELK `v0.12.2` Java export): **`total=1998, compared=1989, matches=1989, drift=0, skipped=9, errors=0, total_diffs=0`**.
+  - Strict Full Phase-Step Trace (`verify_phase_corpus.py`, ELK `v0.12.2` + 3 패치): **`expected_inputs=1998, successful_layouts=1997, expected_errors=1, verified_steps=196407, failed_models=0, status=pass`**.
+  - WASM(`dist/wasm/`, `dist/wasm-node/`) + `darwin-arm64` NAPI 재빌드; Vitest **55/55 (15 files)**; 3-way JS parity(`--require-java`, `elkjs 0.12.2` + Java `0.12.2`) NAPI·WASM 각각 **550/550 Java 일치 (`PASS 547 + ELKJS_DRIFT 3`, failures 0)**; `publish_crates.py --dry-run --allow-dirty` **18/18**; `publish_npm.sh --dry-run --expect-version 0.12.3` **7/7** (main 20파일 3.4 MB); recursive 60 ms budget **8/8 통과 (최대 2.43 ms)**.
+- **동일 머신 성능 검증 (Mac mini `Macmini9,1`, Apple M1 8코어 4P+4E, 8 GB RAM, macOS `27.2` `26B123`, Rust `1.97.1`, `mimalloc-alloc`)**:
+  - 정식 3라운드 교대 A/B (`main` `0.12.2` `be2f0770` vs `0.12.3` Phase 1, 26 synthetic 10/3, load 6.94→10.87):
+    - **`rust_native` 평균**: `29.4354 → 18.7245 ms` (**-36.39%**, `layered_xlarge` `307.75 → 128.87 ms` **-58.13%**, `crossmin_layer_sweep` **-40.99%**, `routing_orthogonal` **-40.54%**, `radial_medium` `1.51 → 0.16 ms` **-89.32%**, `radial_large` `3.27 → 0.87 ms` **-73.45%**, `radial_xlarge` **-29.85%**). 유일한 +5% 초과는 미변경 sub-1ms `mrtree_medium`(+0.011 ms 스케줄링 노이즈).
+    - **`rust_api` 평균**: `31.3101 → 19.6876 ms` (**-37.12%**, **26/26 개선, +5% 초과 0건**; `layered_xlarge` `327.32 → 135.79 ms` **-58.51%**, `radial_medium` **-83.06%**, `radial_large` **-65.90%**, `routing_orthogonal` **-40.52%**).
+  - 동일 머신 저부하 단일 패스 비교: `rust_native` 평균 **17.169 ms** vs Java ELK `0.12.2` **115.283 ms** (**6.71x**, `layered_xlarge` `112.31 ms` vs `457.77 ms` = **4.08x**, `radial_medium` `0.152 ms` vs `0.569 ms` = **3.74x**). 상세·CSV·해시: `tests/upgrade_0_12_2.md`, `tests/upgrade_0_12_2/perf/performance-summary.json`.
+
 ## ELK v0.12.1 + v0.12.2 / elkjs 0.12.2 포팅 및 성능 최적화 (0.12.3 준비, 2026-11-29)
 
 - **버전 및 서브모듈**: `VERSIONING.md` § 1에 따라 기존 `0.12.1`/`0.12.2`가 ELK `0.12.0` 기반 Rust 패치로 이미 게시되었으므로, 이번 ELK `v0.12.1` + `v0.12.2` 및 `elkjs 0.12.2` 직접 포팅의 패키지 버전은 **`0.12.3`**으로 설정했다(`scripts/bump_version.py 0.12.3`, `--check`=0.12.3). 브랜치 `port/0.12.2` (`main` `be2f0770` 분기). 서브모듈 고정: `external/elk` → `v0.12.2` (`cd287dc2`), `external/elkjs` → `0.12.2` (`4ef2a1de`), `external/elk-models` → `ac5af2ba`(동일). `external/` 하위 수정 없음.
