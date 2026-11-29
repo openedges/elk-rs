@@ -26,6 +26,10 @@ pub struct BarycenterHeuristic {
     arena_sync: Option<Arc<ArenaSync>>,
     /// Reusable buffer for flat→node lookup in calculate_barycenters (avoids HashMap alloc per call).
     flat_to_node_buf: FxHashMap<u32, LNodeRef>,
+    /// Reusable scratch buffers for minimize_crossings_layer sort.
+    barys_buf: Vec<Option<f64>>,
+    indices_buf: Vec<usize>,
+    sorted_buf: Vec<LNodeRef>,
 }
 
 impl BarycenterHeuristic {
@@ -41,6 +45,9 @@ impl BarycenterHeuristic {
             snapshot: None,
             arena_sync: None,
             flat_to_node_buf: FxHashMap::default(),
+            barys_buf: Vec::new(),
+            indices_buf: Vec::new(),
+            sorted_buf: Vec::new(),
         }
     }
 
@@ -51,6 +58,7 @@ impl BarycenterHeuristic {
     }
 
     pub fn set_arena_sync(&mut self, sync: Arc<ArenaSync>) {
+        self.port_distributor.set_arena_sync(sync.clone());
         self.constraint_resolver.set_arena_sync(sync.clone());
         self.arena_sync = Some(sync);
     }
@@ -213,14 +221,18 @@ impl BarycenterHeuristic {
         let snap = self.snapshot.clone();
 
         if let Some(ref snap) = snap {
-            // Reuse flat→node buffer (avoids HashMap alloc per call)
+            let need_flat_map = snap.has_any_barycenter_associates() || ElkTrace::global().crossmin;
             let mut flat_to_node = std::mem::take(&mut self.flat_to_node_buf);
-            flat_to_node.clear();
+            if need_flat_map {
+                flat_to_node.clear();
+            }
             for node in nodes {
                 let flat = snap.node_flat_index(node);
                 let li = snap.node_layer_of(flat) as usize;
                 let ni = snap.node_graph_id_of(flat) as usize;
-                flat_to_node.insert(flat, node.clone());
+                if need_flat_map {
+                    flat_to_node.insert(flat, node.clone());
+                }
                 if let Some(state) = self.bary_state_mut(li, ni) {
                     state.visited = false;
                 }
@@ -330,17 +342,23 @@ impl BarycenterHeuristic {
             }
         }
 
-        // Handle BARYCENTER_ASSOCIATES — arena path avoids lock
-        let associates = flat_to_node.get(&flat).and_then(|node| {
-            if let Some(ref sync) = self.arena_sync {
-                if let Some(nid) = sync.node_id(node) {
-                    return sync.arena().node_properties(nid)
-                        .get_property(InternalProperties::BARYCENTER_ASSOCIATES).map(|nodes| nodes.iter().filter_map(std::sync::Weak::upgrade).collect::<Vec<_>>());
+        // Handle BARYCENTER_ASSOCIATES — skip completely when graph has none
+        let associates = if snap.has_any_barycenter_associates() {
+            flat_to_node.get(&flat).and_then(|node| {
+                if let Some(ref sync) = self.arena_sync {
+                    if let Some(nid) = sync.node_id(node) {
+                        return sync.arena().node_properties(nid)
+                            .get_property(InternalProperties::BARYCENTER_ASSOCIATES)
+                            .map(|nodes| nodes.iter().filter_map(std::sync::Weak::upgrade).collect::<Vec<_>>());
+                    }
                 }
-            }
-            let node_guard = node.lock();
-            node_guard.get_property(InternalProperties::BARYCENTER_ASSOCIATES).map(|nodes| nodes.iter().filter_map(std::sync::Weak::upgrade).collect::<Vec<_>>())
-        });
+                let node_guard = node.lock();
+                node_guard.get_property(InternalProperties::BARYCENTER_ASSOCIATES)
+                    .map(|nodes| nodes.iter().filter_map(std::sync::Weak::upgrade).collect::<Vec<_>>())
+            })
+        } else {
+            None
+        };
         if let Some(associates) = associates {
             for associate in associates {
                 let assoc_flat = snap.node_flat_index(&associate);
@@ -608,18 +626,27 @@ impl BarycenterHeuristic {
 
         if layer.len() > 1 {
             let sort_start = if trace { Some(Instant::now()) } else { None };
-            // Pre-extract barycenters into parallel Vec (contiguous, no HashMap overhead)
-            let barys: Vec<Option<f64>> =
-                layer.iter().map(|node| self.get_barycenter(node)).collect();
-            let mut indices: Vec<usize> = (0..layer.len()).collect();
+            // Pre-extract barycenters into reusable parallel Vecs (no per-call allocations)
+            let mut barys = std::mem::take(&mut self.barys_buf);
+            barys.clear();
+            barys.extend(layer.iter().map(|node| self.get_barycenter(node)));
+            let mut indices = std::mem::take(&mut self.indices_buf);
+            indices.clear();
+            indices.extend(0..layer.len());
             indices.sort_by(|&a, &b| match (barys[a], barys[b]) {
                 (Some(lb), Some(rb)) => lb.partial_cmp(&rb).unwrap_or(Ordering::Equal),
                 (Some(_), None) => Ordering::Less,
                 (None, Some(_)) => Ordering::Greater,
                 _ => Ordering::Equal,
             });
-            let sorted: Vec<LNodeRef> = indices.iter().map(|&i| layer[i].clone()).collect();
+            let mut sorted = std::mem::take(&mut self.sorted_buf);
+            sorted.clear();
+            sorted.extend(indices.iter().map(|&i| layer[i].clone()));
             layer.clone_from_slice(&sorted);
+            sorted.clear();
+            self.barys_buf = barys;
+            self.indices_buf = indices;
+            self.sorted_buf = sorted;
             self.constraint_resolver.process_constraints(layer);
             if let Some(sort_start) = sort_start {
                 eprintln!(

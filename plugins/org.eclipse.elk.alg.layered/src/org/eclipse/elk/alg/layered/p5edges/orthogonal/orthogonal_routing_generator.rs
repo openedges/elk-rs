@@ -83,12 +83,111 @@ impl OrthogonalRoutingGenerator {
         self.critical_conflict_threshold = Self::CRITICAL_CONFLICT_THRESHOLD_FACTOR
             * self.minimum_horizontal_segment_distance(&edge_segments);
 
+        // Pre-extract flat segment extents and connection coordinates once before the O(S^2) loop
+        // to eliminate RefCell::borrow() churn and allow O(1) disjoint-interval skips.
+        let num_segs = edge_segments.len();
+        let mut seg_start = Vec::with_capacity(num_segs);
+        let mut seg_end = Vec::with_capacity(num_segs);
+        let mut seg_active = Vec::with_capacity(num_segs);
+        let mut out_offsets = Vec::with_capacity(num_segs + 1);
+        let mut out_coords: Vec<f64> = Vec::new();
+        let mut in_offsets = Vec::with_capacity(num_segs + 1);
+        let mut in_coords: Vec<f64> = Vec::new();
+        out_offsets.push(0);
+        in_offsets.push(0);
+        for segment in &edge_segments {
+            let g = segment.borrow();
+            let s = g.start_coordinate();
+            let e = g.end_coordinate();
+            seg_start.push(s);
+            seg_end.push(e);
+            seg_active.push((s - e).abs() >= Self::TOLERANCE);
+            out_coords.extend_from_slice(g.outgoing_connection_coordinates());
+            out_offsets.push(out_coords.len());
+            in_coords.extend_from_slice(g.incoming_connection_coordinates());
+            in_offsets.push(in_coords.len());
+        }
+
+        let max_thresh = self.conflict_threshold.max(self.critical_conflict_threshold);
+        let can_interval_skip = max_thresh.is_finite() && max_thresh >= 0.0;
+
         let mut critical_dependency_count = 0;
-        for i in 0..edge_segments.len() {
-            for j in (i + 1)..edge_segments.len() {
-                let first = &edge_segments[i];
-                let second = &edge_segments[j];
-                critical_dependency_count += self.create_dependency_if_necessary(first, second);
+        for i in 0..num_segs {
+            if !seg_active[i] {
+                continue;
+            }
+            let he1_start = seg_start[i];
+            let he1_end = seg_end[i];
+            let he1_out = &out_coords[out_offsets[i]..out_offsets[i + 1]];
+            let he1_in = &in_coords[in_offsets[i]..in_offsets[i + 1]];
+            for j in (i + 1)..num_segs {
+                if !seg_active[j] {
+                    continue;
+                }
+                let he2_start = seg_start[j];
+                let he2_end = seg_end[j];
+                if can_interval_skip
+                    && (he1_end < he2_start - max_thresh || he2_end < he1_start - max_thresh)
+                {
+                    continue;
+                }
+                let he2_out = &out_coords[out_offsets[j]..out_offsets[j + 1]];
+                let he2_in = &in_coords[in_offsets[j]..in_offsets[j + 1]];
+
+                let conflicts1 = self.count_conflicts(he1_out, he2_in);
+                let conflicts2 = self.count_conflicts(he2_out, he1_in);
+                let critical_conflicts_detected = conflicts1 == Self::CRITICAL_CONFLICTS_DETECTED
+                    || conflicts2 == Self::CRITICAL_CONFLICTS_DETECTED;
+
+                if critical_conflicts_detected {
+                    if conflicts1 == Self::CRITICAL_CONFLICTS_DETECTED {
+                        HyperEdgeSegmentDependency::create_and_add_critical(
+                            &edge_segments[j],
+                            &edge_segments[i],
+                        );
+                        critical_dependency_count += 1;
+                    }
+                    if conflicts2 == Self::CRITICAL_CONFLICTS_DETECTED {
+                        HyperEdgeSegmentDependency::create_and_add_critical(
+                            &edge_segments[i],
+                            &edge_segments[j],
+                        );
+                        critical_dependency_count += 1;
+                    }
+                } else {
+                    let crossings1 = Self::count_crossings(he1_out, he2_start, he2_end)
+                        + Self::count_crossings(he2_in, he1_start, he1_end);
+                    let crossings2 = Self::count_crossings(he2_out, he1_start, he1_end)
+                        + Self::count_crossings(he1_in, he2_start, he2_end);
+                    let dep_value1 =
+                        Self::CONFLICT_PENALTY * conflicts1 + Self::CROSSING_PENALTY * crossings1;
+                    let dep_value2 =
+                        Self::CONFLICT_PENALTY * conflicts2 + Self::CROSSING_PENALTY * crossings2;
+                    if dep_value1 < dep_value2 {
+                        HyperEdgeSegmentDependency::create_and_add_regular(
+                            &edge_segments[i],
+                            &edge_segments[j],
+                            dep_value2 - dep_value1,
+                        );
+                    } else if dep_value1 > dep_value2 {
+                        HyperEdgeSegmentDependency::create_and_add_regular(
+                            &edge_segments[j],
+                            &edge_segments[i],
+                            dep_value1 - dep_value2,
+                        );
+                    } else if dep_value1 > 0 && dep_value2 > 0 {
+                        HyperEdgeSegmentDependency::create_and_add_regular(
+                            &edge_segments[i],
+                            &edge_segments[j],
+                            0,
+                        );
+                        HyperEdgeSegmentDependency::create_and_add_regular(
+                            &edge_segments[j],
+                            &edge_segments[i],
+                            0,
+                        );
+                    }
+                }
             }
         }
 

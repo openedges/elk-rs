@@ -1,9 +1,11 @@
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
+use org_eclipse_elk_core::org::eclipse::elk::core::options::port_constraints::PortConstraints;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_side::PortSide;
 
 use crate::org::eclipse::elk::alg::layered::graph::{LNodeRef, LPortRef, NodeType};
+use crate::org::eclipse::elk::alg::layered::options::{InternalProperties, LayeredOptions};
 
 /// Phase-local snapshot of graph adjacency for lock-free access during P3 crossing minimization.
 ///
@@ -29,6 +31,17 @@ pub struct CrossMinSnapshot {
     node_type: Vec<NodeType>,
     /// Whether node has a nested graph (cached to avoid per-node lock in distribute_ports)
     node_has_nested_graph: Vec<bool>,
+    /// Whether node has fixed port order (PortConstraints::is_order_fixed)
+    node_ports_fixed_order: Vec<bool>,
+    /// Whether node's initial ports are already sorted in non-decreasing PortSide order
+    node_ports_sorted_by_side: Vec<bool>,
+    /// Whether node's port order is guaranteed immutable during P3 sweeps
+    /// (!has_nested_graph && ports_sorted_by_side && <= 1 port per PortSide)
+    node_ports_immutable_order: Vec<bool>,
+    /// Whether any node in the snapshot has non-empty BARYCENTER_ASSOCIATES
+    has_any_barycenter_associates: bool,
+    /// Whether any node in the snapshot has non-empty IN_LAYER_SUCCESSOR_CONSTRAINTS
+    has_any_in_layer_constraints: bool,
 
     // ── Node → port CSR (indexed by flat node index) ─────────────────
     /// `node_port_offset[i]..node_port_offset[i+1]` indexes into `node_port_ids`
@@ -78,6 +91,11 @@ impl CrossMinSnapshot {
         let mut node_layer = Vec::with_capacity(total_nodes);
         let mut node_type_vec = Vec::with_capacity(total_nodes);
         let mut node_has_nested_graph = Vec::with_capacity(total_nodes);
+        let mut node_ports_fixed_order = Vec::with_capacity(total_nodes);
+        let mut node_ports_sorted_by_side = Vec::with_capacity(total_nodes);
+        let mut node_ports_immutable_order = Vec::with_capacity(total_nodes);
+        let mut has_any_barycenter_associates = false;
+        let mut has_any_in_layer_constraints = false;
         let mut node_port_offset = Vec::with_capacity(total_nodes + 1);
         let mut node_port_ids = Vec::with_capacity(n_ports);
         let mut node_refs_vec: Vec<LNodeRef> = Vec::with_capacity(total_nodes);
@@ -103,9 +121,31 @@ impl CrossMinSnapshot {
                     node_graph_id.push(node_guard.shape().graph_element().id as u32);
                     node_layer.push(layer_index as u32);
                     node_type_vec.push(node_guard.node_type());
-                    node_has_nested_graph.push(node_guard.nested_graph().is_some());
+                    let has_nested = node_guard.nested_graph().is_some();
+                    node_has_nested_graph.push(has_nested);
+                    let constraints = node_guard
+                        .get_property(LayeredOptions::PORT_CONSTRAINTS)
+                        .unwrap_or(PortConstraints::Undefined);
+                    node_ports_fixed_order.push(constraints.is_order_fixed());
+                    if !has_any_barycenter_associates
+                        && node_guard
+                            .get_property(InternalProperties::BARYCENTER_ASSOCIATES)
+                            .is_some_and(|v| !v.is_empty())
+                    {
+                        has_any_barycenter_associates = true;
+                    }
+                    if !has_any_in_layer_constraints
+                        && node_guard
+                            .get_property(InternalProperties::IN_LAYER_SUCCESSOR_CONSTRAINTS)
+                            .is_some_and(|v| !v.is_empty())
+                    {
+                        has_any_in_layer_constraints = true;
+                    }
 
                     node_port_offset.push(node_port_ids.len() as u32);
+                    let mut ports_sorted = true;
+                    let mut prev_side: Option<PortSide> = None;
+                    let mut side_counts = [0u32; 5];
 
                     for port_ref in node_guard.ports() {
                         let port_ptr = Arc::as_ptr(port_ref) as usize;
@@ -114,12 +154,23 @@ impl CrossMinSnapshot {
                             let mut port_guard = port_ref.lock();
                             let pid = port_guard.shape().graph_element().id as u32;
                             let pid_usize = pid as usize;
+                            let side = port_guard.side();
+                            if let Some(prev) = prev_side {
+                                if side < prev {
+                                    ports_sorted = false;
+                                }
+                            }
+                            prev_side = Some(side);
+                            let side_idx = side as usize;
+                            if side_idx < side_counts.len() {
+                                side_counts[side_idx] += 1;
+                            }
 
                             port_map.insert(port_ptr, pid);
                             node_port_ids.push(pid);
 
                             if pid_usize < n_ports {
-                                port_side[pid_usize] = port_guard.side();
+                                port_side[pid_usize] = side;
                                 port_owner[pid_usize] = flat_node_idx;
                                 port_refs_vec[pid_usize] = Some(port_ref.clone());
 
@@ -155,6 +206,11 @@ impl CrossMinSnapshot {
                             }
                         }
                     }
+
+                    let max_per_side = side_counts.into_iter().max().unwrap_or(0);
+                    node_ports_sorted_by_side.push(ports_sorted);
+                    node_ports_immutable_order
+                        .push(!has_nested && ports_sorted && max_per_side <= 1);
                 }
 
                 flat_node_idx += 1;
@@ -187,6 +243,11 @@ impl CrossMinSnapshot {
             node_layer,
             node_type: node_type_vec,
             node_has_nested_graph,
+            node_ports_fixed_order,
+            node_ports_sorted_by_side,
+            node_ports_immutable_order,
+            has_any_barycenter_associates,
+            has_any_in_layer_constraints,
             node_port_offset,
             node_port_ids,
             node_refs: node_refs_vec,
@@ -316,6 +377,39 @@ impl CrossMinSnapshot {
     pub fn node_has_nested_graph(&self, flat_node: u32) -> bool {
         let idx = flat_node as usize;
         idx < self.node_has_nested_graph.len() && self.node_has_nested_graph[idx]
+    }
+
+    /// Check if a node has fixed port order (cached, no lock needed).
+    #[inline]
+    pub fn node_ports_fixed_order(&self, flat_node: u32) -> bool {
+        let idx = flat_node as usize;
+        idx < self.node_ports_fixed_order.len() && self.node_ports_fixed_order[idx]
+    }
+
+    /// Check if a node's initial ports were already sorted by PortSide.
+    #[inline]
+    pub fn node_ports_sorted_by_side(&self, flat_node: u32) -> bool {
+        let idx = flat_node as usize;
+        idx < self.node_ports_sorted_by_side.len() && self.node_ports_sorted_by_side[idx]
+    }
+
+    /// Check if a node's port order is immutable during P3 sweeps.
+    #[inline]
+    pub fn node_ports_immutable_order(&self, flat_node: u32) -> bool {
+        let idx = flat_node as usize;
+        idx < self.node_ports_immutable_order.len() && self.node_ports_immutable_order[idx]
+    }
+
+    /// Whether any node in this graph has BARYCENTER_ASSOCIATES.
+    #[inline]
+    pub fn has_any_barycenter_associates(&self) -> bool {
+        self.has_any_barycenter_associates
+    }
+
+    /// Whether any node in this graph has IN_LAYER_SUCCESSOR_CONSTRAINTS.
+    #[inline]
+    pub fn has_any_in_layer_constraints(&self) -> bool {
+        self.has_any_in_layer_constraints
     }
 
     /// Get the node type for a flat node index.

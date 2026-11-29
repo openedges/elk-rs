@@ -24,6 +24,10 @@ pub struct CrossingsCounter {
     scratch_seen: Vec<usize>,
     /// Reusable scratch buffer for edge collection
     scratch_edge_buf: Vec<LEdgeRef>,
+    /// Reusable scratch buffer for snapshot port IDs across crossing count calls
+    scratch_port_ids: Vec<u32>,
+    /// Reusable scratch buffer for per-node side-filtered port IDs
+    scratch_filtered: Vec<u32>,
 }
 
 impl CrossingsCounter {
@@ -37,6 +41,8 @@ impl CrossingsCounter {
             arena_sync: None,
             scratch_seen: Vec::new(),
             scratch_edge_buf: Vec::new(),
+            scratch_port_ids: Vec::new(),
+            scratch_filtered: Vec::new(),
         }
     }
 
@@ -73,10 +79,14 @@ impl CrossingsCounter {
     ) -> i32 {
         let snap = self.snapshot.clone();
         if let Some(ref snap) = snap {
-            let port_ids =
-                self.init_port_positions_counter_clockwise_snap(snap, left_layer, right_layer);
+            let mut port_ids = std::mem::take(&mut self.scratch_port_ids);
+            port_ids.clear();
+            self.init_positions_snap(snap, left_layer, &mut port_ids, PortSide::East, true, false);
+            self.init_positions_snap(snap, right_layer, &mut port_ids, PortSide::West, false, false);
             self.index_tree.reset(port_ids.len());
-            self.count_crossings_on_ports_snap(snap, &port_ids)
+            let result = self.count_crossings_on_ports_snap(snap, &port_ids);
+            self.scratch_port_ids = port_ids;
+            result
         } else {
             let ports = self.init_port_positions_counter_clockwise(left_layer, right_layer);
             self.index_tree.reset(ports.len());
@@ -87,8 +97,13 @@ impl CrossingsCounter {
     pub fn count_in_layer_crossings_on_side(&mut self, nodes: &[LNodeRef], side: PortSide) -> i32 {
         let snap = self.snapshot.clone();
         if let Some(ref snap) = snap {
-            let port_ids = self.init_port_positions_for_in_layer_crossings_snap(snap, nodes, side);
-            self.count_in_layer_crossings_on_ports_snap(snap, &port_ids)
+            let mut port_ids = std::mem::take(&mut self.scratch_port_ids);
+            port_ids.clear();
+            self.init_positions_snap(snap, nodes, &mut port_ids, side, true, true);
+            self.index_tree.reset(port_ids.len());
+            let result = self.count_in_layer_crossings_on_ports_snap(snap, &port_ids);
+            self.scratch_port_ids = port_ids;
+            result
         } else {
             let ports = self.init_port_positions_for_in_layer_crossings(nodes, side);
             self.count_in_layer_crossings_on_ports(&ports)
@@ -173,9 +188,12 @@ impl CrossingsCounter {
     pub fn init_for_counting_between(&mut self, left_layer: &[LNodeRef], right_layer: &[LNodeRef]) {
         let snap = self.snapshot.clone();
         if let Some(ref snap) = snap {
-            let port_ids =
-                self.init_port_positions_counter_clockwise_snap(snap, left_layer, right_layer);
+            let mut port_ids = std::mem::take(&mut self.scratch_port_ids);
+            port_ids.clear();
+            self.init_positions_snap(snap, left_layer, &mut port_ids, PortSide::East, true, false);
+            self.init_positions_snap(snap, right_layer, &mut port_ids, PortSide::West, false, false);
             self.index_tree.reset(port_ids.len());
+            self.scratch_port_ids = port_ids;
         } else {
             let ports = self.init_port_positions_counter_clockwise(left_layer, right_layer);
             self.index_tree.reset(ports.len());
@@ -586,30 +604,6 @@ impl CrossingsCounter {
 
     // ── Snapshot-specialized init methods (direct Vec<u32>, no Arc clones) ───
 
-    fn init_port_positions_counter_clockwise_snap(
-        &mut self,
-        snap: &CrossMinSnapshot,
-        left_layer: &[LNodeRef],
-        right_layer: &[LNodeRef],
-    ) -> Vec<u32> {
-        let mut port_ids = Vec::new();
-        self.init_positions_snap(snap, left_layer, &mut port_ids, PortSide::East, true, false);
-        self.init_positions_snap(snap, right_layer, &mut port_ids, PortSide::West, false, false);
-        port_ids
-    }
-
-    fn init_port_positions_for_in_layer_crossings_snap(
-        &mut self,
-        snap: &CrossMinSnapshot,
-        nodes: &[LNodeRef],
-        side: PortSide,
-    ) -> Vec<u32> {
-        let mut port_ids = Vec::new();
-        self.init_positions_snap(snap, nodes, &mut port_ids, side, true, true);
-        self.index_tree.reset(port_ids.len());
-        port_ids
-    }
-
     fn init_positions_snap(
         &mut self,
         snap: &CrossMinSnapshot,
@@ -619,26 +613,32 @@ impl CrossingsCounter {
         top_down: bool,
         get_cardinalities: bool,
     ) {
-        if nodes.is_empty() {
+        let len = nodes.len();
+        if len == 0 {
             return;
         }
         let mut num_ports = port_ids.len() as i32;
         if get_cardinalities {
             self.node_cardinalities.clear();
-            self.node_cardinalities.resize(nodes.len(), 0);
+            self.node_cardinalities.resize(len, 0);
         }
-        let indices: Box<dyn Iterator<Item = usize>> = if top_down {
-            Box::new(0..nodes.len())
-        } else {
-            Box::new((0..nodes.len()).rev())
+        let need_reverse = match side {
+            PortSide::East => !top_down,
+            _ => top_down,
         };
-        let mut filtered: Vec<u32> = Vec::new();
-        for i in indices {
+        let mut filtered = std::mem::take(&mut self.scratch_filtered);
+        for step in 0..len {
+            let i = if top_down { step } else { len - 1 - step };
             let node = &nodes[i];
-            // Lock node once to get port IDs in current order, filtered by side.
-            // Reuse buffer — no per-node allocation.
+            let flat = snap.node_flat_index(node);
             filtered.clear();
-            {
+            if snap.node_ports_immutable_order(flat) {
+                for &pid in snap.node_ports(flat) {
+                    if snap.port_side_of(pid) == side {
+                        filtered.push(pid);
+                    }
+                }
+            } else {
                 let node_guard = node.lock();
                 for p in node_guard.ports() {
                     let pid = snap.port_id(p);
@@ -646,23 +646,13 @@ impl CrossingsCounter {
                         filtered.push(pid);
                     }
                 }
-                // Apply reversal matching get_ports logic
-                match side {
-                    PortSide::East => {
-                        if !top_down {
-                            filtered.reverse();
-                        }
-                    }
-                    _ => {
-                        if top_down {
-                            filtered.reverse();
-                        }
-                    }
-                }
+            }
+            if need_reverse && filtered.len() > 1 {
+                filtered.reverse();
             }
 
             if get_cardinalities {
-                let nid = snap.node_id(node) as usize;
+                let nid = snap.node_graph_id_of(flat) as usize;
                 if nid < self.node_cardinalities.len() {
                     self.node_cardinalities[nid] = filtered.len() as i32;
                 }
@@ -678,6 +668,7 @@ impl CrossingsCounter {
             }
             port_ids.extend_from_slice(&filtered);
         }
+        self.scratch_filtered = filtered;
     }
 
     fn init_positions_for_north_south_counting(&mut self, nodes: &[LNodeRef]) -> Vec<LPortRef> {

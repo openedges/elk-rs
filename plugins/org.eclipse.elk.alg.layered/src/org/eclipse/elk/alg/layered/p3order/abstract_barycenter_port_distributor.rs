@@ -44,6 +44,7 @@ pub struct AbstractBarycenterPortDistributor {
     north_ids: Vec<u32>,
     in_layer_port_ids: Vec<u32>,
     port_id_buf: Vec<u32>,
+    sort_port_ids_buf: Vec<u32>,
     pub(crate) snapshot: Option<Arc<CrossMinSnapshot>>,
     pub(crate) arena_sync: Option<Arc<ArenaSync>>,
 }
@@ -67,6 +68,7 @@ impl AbstractBarycenterPortDistributor {
             north_ids: Vec::new(),
             in_layer_port_ids: Vec::new(),
             port_id_buf: Vec::new(),
+            sort_port_ids_buf: Vec::new(),
             snapshot: None,
             arena_sync: None,
         }
@@ -116,27 +118,34 @@ impl AbstractBarycenterPortDistributor {
         rank_sum: f64,
         port_type: PortType,
     ) -> f64 {
-        // Snapshot fast path: 1 node lock for current port ordering, 0 port locks.
-        // Collect port IDs as u32 (no Arc clone) — port side/edge data from CSR snapshot.
+        // Snapshot fast path: 0 locks when node port order is immutable, else 1 node lock.
         let snap = self.snapshot.clone();
         if let Some(snap) = &snap {
-            self.port_id_buf.clear();
-            {
-                let node_guard = node.lock();
-                for port in node_guard.ports() {
-                    self.port_id_buf.push(snap.port_id(port));
+            let flat = snap.node_flat_index(node);
+            let use_snap_slice = snap.node_ports_immutable_order(flat);
+            let mut taken_buf = None;
+            let pids: &[u32] = if use_snap_slice {
+                snap.node_ports(flat)
+            } else {
+                self.port_id_buf.clear();
+                {
+                    let node_guard = node.lock();
+                    for port in node_guard.ports() {
+                        self.port_id_buf.push(snap.port_id(port));
+                    }
                 }
-            }
+                taken_buf = Some(std::mem::take(&mut self.port_id_buf));
+                taken_buf.as_deref().unwrap()
+            };
             // Pre-ensure capacity for all ports in this node
-            if let Some(&max_pid) = self.port_id_buf.iter().max() {
+            if let Some(&max_pid) = pids.iter().max() {
                 self.ensure_port_capacity(max_pid as usize);
             }
-            let pids = std::mem::take(&mut self.port_id_buf);
             let result = match port_type {
                 PortType::Input => {
                     let mut input_count = 0usize;
                     let mut north_input_count = 0usize;
-                    for &pid in &pids {
+                    for &pid in pids {
                         if !snap.port_predecessors(pid).is_empty() {
                             input_count += 1;
                             if snap.port_side_of(pid) == PortSide::North {
@@ -150,7 +159,7 @@ impl AbstractBarycenterPortDistributor {
                         let incr = 1.0 / (input_count as f64 + 1.0);
                         let mut north_pos = rank_sum + (north_input_count as f64) * incr;
                         let mut rest_pos = rank_sum + 1.0 - incr;
-                        for &pid in &pids {
+                        for &pid in pids {
                             if snap.port_predecessors(pid).is_empty() {
                                 continue;
                             }
@@ -167,7 +176,7 @@ impl AbstractBarycenterPortDistributor {
                 }
                 PortType::Output => {
                     let mut output_count = 0usize;
-                    for &pid in &pids {
+                    for &pid in pids {
                         if !snap.port_successors(pid).is_empty() {
                             output_count += 1;
                         }
@@ -177,7 +186,7 @@ impl AbstractBarycenterPortDistributor {
                     } else {
                         let incr = 1.0 / (output_count as f64 + 1.0);
                         let mut pos = rank_sum + incr;
-                        for &pid in &pids {
+                        for &pid in pids {
                             if snap.port_successors(pid).is_empty() {
                                 continue;
                             }
@@ -189,7 +198,9 @@ impl AbstractBarycenterPortDistributor {
                 }
                 _ => 1.0,
             };
-            self.port_id_buf = pids;
+            if let Some(buf) = taken_buf {
+                self.port_id_buf = buf;
+            }
             return result;
         }
 
@@ -277,25 +288,33 @@ impl AbstractBarycenterPortDistributor {
         rank_sum: f64,
         port_type: PortType,
     ) -> f64 {
-        // Snapshot fast path: collect port IDs as u32 (no Arc clone).
+        // Snapshot fast path: 0 locks when node port order is immutable, else 1 node lock.
         let snap = self.snapshot.clone();
         if let Some(snap) = &snap {
-            self.port_id_buf.clear();
-            {
-                let node_guard = node.lock();
-                for port in node_guard.ports() {
-                    self.port_id_buf.push(snap.port_id(port));
+            let flat = snap.node_flat_index(node);
+            let use_snap_slice = snap.node_ports_immutable_order(flat);
+            let mut taken_buf = None;
+            let pids: &[u32] = if use_snap_slice {
+                snap.node_ports(flat)
+            } else {
+                self.port_id_buf.clear();
+                {
+                    let node_guard = node.lock();
+                    for port in node_guard.ports() {
+                        self.port_id_buf.push(snap.port_id(port));
+                    }
                 }
-            }
-            if let Some(&max_pid) = self.port_id_buf.iter().max() {
+                taken_buf = Some(std::mem::take(&mut self.port_id_buf));
+                taken_buf.as_deref().unwrap()
+            };
+            if let Some(&max_pid) = pids.iter().max() {
                 self.ensure_port_capacity(max_pid as usize);
             }
-            let pids = std::mem::take(&mut self.port_id_buf);
             let result = match port_type {
                 PortType::Input => {
                     let mut input_count = 0usize;
                     let mut north_input_count = 0usize;
-                    for &pid in &pids {
+                    for &pid in pids {
                         if !snap.port_predecessors(pid).is_empty() {
                             input_count += 1;
                             if snap.port_side_of(pid) == PortSide::North {
@@ -308,7 +327,7 @@ impl AbstractBarycenterPortDistributor {
                     } else {
                         let mut north_pos = rank_sum + north_input_count as f64;
                         let mut rest_pos = rank_sum + input_count as f64;
-                        for &pid in &pids {
+                        for &pid in pids {
                             if snap.port_predecessors(pid).is_empty() {
                                 continue;
                             }
@@ -325,7 +344,7 @@ impl AbstractBarycenterPortDistributor {
                 }
                 PortType::Output => {
                     let mut pos = 0.0;
-                    for &pid in &pids {
+                    for &pid in pids {
                         if snap.port_successors(pid).is_empty() {
                             continue;
                         }
@@ -336,7 +355,9 @@ impl AbstractBarycenterPortDistributor {
                 }
                 _ => 0.0,
             };
-            self.port_id_buf = pids;
+            if let Some(buf) = taken_buf {
+                self.port_id_buf = buf;
+            }
             return result;
         }
 
@@ -481,29 +502,57 @@ impl AbstractBarycenterPortDistributor {
     ) {
         let timing = ElkTrace::global().crossmin_timing;
         let flat = snap.node_flat_index(node);
-        let node_id = snap.node_graph_id_of(flat) as i32;
 
-        // PORT_CONSTRAINTS — arena path avoids lock
-        let constraints = if let Some(ref sync) = self.arena_sync {
-            if let Some(nid) = sync.node_id(node) {
-                sync.arena().node_properties(nid)
-                    .get_property(LayeredOptions::PORT_CONSTRAINTS)
-                    .unwrap_or(PortConstraints::Undefined)
-            } else {
-                node.lock().get_property(LayeredOptions::PORT_CONSTRAINTS)
-                    .unwrap_or(PortConstraints::Undefined)
-            }
-        } else {
-            node.lock().get_property(LayeredOptions::PORT_CONSTRAINTS)
+        // Fast-path: fixed port order or <= 1 port per side (already sorted by PortSide)
+        // cannot change port ordering during distribution.
+        // Compound parent nodes (`node_has_nested_graph`) can have PORT_CONSTRAINTS promoted
+        // to FixedOrder mid-sweep by `set_port_order_on_parent_graph`, so read live property.
+        let is_fixed_order = if snap.node_has_nested_graph(flat) {
+            node.lock()
+                .get_property(LayeredOptions::PORT_CONSTRAINTS)
                 .unwrap_or(PortConstraints::Undefined)
+                .is_order_fixed()
+        } else {
+            snap.node_ports_fixed_order(flat)
         };
+        if !timing && (is_fixed_order || snap.node_ports_immutable_order(flat)) {
+            return;
+        }
 
+        let node_id = snap.node_graph_id_of(flat) as i32;
         let port_ids = snap.node_ports(flat);
         if timing {
+            let constraints = if snap.node_has_nested_graph(flat) {
+                node.lock()
+                    .get_property(LayeredOptions::PORT_CONSTRAINTS)
+                    .unwrap_or(PortConstraints::Undefined)
+            } else if let Some(ref sync) = self.arena_sync {
+                if let Some(nid) = sync.node_id(node) {
+                    sync.arena()
+                        .node_properties(nid)
+                        .get_property(LayeredOptions::PORT_CONSTRAINTS)
+                        .unwrap_or(PortConstraints::Undefined)
+                } else {
+                    node.lock()
+                        .get_property(LayeredOptions::PORT_CONSTRAINTS)
+                        .unwrap_or(PortConstraints::Undefined)
+                }
+            } else {
+                node.lock()
+                    .get_property(LayeredOptions::PORT_CONSTRAINTS)
+                    .unwrap_or(PortConstraints::Undefined)
+            };
             eprintln!(
                 "crossmin: distribute_ports begin node={} side={:?} layer={} ports={} constraints={:?}",
                 node_id, side, layer_index, port_ids.len(), constraints
             );
+            if constraints.is_order_fixed() {
+                eprintln!(
+                    "crossmin: distribute_ports node={} fixed-order skip",
+                    node_id
+                );
+                return;
+            }
         }
 
         // Partition port IDs by side using CSR (zero Arc clones)
@@ -512,14 +561,15 @@ impl AbstractBarycenterPortDistributor {
         self.north_ids.clear();
         for &pid in port_ids {
             let s = snap.port_side_of(pid);
-            if s == side { self.side_ids.push(pid); }
-            if s == PortSide::South { self.south_ids.push(pid); }
-            if s == PortSide::North { self.north_ids.push(pid); }
-        }
-
-        if constraints.is_order_fixed() {
-            if timing { eprintln!("crossmin: distribute_ports node={} fixed-order skip", node_id); }
-            return;
+            if s == side {
+                self.side_ids.push(pid);
+            }
+            if s == PortSide::South {
+                self.south_ids.push(pid);
+            }
+            if s == PortSide::North {
+                self.north_ids.push(pid);
+            }
         }
 
         if timing {
@@ -541,8 +591,10 @@ impl AbstractBarycenterPortDistributor {
         self.distribute_ports_for_iter_snap(snap, node, &buf, node_id, layer_index, layer_size);
         self.north_ids = buf;
 
-        self.sort_ports(node);
-        if timing { eprintln!("crossmin: distribute_ports end node={}", node_id); }
+        self.sort_ports_snap(snap, node);
+        if timing {
+            eprintln!("crossmin: distribute_ports end node={}", node_id);
+        }
     }
 
     /// CSR-based port iteration + in-layer collection — uses u32 port IDs, zero Arc clones.
@@ -1344,13 +1396,13 @@ impl AbstractBarycenterPortDistributor {
         }
     }
 
-    /// CSR-based port sort — sorts u32 port IDs by (side, barycenter), zero HashMap lookups.
+    /// CSR-based port sort — reads current port order under a single node lock (preserving
+    /// Java's in-place stable tie-breaking across sweeps), zero port locks, zero allocs.
     fn sort_ports_snap(&mut self, snap: &CrossMinSnapshot, node: &LNodeRef) {
         let flat = snap.node_flat_index(node);
-        let mut port_ids: Vec<u32> = snap.node_ports(flat).to_vec();
+        let mut port_ids = std::mem::take(&mut self.sort_port_ids_buf);
         let port_barycenter = &self.port_barycenter;
-        // Stable sort: equal elements preserve original order (no index tie-break needed)
-        port_ids.sort_by(|&a, &b| {
+        let cmp_ports = |a: u32, b: u32| -> Ordering {
             let side_a = snap.port_side_of(a);
             let side_b = snap.port_side_of(b);
             if side_a != side_b {
@@ -1367,16 +1419,41 @@ impl AbstractBarycenterPortDistributor {
             } else {
                 bary_a.partial_cmp(&bary_b).unwrap_or(Ordering::Equal)
             }
-        });
-        // Map sorted port IDs back to LPortRef (one Arc clone per port)
-        let ports: Vec<LPortRef> = port_ids.iter()
-            .filter_map(|&pid| snap.port_ref_opt(pid).cloned())
-            .collect();
+        };
+
         {
             let mut node_guard = node.lock();
-            *node_guard.ports_mut() = ports;
-            node_guard.cache_port_sides();
+            let current_ports = node_guard.ports();
+            if current_ports.len() <= 1 {
+                if !node_guard.are_port_sides_cached() {
+                    node_guard.cache_port_sides();
+                }
+                self.sort_port_ids_buf = port_ids;
+                return;
+            }
+            port_ids.clear();
+            for p in current_ports {
+                port_ids.push(snap.port_id(p));
+            }
+            let already_sorted = port_ids
+                .windows(2)
+                .all(|w| cmp_ports(w[0], w[1]) != Ordering::Greater);
+            if !already_sorted {
+                // Stable sort preserves current port order on equal (side, barycenter) ties.
+                port_ids.sort_by(|&a, &b| cmp_ports(a, b));
+                let ports_mut = node_guard.ports_mut();
+                ports_mut.clear();
+                for &pid in &port_ids {
+                    if let Some(p) = snap.port_ref_opt(pid) {
+                        ports_mut.push(p.clone());
+                    }
+                }
+            }
+            if !node_guard.are_port_sides_cached() || !snap.node_ports_sorted_by_side(flat) {
+                node_guard.cache_port_sides();
+            }
         }
+        self.sort_port_ids_buf = port_ids;
     }
 
     fn layer_size(&self, node: &LNodeRef) -> usize {

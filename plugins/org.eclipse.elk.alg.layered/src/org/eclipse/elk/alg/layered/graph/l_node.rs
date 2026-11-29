@@ -368,6 +368,10 @@ impl LNode {
         }
     }
 
+    pub fn are_port_sides_cached(&self) -> bool {
+        self.port_sides_cached
+    }
+
     pub fn cache_port_sides(&mut self) {
         self.port_sides_cached = true;
         self.find_port_indices();

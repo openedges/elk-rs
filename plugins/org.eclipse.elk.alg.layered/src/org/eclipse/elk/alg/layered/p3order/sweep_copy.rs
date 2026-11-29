@@ -81,7 +81,10 @@ impl SweepCopy {
             inner.truncate(layer.len());
             for (j, node) in layer.iter().enumerate() {
                 inner[j].clear();
-                {
+                let flat = self.node_order[i][j];
+                if snapshot.node_ports_immutable_order(flat) {
+                    inner[j].extend_from_slice(snapshot.node_ports(flat));
+                } else {
                     let node_guard = node.lock();
                     inner[j].extend(node_guard.ports().iter().map(|p| snapshot.port_id(p)));
                 }

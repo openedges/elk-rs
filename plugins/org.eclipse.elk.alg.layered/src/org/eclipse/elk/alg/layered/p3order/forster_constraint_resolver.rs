@@ -89,6 +89,16 @@ impl ForsterConstraintResolver {
     }
 
     pub fn process_constraints(&mut self, nodes: &mut Vec<LNodeRef>) {
+        // Fast-path: when graph has neither layout units nor in-layer successor constraints,
+        // no constraint edges can exist, so node order and barycenters are invariant.
+        if self.layout_units.is_empty()
+            && self
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| !s.has_any_in_layer_constraints())
+        {
+            return;
+        }
         if self.constraints_between_non_dummies {
             self.process_constraints_internal(nodes, true);
             for node in nodes.iter() {
@@ -122,7 +132,10 @@ impl ForsterConstraintResolver {
             );
         }
 
-        self.build_constraints_graph(&groups, only_between_normal_nodes);
+        let has_any_edges = self.build_constraints_graph(&groups, only_between_normal_nodes);
+        if !has_any_edges {
+            return;
+        }
 
         while let Some((first, second)) = self.find_violated_constraint(&groups) {
             if trace {
@@ -164,7 +177,7 @@ impl ForsterConstraintResolver {
         &mut self,
         groups: &[ConstraintGroupId],
         only_between_normal_nodes: bool,
-    ) {
+    ) -> bool {
         let trace = ElkTrace::global().forster_groups
             && groups
                 .iter()
@@ -178,6 +191,12 @@ impl ForsterConstraintResolver {
             }
         }
 
+        let mut has_any_edges = false;
+        let check_successors = self
+            .snapshot
+            .as_ref()
+            .is_none_or(|s| s.has_any_in_layer_constraints());
+        let check_layout_units = !only_between_normal_nodes && !self.layout_units.is_empty();
         let mut last_non_dummy_node: Option<LNodeRef> = None;
         for group_id in groups.iter().copied() {
             let node = match self.group(group_id).map(|group| group.single_node().clone()) {
@@ -191,38 +210,41 @@ impl ForsterConstraintResolver {
                 }
             }
 
-            let successors = if let Some(ref sync) = self.arena_sync {
-                if let Some(nid) = sync.node_id(&node) {
-                    sync.arena().node_properties(nid)
-                        .get_property(InternalProperties::IN_LAYER_SUCCESSOR_CONSTRAINTS).map(|nodes| nodes.iter().filter_map(std::sync::Weak::upgrade).collect::<Vec<_>>())
-                        .unwrap_or_default()
+            if check_successors {
+                let successors = if let Some(ref sync) = self.arena_sync {
+                    if let Some(nid) = sync.node_id(&node) {
+                        sync.arena().node_properties(nid)
+                            .get_property(InternalProperties::IN_LAYER_SUCCESSOR_CONSTRAINTS).map(|nodes| nodes.iter().filter_map(std::sync::Weak::upgrade).collect::<Vec<_>>())
+                            .unwrap_or_default()
+                    } else {
+                        node.lock()
+                            .get_property(InternalProperties::IN_LAYER_SUCCESSOR_CONSTRAINTS).map(|nodes| nodes.iter().filter_map(std::sync::Weak::upgrade).collect::<Vec<_>>())
+                            .unwrap_or_default()
+                    }
                 } else {
                     node.lock()
                         .get_property(InternalProperties::IN_LAYER_SUCCESSOR_CONSTRAINTS).map(|nodes| nodes.iter().filter_map(std::sync::Weak::upgrade).collect::<Vec<_>>())
                         .unwrap_or_default()
-                }
-            } else {
-                node.lock()
-                    .get_property(InternalProperties::IN_LAYER_SUCCESSOR_CONSTRAINTS).map(|nodes| nodes.iter().filter_map(std::sync::Weak::upgrade).collect::<Vec<_>>())
-                    .unwrap_or_default()
-            };
-            for successor in successors {
-                if only_between_normal_nodes {
-                    let successor_type = self.snap_node_type(&successor);
-                    if successor_type != NodeType::Normal {
-                        continue;
+                };
+                for successor in successors {
+                    if only_between_normal_nodes {
+                        let successor_type = self.snap_node_type(&successor);
+                        if successor_type != NodeType::Normal {
+                            continue;
+                        }
                     }
-                }
-                let successor_group = self.group_of(&successor);
-                if let Some(group) = self.group_mut(group_id) {
-                    group.outgoing_constraints_mut().push(successor_group);
-                }
-                if let Some(successor_group_data) = self.group_mut(successor_group) {
-                    successor_group_data.incoming_constraints_count += 1;
+                    let successor_group = self.group_of(&successor);
+                    if let Some(group) = self.group_mut(group_id) {
+                        group.outgoing_constraints_mut().push(successor_group);
+                    }
+                    if let Some(successor_group_data) = self.group_mut(successor_group) {
+                        successor_group_data.incoming_constraints_count += 1;
+                    }
+                    has_any_edges = true;
                 }
             }
 
-            if !only_between_normal_nodes {
+            if check_layout_units {
                 let node_type = self.snap_node_type(&node);
                 if node_type == NodeType::Normal {
                     if let Some(last_node) = last_non_dummy_node.clone() {
@@ -248,6 +270,7 @@ impl ForsterConstraintResolver {
                                 if let Some(current_group_data) = self.group_mut(current_group) {
                                     current_group_data.incoming_constraints_count += 1;
                                 }
+                                has_any_edges = true;
                             }
                         }
                     }
@@ -278,6 +301,8 @@ impl ForsterConstraintResolver {
                 );
             }
         }
+
+        has_any_edges
     }
 
     fn find_violated_constraint(

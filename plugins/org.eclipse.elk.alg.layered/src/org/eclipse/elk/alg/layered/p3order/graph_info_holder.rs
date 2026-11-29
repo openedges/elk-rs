@@ -760,6 +760,13 @@ impl BarycenterPortDistributor for SharedNodeRelativePortDistributor {
         }
     }
 
+    fn set_arena_sync(&mut self, sync: Arc<ArenaSync>) {
+        {
+            let mut distributor = self.inner.lock();
+            BarycenterPortDistributor::set_arena_sync(&mut *distributor, sync);
+        }
+    }
+
     fn calculate_port_ranks(
         &mut self,
         layer: &[LNodeRef],
@@ -851,6 +858,13 @@ impl BarycenterPortDistributor for SharedLayerTotalPortDistributor {
         {
             let mut distributor = self.inner.lock();
             BarycenterPortDistributor::set_snapshot(&mut *distributor, snapshot);
+        }
+    }
+
+    fn set_arena_sync(&mut self, sync: Arc<ArenaSync>) {
+        {
+            let mut distributor = self.inner.lock();
+            BarycenterPortDistributor::set_arena_sync(&mut *distributor, sync);
         }
     }
 

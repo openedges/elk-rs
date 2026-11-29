@@ -21,23 +21,19 @@ pub struct HyperEdgeSegmentDependency {
 }
 
 impl HyperEdgeSegmentDependency {
-    fn new(dependency_type: DependencyType, weight: i32) -> HyperEdgeSegmentDependencyRef {
-        Rc::new(RefCell::new(HyperEdgeSegmentDependency {
-            dependency_type,
-            source: None,
-            target: None,
-            weight,
-        }))
-    }
-
     pub fn create_and_add_regular(
         source: &HyperEdgeSegmentRef,
         target: &HyperEdgeSegmentRef,
         weight: i32,
     ) -> HyperEdgeSegmentDependencyRef {
-        let dep = HyperEdgeSegmentDependency::new(DependencyType::Regular, weight);
-        HyperEdgeSegmentDependency::set_source(&dep, Some(source.clone()));
-        HyperEdgeSegmentDependency::set_target(&dep, Some(target.clone()));
+        let dep = Rc::new(RefCell::new(HyperEdgeSegmentDependency {
+            dependency_type: DependencyType::Regular,
+            source: Some(Rc::downgrade(source)),
+            target: Some(Rc::downgrade(target)),
+            weight,
+        }));
+        source.borrow_mut().add_outgoing_dependency(dep.clone());
+        target.borrow_mut().add_incoming_dependency(dep.clone());
         dep
     }
 
@@ -45,10 +41,14 @@ impl HyperEdgeSegmentDependency {
         source: &HyperEdgeSegmentRef,
         target: &HyperEdgeSegmentRef,
     ) -> HyperEdgeSegmentDependencyRef {
-        let dep =
-            HyperEdgeSegmentDependency::new(DependencyType::Critical, CRITICAL_DEPENDENCY_WEIGHT);
-        HyperEdgeSegmentDependency::set_source(&dep, Some(source.clone()));
-        HyperEdgeSegmentDependency::set_target(&dep, Some(target.clone()));
+        let dep = Rc::new(RefCell::new(HyperEdgeSegmentDependency {
+            dependency_type: DependencyType::Critical,
+            source: Some(Rc::downgrade(source)),
+            target: Some(Rc::downgrade(target)),
+            weight: CRITICAL_DEPENDENCY_WEIGHT,
+        }));
+        source.borrow_mut().add_outgoing_dependency(dep.clone());
+        target.borrow_mut().add_incoming_dependency(dep.clone());
         dep
     }
 
@@ -109,37 +109,5 @@ impl HyperEdgeSegmentDependency {
 
     pub fn weight(&self) -> i32 {
         self.weight
-    }
-
-    fn set_source(dep: &HyperEdgeSegmentDependencyRef, new_source: Option<HyperEdgeSegmentRef>) {
-        let old_source = dep.borrow().source();
-        if let Some(old_source) = old_source {
-            old_source.borrow_mut().remove_outgoing_dependency(dep);
-        }
-
-        {
-            let mut dep_guard = dep.borrow_mut();
-            dep_guard.source = new_source.as_ref().map(Rc::downgrade);
-        }
-
-        if let Some(new_source) = new_source {
-            new_source.borrow_mut().add_outgoing_dependency(dep.clone());
-        }
-    }
-
-    fn set_target(dep: &HyperEdgeSegmentDependencyRef, new_target: Option<HyperEdgeSegmentRef>) {
-        let old_target = dep.borrow().target();
-        if let Some(old_target) = old_target {
-            old_target.borrow_mut().remove_incoming_dependency(dep);
-        }
-
-        {
-            let mut dep_guard = dep.borrow_mut();
-            dep_guard.target = new_target.as_ref().map(Rc::downgrade);
-        }
-
-        if let Some(new_target) = new_target {
-            new_target.borrow_mut().add_incoming_dependency(dep.clone());
-        }
     }
 }

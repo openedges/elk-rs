@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::org::eclipse::elk::alg::layered::graph::LNodeRef;
+use crate::org::eclipse::elk::alg::layered::graph::{ArenaSync, LNodeRef};
 use crate::org::eclipse::elk::alg::layered::options::PortType;
 use crate::org::eclipse::elk::alg::layered::p3order::abstract_barycenter_port_distributor::AbstractBarycenterPortDistributor;
 use crate::org::eclipse::elk::alg::layered::p3order::counting::IInitializable;
@@ -12,6 +12,7 @@ pub trait BarycenterPortDistributor: IInitializable + Send {
     fn calculate_port_ranks(&mut self, layer: &[LNodeRef], port_type: PortType);
     fn port_ranks(&self) -> Vec<f64>;
     fn set_snapshot(&mut self, _snapshot: Arc<CrossMinSnapshot>) {}
+    fn set_arena_sync(&mut self, _sync: Arc<ArenaSync>) {}
 }
 
 impl BarycenterPortDistributor for AbstractBarycenterPortDistributor {
@@ -25,6 +26,10 @@ impl BarycenterPortDistributor for AbstractBarycenterPortDistributor {
 
     fn set_snapshot(&mut self, snapshot: Arc<CrossMinSnapshot>) {
         self.snapshot = Some(snapshot);
+    }
+
+    fn set_arena_sync(&mut self, sync: Arc<ArenaSync>) {
+        self.arena_sync = Some(sync);
     }
 }
 
@@ -40,6 +45,10 @@ impl BarycenterPortDistributor for NodeRelativePortDistributor {
     fn set_snapshot(&mut self, snapshot: Arc<CrossMinSnapshot>) {
         self.inner.snapshot = Some(snapshot);
     }
+
+    fn set_arena_sync(&mut self, sync: Arc<ArenaSync>) {
+        self.inner.arena_sync = Some(sync);
+    }
 }
 
 impl BarycenterPortDistributor for LayerTotalPortDistributor {
@@ -53,5 +62,9 @@ impl BarycenterPortDistributor for LayerTotalPortDistributor {
 
     fn set_snapshot(&mut self, snapshot: Arc<CrossMinSnapshot>) {
         self.inner.snapshot = Some(snapshot);
+    }
+
+    fn set_arena_sync(&mut self, sync: Arc<ArenaSync>) {
+        self.inner.arena_sync = Some(sync);
     }
 }
