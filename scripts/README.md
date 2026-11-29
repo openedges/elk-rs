@@ -1,11 +1,10 @@
 Scripts overview:
 
-Current package version: elk-rs **0.12.2**, based on Java ELK **0.12.0**.
-The release tag is `v0.12.2` on the existing `releases/0.12.0` line.
-See [release validation](../tests/release_0_12_2.md) and [version policy](../VERSIONING.md).
-See [the full phase-trace report](../tests/phase_trace_audit.md) for current
-model/trace results; [the upgrade report](../tests/upgrade_0_12_0.md) preserves
-the earlier release measurements.
+Current package version: elk-rs **0.12.3**, porting Java ELK **0.12.2** (including **0.12.1**) and elkjs **0.12.2**.
+See [0.12.3 / ELK 0.12.2 port validation](../tests/upgrade_0_12_2.md), [0.12.2 release validation](../tests/release_0_12_2.md), and [version policy](../VERSIONING.md).
+See [the full phase-trace report](../tests/phase_trace_audit.md) for the
+corrected-reference trace contract; [the 0.12.0 upgrade report](../tests/upgrade_0_12_0.md)
+preserves earlier release measurements.
 
 Comparator and corpus-accounting regression tests:
 - `python3 -B -m unittest discover -s scripts/tests -p 'test_*.py'`

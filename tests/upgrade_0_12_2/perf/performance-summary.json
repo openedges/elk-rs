@@ -1,0 +1,838 @@
+{
+  "rust_native": {
+    "scenarios": {
+      "crossmin_layer_sweep": {
+        "stable_ms": 3.399829,
+        "current_ms": 2.655983,
+        "delta_pct": -21.878923910584916,
+        "stable_rounds": [
+          3.399829,
+          4.536437,
+          3.259904
+        ],
+        "current_rounds": [
+          2.509167,
+          2.655983,
+          2.688842
+        ]
+      },
+      "crossmin_none": {
+        "stable_ms": 1.678521,
+        "current_ms": 1.630558,
+        "delta_pct": -2.8574560580415724,
+        "stable_rounds": [
+          1.678521,
+          1.672221,
+          1.715725
+        ],
+        "current_rounds": [
+          1.574437,
+          1.630558,
+          1.753954
+        ]
+      },
+      "force_large": {
+        "stable_ms": 14.297062,
+        "current_ms": 11.349592,
+        "delta_pct": -20.61591395490906,
+        "stable_rounds": [
+          21.464554,
+          14.136925,
+          14.297062
+        ],
+        "current_rounds": [
+          11.346229,
+          11.349592,
+          12.064783
+        ]
+      },
+      "force_medium": {
+        "stable_ms": 3.446379,
+        "current_ms": 2.745188,
+        "delta_pct": -20.345730983156514,
+        "stable_rounds": [
+          7.218033,
+          3.250054,
+          3.446379
+        ],
+        "current_rounds": [
+          2.745188,
+          2.664067,
+          2.836621
+        ]
+      },
+      "force_xlarge": {
+        "stable_ms": 159.646938,
+        "current_ms": 130.34225,
+        "delta_pct": -18.355934894285287,
+        "stable_rounds": [
+          159.646938,
+          156.85545,
+          167.268308
+        ],
+        "current_rounds": [
+          128.052263,
+          137.010117,
+          130.34225
+        ]
+      },
+      "hierarchy_flat": {
+        "stable_ms": 1.588508,
+        "current_ms": 1.354129,
+        "delta_pct": -14.754662866035307,
+        "stable_rounds": [
+          1.527175,
+          2.174029,
+          1.588508
+        ],
+        "current_rounds": [
+          1.331671,
+          1.354129,
+          1.4134
+        ]
+      },
+      "hierarchy_nested": {
+        "stable_ms": 0.830325,
+        "current_ms": 0.733229,
+        "delta_pct": -11.693734381115824,
+        "stable_rounds": [
+          0.830325,
+          0.926638,
+          0.778596
+        ],
+        "current_rounds": [
+          0.733229,
+          0.743188,
+          0.720721
+        ]
+      },
+      "layered_large": {
+        "stable_ms": 15.811171,
+        "current_ms": 13.187579,
+        "delta_pct": -16.593280788627233,
+        "stable_rounds": [
+          15.538996,
+          15.811171,
+          18.875283
+        ],
+        "current_rounds": [
+          15.227925,
+          12.704217,
+          13.187579
+        ]
+      },
+      "layered_medium": {
+        "stable_ms": 3.032533,
+        "current_ms": 2.577904,
+        "delta_pct": -14.991724739681308,
+        "stable_rounds": [
+          3.032533,
+          3.053071,
+          3.025983
+        ],
+        "current_rounds": [
+          2.687842,
+          2.49685,
+          2.577904
+        ]
+      },
+      "layered_small": {
+        "stable_ms": 0.348792,
+        "current_ms": 0.326246,
+        "delta_pct": -6.464024404229458,
+        "stable_rounds": [
+          0.359187,
+          0.348792,
+          0.347192
+        ],
+        "current_rounds": [
+          0.326246,
+          0.323725,
+          0.326887
+        ]
+      },
+      "layered_xlarge": {
+        "stable_ms": 326.09155,
+        "current_ms": 242.046671,
+        "delta_pct": -25.773399832041026,
+        "stable_rounds": [
+          425.281196,
+          299.479475,
+          326.09155
+        ],
+        "current_rounds": [
+          244.5238,
+          242.046671,
+          241.833583
+        ]
+      },
+      "mrtree_large": {
+        "stable_ms": 0.873371,
+        "current_ms": 0.822371,
+        "delta_pct": -5.839442802657753,
+        "stable_rounds": [
+          0.841946,
+          0.873371,
+          0.888067
+        ],
+        "current_rounds": [
+          0.878983,
+          0.819171,
+          0.822371
+        ]
+      },
+      "mrtree_medium": {
+        "stable_ms": 0.379208,
+        "current_ms": 0.207388,
+        "delta_pct": -45.310225522668304,
+        "stable_rounds": [
+          0.535833,
+          0.208658,
+          0.379208
+        ],
+        "current_rounds": [
+          0.217638,
+          0.207388,
+          0.205313
+        ]
+      },
+      "mrtree_xlarge": {
+        "stable_ms": 5.187667,
+        "current_ms": 4.969508,
+        "delta_pct": -4.205339317269208,
+        "stable_rounds": [
+          5.100008,
+          5.187667,
+          5.284013
+        ],
+        "current_rounds": [
+          5.113004,
+          4.969508,
+          4.661604
+        ]
+      },
+      "radial_large": {
+        "stable_ms": 3.334167,
+        "current_ms": 3.278267,
+        "delta_pct": -1.676580687170134,
+        "stable_rounds": [
+          3.334167,
+          3.311954,
+          3.408917
+        ],
+        "current_rounds": [
+          3.4483,
+          3.233508,
+          3.278267
+        ]
+      },
+      "radial_medium": {
+        "stable_ms": 1.519475,
+        "current_ms": 1.509546,
+        "delta_pct": -0.6534493821879173,
+        "stable_rounds": [
+          1.489133,
+          1.519475,
+          1.55435
+        ],
+        "current_rounds": [
+          1.521742,
+          1.509546,
+          1.491863
+        ]
+      },
+      "radial_xlarge": {
+        "stable_ms": 14.295533,
+        "current_ms": 14.008188,
+        "delta_pct": -2.0100334838861915,
+        "stable_rounds": [
+          13.9582,
+          14.295533,
+          15.030375
+        ],
+        "current_rounds": [
+          13.998808,
+          14.114896,
+          14.008188
+        ]
+      },
+      "rectpacking_large": {
+        "stable_ms": 0.698404,
+        "current_ms": 0.661112,
+        "delta_pct": -5.3396028659629655,
+        "stable_rounds": [
+          0.660142,
+          0.698404,
+          0.725971
+        ],
+        "current_rounds": [
+          0.644587,
+          0.661112,
+          0.682612
+        ]
+      },
+      "rectpacking_medium": {
+        "stable_ms": 0.167292,
+        "current_ms": 0.162908,
+        "delta_pct": -2.620567630251297,
+        "stable_rounds": [
+          0.160887,
+          0.167292,
+          0.174308
+        ],
+        "current_rounds": [
+          0.159483,
+          0.162908,
+          0.164975
+        ]
+      },
+      "rectpacking_xlarge": {
+        "stable_ms": 4.664388,
+        "current_ms": 4.333746,
+        "delta_pct": -7.088646999349113,
+        "stable_rounds": [
+          4.426617,
+          4.705533,
+          4.664388
+        ],
+        "current_rounds": [
+          4.311825,
+          4.403933,
+          4.333746
+        ]
+      },
+      "routing_orthogonal": {
+        "stable_ms": 3.1605,
+        "current_ms": 2.600333,
+        "delta_pct": -17.723999367188732,
+        "stable_rounds": [
+          3.142529,
+          3.3043,
+          3.1605
+        ],
+        "current_rounds": [
+          2.53725,
+          2.651638,
+          2.600333
+        ]
+      },
+      "routing_polyline": {
+        "stable_ms": 2.992058,
+        "current_ms": 2.294817,
+        "delta_pct": -23.303057627893576,
+        "stable_rounds": [
+          2.744692,
+          3.003887,
+          2.992058
+        ],
+        "current_rounds": [
+          2.267196,
+          2.343633,
+          2.294817
+        ]
+      },
+      "routing_splines": {
+        "stable_ms": 3.726567,
+        "current_ms": 3.238612,
+        "delta_pct": -13.093954838327079,
+        "stable_rounds": [
+          3.644454,
+          3.726567,
+          3.971508
+        ],
+        "current_rounds": [
+          3.128296,
+          3.238612,
+          3.273904
+        ]
+      },
+      "stress_large": {
+        "stable_ms": 17.844483,
+        "current_ms": 12.914438,
+        "delta_pct": -27.627838811581146,
+        "stable_rounds": [
+          17.844483,
+          17.122763,
+          18.694933
+        ],
+        "current_rounds": [
+          14.550771,
+          12.914438,
+          12.874263
+        ]
+      },
+      "stress_medium": {
+        "stable_ms": 4.50475,
+        "current_ms": 3.165783,
+        "delta_pct": -29.723447472112767,
+        "stable_rounds": [
+          4.50475,
+          3.998887,
+          4.966308
+        ],
+        "current_rounds": [
+          4.662196,
+          3.165783,
+          3.143933
+        ]
+      },
+      "stress_xlarge": {
+        "stable_ms": 198.937171,
+        "current_ms": 146.627083,
+        "delta_pct": -26.29477826444009,
+        "stable_rounds": [
+          198.937171,
+          204.750783,
+          194.657583
+        ],
+        "current_rounds": [
+          146.023075,
+          146.627083,
+          148.649808
+        ]
+      }
+    },
+    "aggregate_mean_ms": {
+      "stable": 30.479101615384614,
+      "current": 23.451670346153847
+    },
+    "aggregate_delta_pct": -23.056556449431582,
+    "max_increase": {
+      "scenario": "radial_medium",
+      "delta_pct": -0.6534493821879173
+    },
+    "max_decrease": {
+      "scenario": "mrtree_medium",
+      "delta_pct": -45.310225522668304
+    },
+    "scenarios_over_5pct": []
+  },
+  "rust_api": {
+    "scenarios": {
+      "crossmin_layer_sweep": {
+        "stable_ms": 3.207012,
+        "current_ms": 2.709104,
+        "delta_pct": -15.525604519097532,
+        "stable_rounds": [
+          3.538733,
+          3.193496,
+          3.207012
+        ],
+        "current_rounds": [
+          2.709104,
+          2.996208,
+          2.575829
+        ]
+      },
+      "crossmin_none": {
+        "stable_ms": 1.903579,
+        "current_ms": 1.746171,
+        "delta_pct": -8.26905529006151,
+        "stable_rounds": [
+          2.095263,
+          1.895712,
+          1.903579
+        ],
+        "current_rounds": [
+          1.746171,
+          1.824783,
+          1.712175
+        ]
+      },
+      "force_large": {
+        "stable_ms": 14.835346,
+        "current_ms": 11.688863,
+        "delta_pct": -21.209367142498735,
+        "stable_rounds": [
+          15.959133,
+          14.835346,
+          14.023671
+        ],
+        "current_rounds": [
+          11.983192,
+          11.688863,
+          11.311121
+        ]
+      },
+      "force_medium": {
+        "stable_ms": 3.417425,
+        "current_ms": 2.742654,
+        "delta_pct": -19.745012692304883,
+        "stable_rounds": [
+          3.725246,
+          3.417425,
+          3.215396
+        ],
+        "current_rounds": [
+          2.793,
+          2.742654,
+          2.68455
+        ]
+      },
+      "force_xlarge": {
+        "stable_ms": 151.992696,
+        "current_ms": 124.931492,
+        "delta_pct": -17.804279226680727,
+        "stable_rounds": [
+          162.744008,
+          151.992696,
+          146.976208
+        ],
+        "current_rounds": [
+          126.804338,
+          124.931492,
+          120.707404
+        ]
+      },
+      "hierarchy_flat": {
+        "stable_ms": 1.630433,
+        "current_ms": 1.391658,
+        "delta_pct": -14.644882678405057,
+        "stable_rounds": [
+          1.768254,
+          1.59985,
+          1.630433
+        ],
+        "current_rounds": [
+          1.391658,
+          1.449887,
+          1.348342
+        ]
+      },
+      "hierarchy_nested": {
+        "stable_ms": 0.855179,
+        "current_ms": 0.796708,
+        "delta_pct": -6.837282019319938,
+        "stable_rounds": [
+          0.910579,
+          0.839033,
+          0.855179
+        ],
+        "current_rounds": [
+          0.796708,
+          0.828333,
+          0.781663
+        ]
+      },
+      "layered_large": {
+        "stable_ms": 17.256975,
+        "current_ms": 13.202129,
+        "delta_pct": -23.49685272187044,
+        "stable_rounds": [
+          19.458917,
+          17.256975,
+          16.019738
+        ],
+        "current_rounds": [
+          14.060171,
+          13.202129,
+          12.718063
+        ]
+      },
+      "layered_medium": {
+        "stable_ms": 3.395571,
+        "current_ms": 2.636062,
+        "delta_pct": -22.367637136728995,
+        "stable_rounds": [
+          3.766367,
+          3.395571,
+          3.191158
+        ],
+        "current_rounds": [
+          2.824683,
+          2.636062,
+          2.589367
+        ]
+      },
+      "layered_small": {
+        "stable_ms": 0.414158,
+        "current_ms": 0.360913,
+        "delta_pct": -12.856204636877722,
+        "stable_rounds": [
+          0.428721,
+          0.414158,
+          0.395179
+        ],
+        "current_rounds": [
+          0.376713,
+          0.360913,
+          0.349142
+        ]
+      },
+      "layered_xlarge": {
+        "stable_ms": 296.066475,
+        "current_ms": 217.568983,
+        "delta_pct": -26.51346863909533,
+        "stable_rounds": [
+          340.943362,
+          296.066475,
+          271.8641
+        ],
+        "current_rounds": [
+          231.166983,
+          217.568983,
+          210.509842
+        ]
+      },
+      "mrtree_large": {
+        "stable_ms": 1.569862,
+        "current_ms": 1.295904,
+        "delta_pct": -17.451088057421615,
+        "stable_rounds": [
+          1.840771,
+          1.569862,
+          1.55735
+        ],
+        "current_rounds": [
+          1.295904,
+          1.402537,
+          1.255204
+        ]
+      },
+      "mrtree_medium": {
+        "stable_ms": 0.400696,
+        "current_ms": 0.338358,
+        "delta_pct": -15.557430071675284,
+        "stable_rounds": [
+          0.464388,
+          0.393875,
+          0.400696
+        ],
+        "current_rounds": [
+          0.337888,
+          0.350125,
+          0.338358
+        ]
+      },
+      "mrtree_xlarge": {
+        "stable_ms": 8.361263,
+        "current_ms": 7.102563,
+        "delta_pct": -15.053945797423182,
+        "stable_rounds": [
+          10.090262,
+          8.361263,
+          8.355629
+        ],
+        "current_rounds": [
+          7.102563,
+          7.724208,
+          6.871967
+        ]
+      },
+      "radial_large": {
+        "stable_ms": 3.776946,
+        "current_ms": 3.605825,
+        "delta_pct": -4.53067107657881,
+        "stable_rounds": [
+          4.201146,
+          3.776946,
+          3.769371
+        ],
+        "current_rounds": [
+          3.605825,
+          3.668929,
+          3.470958
+        ]
+      },
+      "radial_medium": {
+        "stable_ms": 1.615821,
+        "current_ms": 1.55245,
+        "delta_pct": -3.921907191452509,
+        "stable_rounds": [
+          1.726742,
+          1.615821,
+          1.573417
+        ],
+        "current_rounds": [
+          1.55245,
+          1.568167,
+          1.496412
+        ]
+      },
+      "radial_xlarge": {
+        "stable_ms": 17.187137,
+        "current_ms": 15.977412,
+        "delta_pct": -7.038548654147579,
+        "stable_rounds": [
+          19.380829,
+          16.969925,
+          17.187137
+        ],
+        "current_rounds": [
+          15.977412,
+          17.135129,
+          15.3042
+        ]
+      },
+      "rectpacking_large": {
+        "stable_ms": 0.923562,
+        "current_ms": 0.8018,
+        "delta_pct": -13.183955164894185,
+        "stable_rounds": [
+          1.013721,
+          0.903933,
+          0.923562
+        ],
+        "current_rounds": [
+          0.8018,
+          0.832087,
+          0.785221
+        ]
+      },
+      "rectpacking_medium": {
+        "stable_ms": 0.228417,
+        "current_ms": 0.201183,
+        "delta_pct": -11.922930429871686,
+        "stable_rounds": [
+          0.256283,
+          0.224738,
+          0.228417
+        ],
+        "current_rounds": [
+          0.201183,
+          0.204783,
+          0.192104
+        ]
+      },
+      "rectpacking_xlarge": {
+        "stable_ms": 5.622767,
+        "current_ms": 4.952904,
+        "delta_pct": -11.913404912563502,
+        "stable_rounds": [
+          7.114283,
+          5.622767,
+          5.548637
+        ],
+        "current_rounds": [
+          4.952904,
+          5.201979,
+          4.7614
+        ]
+      },
+      "routing_orthogonal": {
+        "stable_ms": 3.189646,
+        "current_ms": 2.651175,
+        "delta_pct": -16.881842060216098,
+        "stable_rounds": [
+          3.944362,
+          3.189646,
+          3.177642
+        ],
+        "current_rounds": [
+          2.651175,
+          2.742858,
+          2.584758
+        ]
+      },
+      "routing_polyline": {
+        "stable_ms": 2.927588,
+        "current_ms": 2.369221,
+        "delta_pct": -19.072594914311715,
+        "stable_rounds": [
+          3.522925,
+          2.891417,
+          2.927588
+        ],
+        "current_rounds": [
+          2.396237,
+          2.369221,
+          2.323571
+        ]
+      },
+      "routing_splines": {
+        "stable_ms": 3.719888,
+        "current_ms": 3.185796,
+        "delta_pct": -14.35774410412357,
+        "stable_rounds": [
+          4.102546,
+          3.688767,
+          3.719888
+        ],
+        "current_rounds": [
+          3.185796,
+          3.429433,
+          3.089683
+        ]
+      },
+      "stress_large": {
+        "stable_ms": 16.931329,
+        "current_ms": 13.003521,
+        "delta_pct": -23.198462447927167,
+        "stable_rounds": [
+          18.098771,
+          16.931329,
+          16.23725
+        ],
+        "current_rounds": [
+          13.003521,
+          13.017125,
+          12.613958
+        ]
+      },
+      "stress_medium": {
+        "stable_ms": 3.863704,
+        "current_ms": 3.127063,
+        "delta_pct": -19.065668591589823,
+        "stable_rounds": [
+          4.362821,
+          3.863704,
+          3.856504
+        ],
+        "current_rounds": [
+          3.127063,
+          3.150667,
+          3.025587
+        ]
+      },
+      "stress_xlarge": {
+        "stable_ms": 179.547483,
+        "current_ms": 143.791188,
+        "delta_pct": -19.914673490577417,
+        "stable_rounds": [
+          192.275117,
+          179.066229,
+          179.547483
+        ],
+        "current_rounds": [
+          143.947558,
+          143.791188,
+          137.811142
+        ]
+      }
+    },
+    "aggregate_mean_ms": {
+      "stable": 28.647729153846154,
+      "current": 22.451196153846155
+    },
+    "aggregate_delta_pct": -21.630101872029435,
+    "max_increase": {
+      "scenario": "radial_medium",
+      "delta_pct": -3.921907191452509
+    },
+    "max_decrease": {
+      "scenario": "layered_xlarge",
+      "delta_pct": -26.51346863909533
+    },
+    "scenarios_over_5pct": []
+  },
+  "binary_sha256": {
+    "/tmp/perf-ab/perf_benchmark_main": "34c04f123a4604c06124b7d4f1d1e291105c7e404513769834486b546250a51e",
+    "/tmp/perf-ab/perf_benchmark_0123_opt": "8af70fe6965c9d8d77c8e78aa878f230d6dcb8e3cacef48403e6fe1ffda893d5"
+  },
+  "method": {
+    "rounds": 3,
+    "iterations": 10,
+    "warmup": 3,
+    "order": [
+      "stable,current",
+      "current,stable",
+      "stable,current"
+    ],
+    "statistic": "median of per-round means per scenario; arithmetic mean across scenarios",
+    "stable": "main 0.12.2 (be2f0770) perf_benchmark release build (mimalloc-alloc)",
+    "current": "port/0.12.2 0.12.3 optimized perf_benchmark release build (mimalloc-alloc)",
+    "uptime_start": "18:26  up 22 days, 6 mins, 0 users, load averages: 5.30 6.07 7.12",
+    "uptime_end": "18:28  up 22 days, 8 mins, 0 users, load averages: 5.14 6.05 7.00",
+    "machine": "Mac mini (Macmini9,1), Apple M1 (8 cores: 4P+4E), 8 GB RAM, macOS 27.2 (26B123), Rust 1.97.1"
+  }
+}

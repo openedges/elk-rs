@@ -3,6 +3,37 @@
 - 본 문서는 기존 `AGENTS.md`의 `진행된 작업` 섹션을 분리 보관한 기록이다.
 - 신규 단계 완료 시 이 문서에 누적 기록하고, `AGENTS.md`의 핵심 스냅샷/우선순위를 동기화한다.
 
+## ELK v0.12.1 + v0.12.2 / elkjs 0.12.2 포팅 및 성능 최적화 (0.12.3 준비, 2026-11-29)
+
+- **버전 및 서브모듈**: `VERSIONING.md` § 1에 따라 기존 `0.12.1`/`0.12.2`가 ELK `0.12.0` 기반 Rust 패치로 이미 게시되었으므로, 이번 ELK `v0.12.1` + `v0.12.2` 및 `elkjs 0.12.2` 직접 포팅의 패키지 버전은 **`0.12.3`**으로 설정했다(`scripts/bump_version.py 0.12.3`, `--check`=0.12.3). 브랜치 `port/0.12.2` (`main` `be2f0770` 분기). 서브모듈 고정: `external/elk` → `v0.12.2` (`cd287dc2`), `external/elkjs` → `0.12.2` (`4ef2a1de`), `external/elk-models` → `ac5af2ba`(동일). `external/` 하위 수정 없음.
+- **Upstream 포팅 (ELK `v0.12.1` + `v0.12.2` 전체 25개 프로덕션 파일 + `elkjs 0.12.2`)**:
+  - **Self-loop**: opposing self-loop 결정적 side 정렬(`#1188`/`2228710c`), 4면 self-loop 라벨의 rightmost port side 기준 배치(`#1225`), 최초 비음수 flow 지점 port 분리(`#1227`), inside self-loop port constraint 보존(`#1230`), inside self-loop 라벨의 노드 동반 이동(`#1232`).
+  - **Layered**: model-order crossing counter 선택 시 `port_influence != 0.0` 반영(`#1210`), layer 외부 타깃 in-layer constraint 무시(`#1221`, `InteractiveLayeredGraphVisitor` 신규 포팅), BF/DF model-order layerer의 비순방향 엣지 거부(`#1219`), `INCLUDE_CHILDREN` 중첩 그래프의 model-order 전략 거부(`#1241`), `wrapping.validify.forbiddenIndices` 금지 인덱스 및 wrapping cut 수정(`#1223`/`#1245`), `EndLabelSorter` 결정적 그룹 순서 및 no-op `addAll` 제거(`#1216`/`#1217`), spline hyperedge segment 엣지 순서 결정성(`#1229`), `LayeredMetaDataProvider` 출력 옵션(`positionId`, `layerId`) 정비(`#1234`).
+  - **Rectpacking**: area approximation 동률 후보 3개 이상 처리(`#1215`/`#1214`), `InteractiveNodeReorderer` 일관된 동률 비교기(`#1237`), compaction 인접 블록 배치 시 parent row 설정(`#1239`).
+  - **SPOrE**: `RANDOM_SEED` 옵션(`sporeCompaction`/`sporeOverlap` 각 +1) 및 시드 난수로 동심 노드 이동(`#1242`), overlap removal 반복 간 노드 중심 유일성 유지(`#1244`), `ScanlineOverlapCheck` 삽입 노드의 모든 겹침 보고(`#1247`).
+  - **Core/Common & JS**: `GraphFeature::COMPOUND` 설명 공백(`#1202`), `RecursiveGraphLayoutEngine`/`CellSystem` 보완, `elk-worker.js` `module.exports.default = FakeWorker` 추가(`elkjs` `#378`), `devDependencies.elkjs: "0.12.2"` 핀 갱신 및 `testElk0122.test.js` 6개 회귀 테스트 추가.
+- **포팅 중 발견·수정한 잠재 Rust 결함**: `SelfLoopPortRestorer::sl_port_net_flow` 부호/누적 보정, `CompoundGraphPostprocessor` inside self-loop 동일 노드 self-deadlock 수정, `ensure_external_port_dummy`의 `PORT_CONSTRAINTS` 의도치 않은 하향 방지, `LayerConstraintPostprocessor::graph_ref_for` hidden-nodes 폴백, 테스트 하네스 `run_layout_test_until` `type_name()` 매칭 및 `ensure_no_model_order_strategies` 식별자 폴백.
+- **성능 최적화 (5개 영역, 100% parity 보존)**:
+  1. **Layered P3 Crossing Minimization (`p3order/`, `l_node.rs`)**: `CrossMinSnapshot`에 `node_ports_fixed_order`·`node_ports_sorted_by_side`·`node_ports_immutable_order`·`has_any_barycenter_associates`·`has_any_in_layer_constraints` 사전 계산, port distributor에 `ArenaSync` 연결, fixed-order(compound parent는 live `PORT_CONSTRAINTS` 조회)·immutable port order 즉시 스킵, zero-lock `snap.node_ports(flat)` 슬라이스 참조, `sort_ports_snap`을 단일 node lock 하 live port 순서 안정 정렬+`sort_port_ids_buf` 재사용+이미 정렬 시 fast-skip으로 개선(계층 sweep tie-breaking 7건 drift 해결), `BarycenterHeuristic` 버퍼 재사용, `ForsterConstraintResolver` O(1) 조기 반환, `CrossingsCounter` `Box<dyn Iterator>` 제거.
+  2. **Layered P5 Orthogonal Routing (`p5edges/orthogonal/`)**: `HyperEdgeSegmentDependency` 직접 `Rc<RefCell<...>>` 생성(의존성당 4 borrow + 2 weak upgrade 제거), `HyperEdgeCycleDetector` flat 배열+CSR+intrusive 이중 연결 리스트(O(n) `Vec::remove` 및 `RefCell`/`Weak` 제거, `mark` 오름차순 `n-1..0` 순서 보존), `OrthogonalRoutingGenerator` O(S²) 루프 전 flat 구간/좌표 추출 및 엄격 분리 구간(`he1_end < he2_start - max_thresh || he2_end < he1_start - max_thresh`) 스킵.
+  3. **Stress Majorization (`stress_majorization.rs`)**: `apsp`/`w`를 contiguous `n*n` row-major `Vec<f64>`로 평탄화, 양수 균일 `desired_edge_length`용 IEEE-754 비트 동일 O(V+E) BFS APSP 및 타임스탬프 재사용 힙 Dijkstra 폴백, `compute_stress_identity`/`compute_new_position_identity` split range(`0..i`, `i+1..n`) 및 dimension dispatch 호이스팅.
+  4. **Force Fruchterman-Reingold (`fruchterman_reingold_model.rs`)**: `connections`를 row-major `[vi * n + ui]`로 전치해 inner loop 캐시 미스 제거, `pos_x`/`pos_y`/`priorities_f64` 평탄화, 레지스터 누산기(`acc_x`, `acc_y`), split range, bendpoint/edge label 부재 시 `iteration_done` arena 왕복 생략.
+  5. **JSON Importer / Layout Transferrer (`json_importer.rs`)**: 내부 맵을 workspace-locked `rustc_hash::FxHashMap`으로 전환, 힙 할당 RFC-6901 `String` 포인터를 인라인 zero-alloc `JsonPath`로 대체, `compute_edge_adjust`를 엣지당 1회로 호이스팅, `transfer_layout_node`의 중복 `arena_node_children` 클론 및 불필요 스캔 가드, arena-aware `record_coordinate_modes_with_parent`, `set_json_number` in-place 갱신.
+- **최적화 후 전체 품질 게이트 통과**:
+  - `cargo build --workspace` / `cargo clippy --workspace --all-targets -- -D warnings` / `cargo build --workspace --release` / `cargo check -p org-eclipse-elk-wasm --target wasm32-unknown-unknown`: 모두 warning 0, error 0.
+  - `cargo test --workspace`: **1,158 passed, 0 failed, 2 ignored** (기존 1,092 → +66개 신규 테스트; `memory_lifecycle` 14/14, `memory_allocations` 1/1 포함).
+  - 정적 메타데이터/위상 배선 parity (ELK `v0.12.2` Tycho `src-gen` strict): **12/12 `status: ok`** (21개 알고리즘 441개 옵션 쌍; SPOrE `RANDOM_SEED` +2건 반영해 `tests/algorithm_option_default_parity.md`·`tests/algorithm_option_support_parity.md` 갱신).
+  - Full Model Parity (`MODEL_PARITY_STRICT=true`, 신규 ELK `v0.12.2` Java export + 표준 3 패치): **`total=1998, compared=1989, matches=1989, drift=0, skipped=9, errors=0, total_diffs=0`**.
+  - Strict Full Phase-Step Trace (`run_full_trace_parity.sh`, ELK `v0.12.2` + 3 패치): **`expected_inputs=1998, successful_layouts=1997, expected_errors=1, verified_steps=196407, failed_models=0, status=pass`**.
+  - JS/WASM/NAPI: web ESM(`dist/wasm/`) + Node CJS(`dist/wasm-node/`, wasm-pack `.gitignore`/`package.json` 제거 확인) + `darwin-arm64` NAPI 재빌드. Vitest **55/55 passed (15 files)**. 3-way JS parity(`--require-java`, `elkjs 0.12.2` + 신규 Java `0.12.2`): NAPI·WASM 각각 **`total=550, PASS=547, ELKJS_DRIFT=3, javaMatches=550/550, missingJava=0, failures=0`** (`elkjs 0.12.2` DisCo 복구로 `ELKJS_DRIFT` 20→3 감소). `publish_crates.py --dry-run --allow-dirty` 18/18, `publish_npm.sh --dry-run --expect-version 0.12.3` 7/7(main 20파일 3.4 MB) 통과.
+- **성능 검증 (동일 머신 3라운드 교대 A/B & 게이트)**:
+  - **측정 머신**: Mac mini (`Macmini9,1`), Apple M1, 8코어 (4P+4E), 8 GB RAM, macOS `27.2` (`26B123`), Rust `1.97.1` (동일 `mimalloc-alloc` release 바이너리; load average 5.30→5.14). 기존 M3 Pro 기준선과 직접 비교하지 않음.
+  - `main` `0.12.2`(`be2f0770`) vs `port/0.12.2` `0.12.3` 최적화 (26 synthetic 시나리오, 10 iter / 3 warmup, 3라운드 순서 반전 교대):
+    - **`rust_native` 평균**: `30.4791 → 23.4517 ms` (**-23.06%**), 26/26 개선, +5% 초과 0건 (`layered_xlarge` -25.77%, `crossmin_layer_sweep` -21.88%, `routing_orthogonal` -17.72%, `force_xlarge` -18.36%, `stress_xlarge` -26.29%).
+    - **`rust_api` 평균**: `28.6477 → 22.4512 ms` (**-21.63%**), 26/26 개선, +5% 초과 0건 (`layered_xlarge` -26.51%, `mrtree_xlarge` -15.05%, `rectpacking_xlarge` -11.91%, `stress_xlarge` -19.91%, `force_xlarge` -17.80%).
+    - 미변경 sub-1ms `mrtree_medium` native(-45.31%)는 배경 부하에 의한 stable 라운드 스파이크 노이즈임을 보고서에 명시.
+  - Recursive 60 ms runtime budget: **8/8 통과 (0 violations, 최대 2.74 ms)**. 상세·원본 CSV·SHA-256: `tests/upgrade_0_12_2.md`, `tests/upgrade_0_12_2/`.
+
 ## 0.12.2 공개 수정판 준비 (2026-11-03)
 
 - **경로**: PR #4(`a888bd54`)로 이슈 #3 수정을 `main`에 머지한 뒤 `release/0.12.2`에서 `scripts/bump_version.py 0.12.2`로 Cargo/npm 매니페스트 13개를 일괄 변경했다(`--check`=0.12.2). Java/elkjs 기준은 0.12.0을 유지한다. README·VERSIONING·scripts/README·CHANGELOG(`[Unreleased]`→`[0.12.2]`)·AGENTS 스냅샷을 갱신했다.

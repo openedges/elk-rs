@@ -5,6 +5,36 @@ All notable changes to elk-rs are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions correspond to the target ELK Java version (see `VERSIONING.md`).
 
+## [0.12.3] - 2026-11-29
+
+ELK Java `v0.12.1` + `v0.12.2` and `elkjs 0.12.2` port plus parity-preserving performance optimizations.
+Takes package version `0.12.3` per `VERSIONING.md` § 1 because `0.12.1` and `0.12.2` were already published for elk-rs patches on ELK `0.12.0`. See [port validation](tests/upgrade_0_12_2.md).
+
+### ELK Porting
+
+- Pinned Java ELK `v0.12.2` (`cd287dc28adc79628ebaaee93d4e47b9e54f4622`) and elkjs `0.12.2` (`4ef2a1def157aab8a5ba6ae0807f888c982f8f7d`); bumped Cargo workspace crates and npm packages to `0.12.3` and updated the JS test dependency to exact `elkjs@0.12.2`.
+- Ported all ELK `v0.12.1` and `v0.12.2` layered, rectpacking, SPOrE, core, and common fixes:
+  - Self-loops: deterministic opposing side ordering (`#1188`), four-sided self-loop label placement using rightmost port side (`#1225`), splitting self-loop ports at the first non-negative flow (`#1227`), preserving inside self-loop port constraints (`#1230`), and translating inside self-loop labels with their node (`#1232`).
+  - Layered: port influence in model-order crossing counter selection (`#1210`), `InteractiveLayeredGraphVisitor` ignoring out-of-layer in-layer constraint targets (`#1221`), refusing BF/DF model-order layerers on non-forward edges (`#1219`), refusing model-order strategies in nested `INCLUDE_CHILDREN` graphs (`#1241`), forbidden cut index & graph-wrapping fixes (`#1223`, `#1245`), deterministic `EndLabelSorter` label grouping (`#1216`, `#1217`), deterministic spline hyperedge segment edge order (`#1229`), and output option metadata (`positionId`, `layerId`) updates (`#1234`).
+  - Rectpacking: handling >2 equal area-approximation candidates (`#1215`), consistent interactive tie-break ordering (`#1237`), and updating parent row when compaction places a block beside another (`#1239`).
+  - SPOrE: `RANDOM_SEED` option support on `sporeCompaction` and `sporeOverlap` with seeded coincident-center shifting (`#1242`), unique node centers across overlap removal iterations (`#1244`), and reporting all overlaps of a newly inserted scanline node (`#1247`).
+- Exported `module.exports.default = FakeWorker` in `plugins/org.eclipse.elk.js/js/elk-worker.js` (matching `elkjs` PR `#378`) and added six JS regression tests in `testElk0122.test.js`.
+- Verified **1,158 passed / 0 failed / 2 ignored** workspace tests, **12/12** strict metadata/wiring parity (441 option pairs), **1,989/1,989** full model parity (0 drift), **196,407/196,407** strict full phase-step trace (`status: pass`), **55/55** Vitest tests, and **550/550** Java matches on both NAPI and web WASM (547 `PASS` + 3 `ELKJS_DRIFT` after `elkjs 0.12.2` restored DisCo).
+
+### Fixed
+
+- Fixed latent Rust divergences uncovered by upstream `v0.12.2` regression tests: `SelfLoopPortRestorer::sl_port_net_flow` accounting, inside self-loop self-deadlock in `CompoundGraphPostprocessor`, unintended port-constraints downgrade in `ensure_external_port_dummy`, and hidden-nodes fallback in `LayerConstraintPostprocessor::graph_ref_for`.
+
+### Changed
+
+- Optimized five hot paths with zero parity drift:
+  - Layered P3 crossing minimization: precomputed port-order immutability flags in `CrossMinSnapshot`, wired `ArenaSync` to port distributors, added O(1) fixed/immutable fast paths, zero-lock CSR port reads, single-lock live-order `sort_ports_snap` with fast-skip and reusable scratch buffers, O(1) `ForsterConstraintResolver` early return, and removed `Box<dyn Iterator>` in `CrossingsCounter`.
+  - Layered P5 orthogonal routing: direct `HyperEdgeSegmentDependency` construction, flat CSR + intrusive doubly-linked-list `HyperEdgeCycleDetector`, and pre-extracted segment extents with strict disjoint-interval skipping in `OrthogonalRoutingGenerator`.
+  - Stress majorization: flattened contiguous row-major `apsp`/`w` matrices, exact O(V+E) BFS APSP fast path for uniform positive `desired_edge_length`, timestamped reused-heap Dijkstra fallback, and split-range identity evaluators.
+  - Force Fruchterman-Reingold: row-major transposed `connections` matrix, flat coordinate/priority arrays, register accumulators, and skipping `iteration_done` arena writes when no bendpoints/edge labels exist.
+  - JSON importer/transferrer: `rustc_hash::FxHashMap`, inline zero-alloc `JsonPath`, hoisted per-edge coordinate adjustment, guarded compaction/port analysis, and in-place numeric updates.
+- Same-machine alternating A/B vs `main` `0.12.2` on Apple M1 (26 synthetic scenarios, 3 rounds, `mimalloc-alloc`): native mean `-23.06%` (`30.48 -> 23.45 ms`), JSON API mean `-21.63%` (`28.65 -> 22.45 ms`), 52/52 scenarios improved, 0 regressions. See [port validation](tests/upgrade_0_12_2.md).
+
 ## [0.12.2] - 2026-11-03
 
 Rust fix on Java ELK 0.12.0; upstream Java and elkjs references are unchanged.
