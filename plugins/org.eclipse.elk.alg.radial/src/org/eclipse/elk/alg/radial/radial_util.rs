@@ -1,8 +1,8 @@
 use std::cmp::Ordering;
-use std::collections::HashMap;
-use std::collections::HashSet;
 use std::f64::consts::PI;
 use std::rc::Rc;
+
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use org_eclipse_elk_core::org::eclipse::elk::core::math::KVector;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::core_options::CoreOptions;
@@ -19,11 +19,11 @@ impl RadialUtil {
 
     pub fn get_successors(node: &ElkNodeRef) -> Vec<ElkNodeRef> {
         // Build child_keys directly from iterator — avoid Vec<ElkNodeRef> allocation
-        let child_keys: HashSet<usize> = {
+        let child_keys: FxHashSet<usize> = {
             let mut node_mut = node.borrow_mut();
             let children = node_mut.children();
             if children.is_empty() {
-                HashSet::new()
+                FxHashSet::default()
             } else {
                 children.iter().map(node_key).collect()
             }
@@ -57,18 +57,18 @@ impl RadialUtil {
 
     pub fn get_successor_set(node: &ElkNodeRef) -> Vec<ElkNodeRef> {
         // Build child_keys directly from iterator — avoid Vec<ElkNodeRef> allocation
-        let child_keys: HashSet<usize> = {
+        let child_keys: FxHashSet<usize> = {
             let mut node_mut = node.borrow_mut();
             let children = node_mut.children();
             if children.is_empty() {
-                HashSet::new()
+                FxHashSet::default()
             } else {
                 children.iter().map(node_key).collect()
             }
         };
 
         let mut successors = Vec::new();
-        let mut seen = HashSet::new();
+        let mut seen = FxHashSet::default();
         for outgoing_edge in ElkGraphUtil::all_outgoing_edges(node) {
             // Single edge borrow for both source and target
             let (source_shape, target_shape) = {
@@ -152,19 +152,19 @@ impl RadialUtil {
     pub fn build_tree_caches(
         root: &ElkNodeRef,
     ) -> (
-        HashMap<usize, Vec<ElkNodeRef>>,
-        HashMap<usize, f64>,
+        FxHashMap<usize, Vec<ElkNodeRef>>,
+        FxHashMap<usize, f64>,
     ) {
-        let mut successor_cache = HashMap::new();
-        let mut leaf_cache = HashMap::new();
+        let mut successor_cache = FxHashMap::default();
+        let mut leaf_cache = FxHashMap::default();
         Self::build_caches_recursive(root, &mut successor_cache, &mut leaf_cache);
         (successor_cache, leaf_cache)
     }
 
     fn build_caches_recursive(
         node: &ElkNodeRef,
-        successor_cache: &mut HashMap<usize, Vec<ElkNodeRef>>,
-        leaf_cache: &mut HashMap<usize, f64>,
+        successor_cache: &mut FxHashMap<usize, Vec<ElkNodeRef>>,
+        leaf_cache: &mut FxHashMap<usize, f64>,
     ) -> f64 {
         let key = node_key(node);
         if let Some(&count) = leaf_cache.get(&key) {
@@ -232,10 +232,10 @@ impl RadialUtil {
         successors
     }
 
-    /// Cached version of get_next_level_nodes — O(N) HashMap lookups, zero edge traversals.
+    /// Cached version of get_next_level_nodes — O(N) FxHashMap lookups, zero edge traversals.
     pub fn get_next_level_nodes_cached(
         nodes: &[ElkNodeRef],
-        cache: &HashMap<usize, Vec<ElkNodeRef>>,
+        cache: &FxHashMap<usize, Vec<ElkNodeRef>>,
     ) -> Vec<ElkNodeRef> {
         let mut successors = Vec::new();
         for node in nodes {
@@ -249,7 +249,7 @@ impl RadialUtil {
 
     pub fn get_next_level_node_set(nodes: &[ElkNodeRef]) -> Vec<ElkNodeRef> {
         let mut successors = Vec::new();
-        let mut seen = HashSet::new();
+        let mut seen = FxHashSet::default();
         for node in nodes {
             let next_level = Self::get_successor_set(node);
             for next in next_level {

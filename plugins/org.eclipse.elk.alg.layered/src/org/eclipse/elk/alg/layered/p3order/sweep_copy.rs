@@ -34,20 +34,30 @@ impl SweepCopy {
             })
             .collect();
 
+        let deferred = snapshot.deferred_port_sync();
         let port_orders: Vec<Vec<Vec<u32>>> = node_order_in
             .iter()
-            .map(|layer| {
+            .enumerate()
+            .map(|(i, layer)| {
                 layer
                     .iter()
-                    .map(|node| {
-                        {
-                        let node_guard = node.lock();
-                        node_guard
-                            .ports()
-                            .iter()
-                            .map(|p| snapshot.port_id(p))
-                            .collect()
-                    }
+                    .enumerate()
+                    .map(|(j, node)| {
+                        let flat = node_order[i][j];
+                        if deferred {
+                            let mut buf = Vec::with_capacity(snapshot.live_node_ports(flat).len());
+                            snapshot.read_live_node_ports(flat, &mut buf);
+                            buf
+                        } else if snapshot.node_ports_immutable_order(flat) {
+                            snapshot.node_ports(flat).to_vec()
+                        } else {
+                            let node_guard = node.lock();
+                            node_guard
+                                .ports()
+                                .iter()
+                                .map(|p| snapshot.port_id(p))
+                                .collect()
+                        }
                     })
                     .collect()
             })
@@ -73,6 +83,7 @@ impl SweepCopy {
         }
 
         // Reuse all 3 levels of Vec allocations for port_orders
+        let deferred = snapshot.deferred_port_sync();
         self.port_orders.resize_with(target_len, Vec::new);
         self.port_orders.truncate(target_len);
         for (i, layer) in node_order_in.iter().enumerate() {
@@ -80,11 +91,14 @@ impl SweepCopy {
             inner.resize_with(layer.len(), Vec::new);
             inner.truncate(layer.len());
             for (j, node) in layer.iter().enumerate() {
-                inner[j].clear();
                 let flat = self.node_order[i][j];
-                if snapshot.node_ports_immutable_order(flat) {
+                if deferred {
+                    snapshot.read_live_node_ports(flat, &mut inner[j]);
+                } else if snapshot.node_ports_immutable_order(flat) {
+                    inner[j].clear();
                     inner[j].extend_from_slice(snapshot.node_ports(flat));
                 } else {
+                    inner[j].clear();
                     let node_guard = node.lock();
                     inner[j].extend(node_guard.ports().iter().map(|p| snapshot.port_id(p)));
                 }

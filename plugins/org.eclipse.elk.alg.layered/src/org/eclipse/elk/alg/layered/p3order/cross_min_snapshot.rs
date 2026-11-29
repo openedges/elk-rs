@@ -1,4 +1,5 @@
 use rustc_hash::FxHashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_constraints::PortConstraints;
@@ -38,21 +39,42 @@ pub struct CrossMinSnapshot {
     /// Whether node's port order is guaranteed immutable during P3 sweeps
     /// (!has_nested_graph && ports_sorted_by_side && <= 1 port per PortSide)
     node_ports_immutable_order: Vec<bool>,
+    /// Whether node has any North or South ports
+    node_has_ns_ports: Vec<bool>,
+    /// Whether any node in the snapshot has a nested graph
+    has_any_nested_graph: bool,
+    /// Whether any node in the snapshot is a NorthSouthPort dummy
+    has_any_north_south: bool,
+    /// Whether any port has degree > 1 (hyperedges)
+    has_any_hyperedges: bool,
     /// Whether any node in the snapshot has non-empty BARYCENTER_ASSOCIATES
     has_any_barycenter_associates: bool,
     /// Whether any node in the snapshot has non-empty IN_LAYER_SUCCESSOR_CONSTRAINTS
     has_any_in_layer_constraints: bool,
+    /// When true, P3 sweeps mutate `live_port_ids` directly without locking/rewriting
+    /// `LNode.ports()` until `SweepCopy::transfer_node_and_port_orders_to_graph`.
+    deferred_port_sync: bool,
 
     // ── Node → port CSR (indexed by flat node index) ─────────────────
     /// `node_port_offset[i]..node_port_offset[i+1]` indexes into `node_port_ids`
     node_port_offset: Vec<u32>,
-    /// Flat list of port IDs belonging to each node (in iteration order)
+    /// Flat list of initial port IDs belonging to each node (in iteration order)
     node_port_ids: Vec<u32>,
+    /// Live mutable port order (same CSR offsets as `node_port_ids`), lock-free AtomicU32.
+    live_port_ids: Vec<AtomicU32>,
 
     // ── Port attributes (indexed by port ID) ─────────────────────────
     port_side: Vec<PortSide>,
     /// flat node index of the port's owning node
     port_owner: Vec<u32>,
+    /// Whether this port has at least one incident in-layer edge
+    port_has_in_layer_edge: Vec<bool>,
+
+    // ── Layer-level precomputed flags ────────────────────────────────
+    /// Whether layer `l` has any in-layer edge incident to West ports (`[l*2]`) or East ports (`[l*2+1]`)
+    layer_side_has_in_layer: Vec<bool>,
+    /// Whether all edges touching East of layer `l` go strictly to West of layer `l+1` and vice versa
+    layer_pure_bipartite: Vec<bool>,
 
     // ── Port → incoming predecessor CSR (indexed by port ID) ─────────
     /// `port_in_offset[p]..port_in_offset[p+1]` indexes into `port_in_src`
@@ -94,6 +116,9 @@ impl CrossMinSnapshot {
         let mut node_ports_fixed_order = Vec::with_capacity(total_nodes);
         let mut node_ports_sorted_by_side = Vec::with_capacity(total_nodes);
         let mut node_ports_immutable_order = Vec::with_capacity(total_nodes);
+        let mut node_has_ns_ports = Vec::with_capacity(total_nodes);
+        let mut has_any_nested_graph = false;
+        let mut has_any_north_south = false;
         let mut has_any_barycenter_associates = false;
         let mut has_any_in_layer_constraints = false;
         let mut node_port_offset = Vec::with_capacity(total_nodes + 1);
@@ -120,8 +145,15 @@ impl CrossMinSnapshot {
                     let mut node_guard = node_ref.lock();
                     node_graph_id.push(node_guard.shape().graph_element().id as u32);
                     node_layer.push(layer_index as u32);
-                    node_type_vec.push(node_guard.node_type());
+                    let nt = node_guard.node_type();
+                    node_type_vec.push(nt);
+                    if nt == NodeType::NorthSouthPort {
+                        has_any_north_south = true;
+                    }
                     let has_nested = node_guard.nested_graph().is_some();
+                    if has_nested {
+                        has_any_nested_graph = true;
+                    }
                     node_has_nested_graph.push(has_nested);
                     let constraints = node_guard
                         .get_property(LayeredOptions::PORT_CONSTRAINTS)
@@ -208,9 +240,12 @@ impl CrossMinSnapshot {
                     }
 
                     let max_per_side = side_counts.into_iter().max().unwrap_or(0);
+                    let has_ns = side_counts[PortSide::North as usize] > 0
+                        || side_counts[PortSide::South as usize] > 0;
                     node_ports_sorted_by_side.push(ports_sorted);
                     node_ports_immutable_order
                         .push(!has_nested && ports_sorted && max_per_side <= 1);
+                    node_has_ns_ports.push(has_ns);
                 }
 
                 flat_node_idx += 1;
@@ -219,7 +254,62 @@ impl CrossMinSnapshot {
         // Sentinel for last node
         node_port_offset.push(node_port_ids.len() as u32);
 
-        // Convert per-port edge lists to CSR
+        let live_port_ids: Vec<AtomicU32> = node_port_ids.iter().map(|&p| AtomicU32::new(p)).collect();
+
+        // Convert per-port edge lists to CSR and precompute in-layer / pure-bipartite flags
+        let mut has_any_hyperedges = false;
+        let n_layers = order.len();
+        let mut port_has_in_layer_edge = vec![false; n_ports];
+        let mut layer_side_has_in_layer = vec![false; n_layers * 2];
+        let mut layer_pure_bipartite = vec![true; n_layers];
+        if n_layers > 0 {
+            layer_pure_bipartite[n_layers - 1] = false;
+        }
+
+        for pid in 0..n_ports {
+            if port_refs_vec[pid].is_none() {
+                continue;
+            }
+            let in_list = &port_in_lists[pid];
+            let out_list = &port_out_lists[pid];
+            if in_list.len() + out_list.len() > 1 {
+                has_any_hyperedges = true;
+            }
+            let p_layer = node_layer[port_owner[pid] as usize] as usize;
+            let p_side = port_side[pid];
+            for &other_pid in in_list.iter().chain(out_list.iter()) {
+                let o_usize = other_pid as usize;
+                if o_usize >= n_ports || port_refs_vec[o_usize].is_none() {
+                    if p_layer < n_layers {
+                        layer_pure_bipartite[p_layer] = false;
+                    }
+                    if p_layer > 0 && p_layer - 1 < n_layers {
+                        layer_pure_bipartite[p_layer - 1] = false;
+                    }
+                    continue;
+                }
+                let o_layer = node_layer[port_owner[o_usize] as usize] as usize;
+                let o_side = port_side[o_usize];
+                if o_layer == p_layer {
+                    port_has_in_layer_edge[pid] = true;
+                    if p_side == PortSide::West {
+                        layer_side_has_in_layer[p_layer * 2] = true;
+                    } else if p_side == PortSide::East {
+                        layer_side_has_in_layer[p_layer * 2 + 1] = true;
+                    }
+                }
+                if p_side == PortSide::East {
+                    if o_layer != p_layer + 1 || o_side != PortSide::West {
+                        layer_pure_bipartite[p_layer] = false;
+                    }
+                } else if p_side == PortSide::West && p_layer > 0
+                    && (o_layer != p_layer - 1 || o_side != PortSide::East)
+                {
+                    layer_pure_bipartite[p_layer - 1] = false;
+                }
+            }
+        }
+
         let mut port_in_offset = Vec::with_capacity(n_ports + 1);
         let mut port_in_src = Vec::new();
         port_in_offset.push(0);
@@ -246,14 +336,23 @@ impl CrossMinSnapshot {
             node_ports_fixed_order,
             node_ports_sorted_by_side,
             node_ports_immutable_order,
+            node_has_ns_ports,
+            has_any_nested_graph,
+            has_any_north_south,
+            has_any_hyperedges,
             has_any_barycenter_associates,
             has_any_in_layer_constraints,
+            deferred_port_sync: false,
             node_port_offset,
             node_port_ids,
+            live_port_ids,
             node_refs: node_refs_vec,
             port_refs: port_refs_vec,
             port_side,
             port_owner,
+            port_has_in_layer_edge,
+            layer_side_has_in_layer,
+            layer_pure_bipartite,
             port_in_offset,
             port_in_src,
             port_out_offset,
@@ -261,6 +360,11 @@ impl CrossMinSnapshot {
             n_nodes: flat_node_idx,
             n_ports: n_ports as u32,
         }
+    }
+
+    /// Enable lock-free deferred port order updates inside `live_port_ids` during P3 sweeps.
+    pub fn enable_deferred_port_sync(&mut self) {
+        self.deferred_port_sync = true;
     }
 
     // ── Lock-free ID lookups (replaces port_id() / node_id() / layer_index()) ──
@@ -313,6 +417,89 @@ impl CrossMinSnapshot {
         let start = self.node_port_offset[flat_node as usize] as usize;
         let end = self.node_port_offset[flat_node as usize + 1] as usize;
         &self.node_port_ids[start..end]
+    }
+
+    /// Live mutable port IDs slice (AtomicU32) belonging to a node.
+    #[inline]
+    pub fn live_node_ports(&self, flat_node: u32) -> &[AtomicU32] {
+        let start = self.node_port_offset[flat_node as usize] as usize;
+        let end = self.node_port_offset[flat_node as usize + 1] as usize;
+        &self.live_port_ids[start..end]
+    }
+
+    /// Read live port IDs of `flat_node` into `out` (zero locks, zero hash lookups).
+    #[inline]
+    pub fn read_live_node_ports(&self, flat_node: u32, out: &mut Vec<u32>) {
+        out.clear();
+        for slot in self.live_node_ports(flat_node) {
+            out.push(slot.load(Ordering::Relaxed));
+        }
+    }
+
+    /// Write updated port order for `flat_node` into `live_port_ids`.
+    #[inline]
+    pub fn write_live_node_ports(&self, flat_node: u32, pids: &[u32]) {
+        let slots = self.live_node_ports(flat_node);
+        debug_assert_eq!(slots.len(), pids.len());
+        for (slot, &pid) in slots.iter().zip(pids.iter()) {
+            slot.store(pid, Ordering::Relaxed);
+        }
+    }
+
+    /// Whether P3 sweeps update `live_port_ids` directly without mutating `LNode.ports()`.
+    #[inline]
+    pub fn deferred_port_sync(&self) -> bool {
+        self.deferred_port_sync
+    }
+
+    /// Whether any node in this graph has a nested graph.
+    #[inline]
+    pub fn has_any_nested_graph(&self) -> bool {
+        self.has_any_nested_graph
+    }
+
+    /// Whether any node in this graph is a NorthSouthPort dummy.
+    #[inline]
+    pub fn has_any_north_south(&self) -> bool {
+        self.has_any_north_south
+    }
+
+    /// Whether any port in this graph has degree > 1 (hyperedge).
+    #[inline]
+    pub fn has_any_hyperedges(&self) -> bool {
+        self.has_any_hyperedges
+    }
+
+    /// Whether a node has any North or South ports.
+    #[inline]
+    pub fn node_has_ns_ports(&self, flat_node: u32) -> bool {
+        let idx = flat_node as usize;
+        idx < self.node_has_ns_ports.len() && self.node_has_ns_ports[idx]
+    }
+
+    /// Whether a port has at least one incident in-layer edge.
+    #[inline]
+    pub fn port_has_in_layer_edge(&self, port_id: u32) -> bool {
+        let pid = port_id as usize;
+        pid < self.port_has_in_layer_edge.len() && self.port_has_in_layer_edge[pid]
+    }
+
+    /// Whether layer `layer_idx` has any in-layer edges on `side` (West/East).
+    #[inline]
+    pub fn layer_side_has_in_layer_edges(&self, layer_idx: usize, side: PortSide) -> bool {
+        let offset = match side {
+            PortSide::West => 0,
+            PortSide::East => 1,
+            _ => return true,
+        };
+        let idx = layer_idx * 2 + offset;
+        idx < self.layer_side_has_in_layer.len() && self.layer_side_has_in_layer[idx]
+    }
+
+    /// Whether every edge between East of `left_layer` and West of `left_layer + 1` is strictly bipartite.
+    #[inline]
+    pub fn is_layer_pair_pure_bipartite(&self, left_layer: usize) -> bool {
+        left_layer < self.layer_pure_bipartite.len() && self.layer_pure_bipartite[left_layer]
     }
 
     /// Source port IDs of incoming edges to a port (predecessors).

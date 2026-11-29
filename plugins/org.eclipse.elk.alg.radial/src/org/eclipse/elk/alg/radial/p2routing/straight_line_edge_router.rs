@@ -1,5 +1,6 @@
-use std::collections::HashMap;
 use std::rc::Rc;
+
+use rustc_hash::FxHashMap;
 
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_phase::ILayoutPhase;
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::layout_processor_configuration::LayoutProcessorConfiguration;
@@ -26,12 +27,12 @@ impl StraightLineEdgeRouter {
     }
 
     /// Pre-extract center and size for all graph children in a single pass.
-    fn build_node_geom(graph: &ElkNodeRef) -> HashMap<usize, NodeGeom> {
+    fn build_node_geom(graph: &ElkNodeRef) -> FxHashMap<usize, NodeGeom> {
         let children: Vec<ElkNodeRef> = {
             let mut graph_mut = graph.borrow_mut();
             graph_mut.children().iter().cloned().collect()
         };
-        let mut geom = HashMap::with_capacity(children.len());
+        let mut geom = FxHashMap::with_capacity_and_hasher(children.len(), Default::default());
         for child in &children {
             let mut node_mut = child.borrow_mut();
             let shape = node_mut.connectable().shape();
@@ -44,7 +45,7 @@ impl StraightLineEdgeRouter {
         geom
     }
 
-    fn route_edges_cached(node: &ElkNodeRef, geom: &HashMap<usize, NodeGeom>) {
+    fn route_edges_cached(node: &ElkNodeRef, geom: &FxHashMap<usize, NodeGeom>) {
         let node_key = Rc::as_ptr(node) as usize;
         for edge in ElkGraphUtil::all_outgoing_edges(node) {
             let (source_shape, target_shape) = {
@@ -124,7 +125,7 @@ impl Default for StraightLineEdgeRouter {
 impl IRadialEdgeRouter for StraightLineEdgeRouter {
     fn route_edges(&mut self, node: &ElkNodeRef) {
         // Fallback path without pre-built cache — build one from node's parent
-        let geom = HashMap::new();
+        let geom = FxHashMap::default();
         Self::route_edges_cached(node, &geom);
     }
 }

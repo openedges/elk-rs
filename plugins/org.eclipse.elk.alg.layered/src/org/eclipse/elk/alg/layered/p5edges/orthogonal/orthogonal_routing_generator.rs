@@ -10,9 +10,13 @@ use crate::org::eclipse::elk::alg::layered::graph::{ArenaSync, LGraph, LNodeRef}
 use crate::org::eclipse::elk::alg::layered::options::{InternalProperties, PortType};
 use crate::org::eclipse::elk::alg::layered::p5edges::orthogonal::direction::base_routing_direction_strategy::RoutingDirectionStrategy;
 use crate::org::eclipse::elk::alg::layered::p5edges::orthogonal::direction::routing_direction::RoutingDirection;
-use crate::org::eclipse::elk::alg::layered::p5edges::orthogonal::hyper_edge_cycle_detector::HyperEdgeCycleDetector;
+use crate::org::eclipse::elk::alg::layered::p5edges::orthogonal::hyper_edge_cycle_detector::{
+    HyperEdgeCycleDetector, SegmentDep,
+};
 use crate::org::eclipse::elk::alg::layered::p5edges::orthogonal::hyper_edge_segment::{HyperEdgeSegment, HyperEdgeSegmentRef};
-use crate::org::eclipse::elk::alg::layered::p5edges::orthogonal::hyper_edge_segment_dependency::HyperEdgeSegmentDependency;
+use crate::org::eclipse::elk::alg::layered::p5edges::orthogonal::hyper_edge_segment_dependency::{
+    DependencyType, HyperEdgeSegmentDependency, CRITICAL_DEPENDENCY_WEIGHT,
+};
 use crate::org::eclipse::elk::alg::layered::p5edges::orthogonal::hyper_edge_segment_splitter::HyperEdgeSegmentSplitter;
 
 pub struct OrthogonalRoutingGenerator {
@@ -80,113 +84,213 @@ impl OrthogonalRoutingGenerator {
         );
         self.trace_segments("initial", &edge_segments);
 
-        self.critical_conflict_threshold = Self::CRITICAL_CONFLICT_THRESHOLD_FACTOR
-            * self.minimum_horizontal_segment_distance(&edge_segments);
-
-        // Pre-extract flat segment extents and connection coordinates once before the O(S^2) loop
-        // to eliminate RefCell::borrow() churn and allow O(1) disjoint-interval skips.
+        // Pre-extract flat segment extents and connection coordinates once for both
+        // minimum-distance computation and dependency detection (eliminating RefCell churn).
         let num_segs = edge_segments.len();
         let mut seg_start = Vec::with_capacity(num_segs);
         let mut seg_end = Vec::with_capacity(num_segs);
         let mut seg_active = Vec::with_capacity(num_segs);
+        let mut has_incoming_coords = Vec::with_capacity(num_segs);
         let mut out_offsets = Vec::with_capacity(num_segs + 1);
         let mut out_coords: Vec<f64> = Vec::new();
         let mut in_offsets = Vec::with_capacity(num_segs + 1);
         let mut in_coords: Vec<f64> = Vec::new();
+        let mut active_indices: Vec<usize> = Vec::with_capacity(num_segs);
+        let mut all_active_ordered = true;
         out_offsets.push(0);
         in_offsets.push(0);
-        for segment in &edge_segments {
+        for (idx, segment) in edge_segments.iter().enumerate() {
             let g = segment.borrow();
             let s = g.start_coordinate();
             let e = g.end_coordinate();
+            let is_active = (s - e).abs() >= Self::TOLERANCE;
             seg_start.push(s);
             seg_end.push(e);
-            seg_active.push((s - e).abs() >= Self::TOLERANCE);
-            out_coords.extend_from_slice(g.outgoing_connection_coordinates());
+            seg_active.push(is_active);
+            if is_active {
+                if !s.is_finite() || !e.is_finite() || s > e {
+                    all_active_ordered = false;
+                }
+                active_indices.push(idx);
+            }
+            let out_slice = g.outgoing_connection_coordinates();
+            out_coords.extend_from_slice(out_slice);
             out_offsets.push(out_coords.len());
-            in_coords.extend_from_slice(g.incoming_connection_coordinates());
+            let in_slice = g.incoming_connection_coordinates();
+            has_incoming_coords.push(!in_slice.is_empty());
+            in_coords.extend_from_slice(in_slice);
             in_offsets.push(in_coords.len());
         }
 
+        let min_incoming = Self::minimum_difference(&in_coords);
+        let min_outgoing = Self::minimum_difference(&out_coords);
+        self.critical_conflict_threshold =
+            Self::CRITICAL_CONFLICT_THRESHOLD_FACTOR * min_incoming.min(min_outgoing);
+
         let max_thresh = self.conflict_threshold.max(self.critical_conflict_threshold);
         let can_interval_skip = max_thresh.is_finite() && max_thresh >= 0.0;
+        let use_sweep_line = can_interval_skip && all_active_ordered;
 
-        let mut critical_dependency_count = 0;
-        for i in 0..num_segs {
-            if !seg_active[i] {
-                continue;
-            }
+        let mut deps: Vec<SegmentDep> = Vec::new();
+        let mut crit_deps: Vec<SegmentDep> = Vec::new();
+
+        #[inline]
+        #[allow(clippy::too_many_arguments)]
+        fn evaluate_pair(
+            routing_gen: &OrthogonalRoutingGenerator,
+            i: usize,
+            j: usize,
+            seg_start: &[f64],
+            seg_end: &[f64],
+            out_offsets: &[usize],
+            out_coords: &[f64],
+            in_offsets: &[usize],
+            in_coords: &[f64],
+            deps: &mut Vec<SegmentDep>,
+            crit_deps: &mut Vec<SegmentDep>,
+        ) {
             let he1_start = seg_start[i];
             let he1_end = seg_end[i];
+            let he2_start = seg_start[j];
+            let he2_end = seg_end[j];
             let he1_out = &out_coords[out_offsets[i]..out_offsets[i + 1]];
             let he1_in = &in_coords[in_offsets[i]..in_offsets[i + 1]];
-            for j in (i + 1)..num_segs {
-                if !seg_active[j] {
+            let he2_out = &out_coords[out_offsets[j]..out_offsets[j + 1]];
+            let he2_in = &in_coords[in_offsets[j]..in_offsets[j + 1]];
+
+            let conflicts1 = routing_gen.count_conflicts(he1_out, he2_in);
+            let conflicts2 = routing_gen.count_conflicts(he2_out, he1_in);
+            let critical_conflicts_detected = conflicts1
+                == OrthogonalRoutingGenerator::CRITICAL_CONFLICTS_DETECTED
+                || conflicts2 == OrthogonalRoutingGenerator::CRITICAL_CONFLICTS_DETECTED;
+
+            let pi = i as u32;
+            let pj = j as u32;
+            if critical_conflicts_detected {
+                if conflicts1 == OrthogonalRoutingGenerator::CRITICAL_CONFLICTS_DETECTED {
+                    let dep = SegmentDep {
+                        source: pj,
+                        target: pi,
+                        weight: CRITICAL_DEPENDENCY_WEIGHT,
+                        is_critical: true,
+                    };
+                    deps.push(dep);
+                    crit_deps.push(dep);
+                }
+                if conflicts2 == OrthogonalRoutingGenerator::CRITICAL_CONFLICTS_DETECTED {
+                    let dep = SegmentDep {
+                        source: pi,
+                        target: pj,
+                        weight: CRITICAL_DEPENDENCY_WEIGHT,
+                        is_critical: true,
+                    };
+                    deps.push(dep);
+                    crit_deps.push(dep);
+                }
+            } else {
+                let crossings1 = OrthogonalRoutingGenerator::count_crossings(
+                    he1_out, he2_start, he2_end,
+                ) + OrthogonalRoutingGenerator::count_crossings(
+                    he2_in, he1_start, he1_end,
+                );
+                let crossings2 = OrthogonalRoutingGenerator::count_crossings(
+                    he2_out, he1_start, he1_end,
+                ) + OrthogonalRoutingGenerator::count_crossings(
+                    he1_in, he2_start, he2_end,
+                );
+                let dep_value1 = OrthogonalRoutingGenerator::CONFLICT_PENALTY * conflicts1
+                    + OrthogonalRoutingGenerator::CROSSING_PENALTY * crossings1;
+                let dep_value2 = OrthogonalRoutingGenerator::CONFLICT_PENALTY * conflicts2
+                    + OrthogonalRoutingGenerator::CROSSING_PENALTY * crossings2;
+                if dep_value1 < dep_value2 {
+                    deps.push(SegmentDep {
+                        source: pi,
+                        target: pj,
+                        weight: dep_value2 - dep_value1,
+                        is_critical: false,
+                    });
+                } else if dep_value1 > dep_value2 {
+                    deps.push(SegmentDep {
+                        source: pj,
+                        target: pi,
+                        weight: dep_value1 - dep_value2,
+                        is_critical: false,
+                    });
+                } else if dep_value1 > 0 && dep_value2 > 0 {
+                    deps.push(SegmentDep {
+                        source: pi,
+                        target: pj,
+                        weight: 0,
+                        is_critical: false,
+                    });
+                    deps.push(SegmentDep {
+                        source: pj,
+                        target: pi,
+                        weight: 0,
+                        is_critical: false,
+                    });
+                }
+            }
+        }
+
+        if use_sweep_line {
+            active_indices.sort_unstable_by(|&a, &b| {
+                seg_start[a].total_cmp(&seg_start[b]).then_with(|| a.cmp(&b))
+            });
+            let active_len = active_indices.len();
+            for pos_a in 0..active_len {
+                let a = active_indices[pos_a];
+                let a_end = seg_end[a];
+                for &b in &active_indices[(pos_a + 1)..active_len] {
+                    if a_end < seg_start[b] - max_thresh {
+                        break;
+                    }
+                    let (i, j) = if a < b { (a, b) } else { (b, a) };
+                    evaluate_pair(
+                        self,
+                        i,
+                        j,
+                        &seg_start,
+                        &seg_end,
+                        &out_offsets,
+                        &out_coords,
+                        &in_offsets,
+                        &in_coords,
+                        &mut deps,
+                        &mut crit_deps,
+                    );
+                }
+            }
+        } else {
+            for i in 0..num_segs {
+                if !seg_active[i] {
                     continue;
                 }
-                let he2_start = seg_start[j];
-                let he2_end = seg_end[j];
-                if can_interval_skip
-                    && (he1_end < he2_start - max_thresh || he2_end < he1_start - max_thresh)
-                {
-                    continue;
-                }
-                let he2_out = &out_coords[out_offsets[j]..out_offsets[j + 1]];
-                let he2_in = &in_coords[in_offsets[j]..in_offsets[j + 1]];
-
-                let conflicts1 = self.count_conflicts(he1_out, he2_in);
-                let conflicts2 = self.count_conflicts(he2_out, he1_in);
-                let critical_conflicts_detected = conflicts1 == Self::CRITICAL_CONFLICTS_DETECTED
-                    || conflicts2 == Self::CRITICAL_CONFLICTS_DETECTED;
-
-                if critical_conflicts_detected {
-                    if conflicts1 == Self::CRITICAL_CONFLICTS_DETECTED {
-                        HyperEdgeSegmentDependency::create_and_add_critical(
-                            &edge_segments[j],
-                            &edge_segments[i],
-                        );
-                        critical_dependency_count += 1;
+                let he1_start = seg_start[i];
+                let he1_end = seg_end[i];
+                for j in (i + 1)..num_segs {
+                    if !seg_active[j] {
+                        continue;
                     }
-                    if conflicts2 == Self::CRITICAL_CONFLICTS_DETECTED {
-                        HyperEdgeSegmentDependency::create_and_add_critical(
-                            &edge_segments[i],
-                            &edge_segments[j],
-                        );
-                        critical_dependency_count += 1;
+                    if can_interval_skip
+                        && (he1_end < seg_start[j] - max_thresh
+                            || seg_end[j] < he1_start - max_thresh)
+                    {
+                        continue;
                     }
-                } else {
-                    let crossings1 = Self::count_crossings(he1_out, he2_start, he2_end)
-                        + Self::count_crossings(he2_in, he1_start, he1_end);
-                    let crossings2 = Self::count_crossings(he2_out, he1_start, he1_end)
-                        + Self::count_crossings(he1_in, he2_start, he2_end);
-                    let dep_value1 =
-                        Self::CONFLICT_PENALTY * conflicts1 + Self::CROSSING_PENALTY * crossings1;
-                    let dep_value2 =
-                        Self::CONFLICT_PENALTY * conflicts2 + Self::CROSSING_PENALTY * crossings2;
-                    if dep_value1 < dep_value2 {
-                        HyperEdgeSegmentDependency::create_and_add_regular(
-                            &edge_segments[i],
-                            &edge_segments[j],
-                            dep_value2 - dep_value1,
-                        );
-                    } else if dep_value1 > dep_value2 {
-                        HyperEdgeSegmentDependency::create_and_add_regular(
-                            &edge_segments[j],
-                            &edge_segments[i],
-                            dep_value1 - dep_value2,
-                        );
-                    } else if dep_value1 > 0 && dep_value2 > 0 {
-                        HyperEdgeSegmentDependency::create_and_add_regular(
-                            &edge_segments[i],
-                            &edge_segments[j],
-                            0,
-                        );
-                        HyperEdgeSegmentDependency::create_and_add_regular(
-                            &edge_segments[j],
-                            &edge_segments[i],
-                            0,
-                        );
-                    }
+                    evaluate_pair(
+                        self,
+                        i,
+                        j,
+                        &seg_start,
+                        &seg_end,
+                        &out_offsets,
+                        &out_coords,
+                        &in_offsets,
+                        &in_coords,
+                        &mut deps,
+                        &mut crit_deps,
+                    );
                 }
             }
         }
@@ -196,9 +300,115 @@ impl OrthogonalRoutingGenerator {
             .get_property(InternalProperties::RANDOM)
             .unwrap_or_default();
         let mut random = random;
-        if critical_dependency_count >= 2 {
-            self.break_critical_cycles(&mut edge_segments, &mut random);
+
+        // Check for critical cycles directly on the tiny flat critical-dependency slice first.
+        // Only materialize Rc<RefCell<HyperEdgeSegmentDependency>> if a genuine critical cycle
+        // requires HyperEdgeSegmentSplitter; otherwise stay 100% on the zero-Rc flat arena path!
+        let critical_cycle_mark = if crit_deps.len() >= 2 {
+            let crit_mark = HyperEdgeCycleDetector::detect_cycles_flat(
+                num_segs,
+                &crit_deps,
+                true,
+                use_sweep_line,
+                &mut random,
+            );
+            if crit_deps
+                .iter()
+                .any(|d| crit_mark[d.source as usize] > crit_mark[d.target as usize])
+            {
+                Some(crit_mark)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        if critical_cycle_mark.is_none() {
+            // Fast flat-arena path: zero Rc<RefCell<HyperEdgeSegmentDependency>> allocations
+            // and zero O(deg) Vec remove/reverse scans.
+            self.trace_segments("after_critical", &edge_segments);
+            let mark = HyperEdgeCycleDetector::detect_cycles_flat(
+                num_segs,
+                &deps,
+                false,
+                use_sweep_line,
+                &mut random,
+            );
+            for dep in &mut deps {
+                if mark[dep.source as usize] > mark[dep.target as usize] {
+                    if dep.weight == 0 {
+                        dep.weight = -1;
+                    } else {
+                        std::mem::swap(&mut dep.source, &mut dep.target);
+                    }
+                }
+            }
+            self.trace_segments("after_noncritical", &edge_segments);
+
+            let slots = Self::topological_numbering_flat(num_segs, &deps, &has_incoming_coords);
+            let mut rank_count = -1;
+            for (idx, segment) in edge_segments.iter().enumerate() {
+                if !seg_active[idx] {
+                    continue;
+                }
+                let slot = slots[idx];
+                segment.borrow_mut().set_routing_slot(slot);
+                let segment_guard = segment.borrow();
+                rank_count = rank_count.max(slot);
+                self.routing_strategy.calculate_bend_points(
+                    &segment_guard,
+                    start_pos,
+                    self.edge_spacing,
+                    sync,
+                );
+            }
+
+            self.routing_strategy.clear_created_junction_points();
+            return rank_count + 1;
         }
+
+        // Genuine critical cycle splitting path: stably restore exact (i, j) pair order,
+        // materialize Rc dependencies for HyperEdgeSegmentSplitter, reuse `crit_mark`
+        // (preserving exact RNG state), then finish normally.
+        let crit_mark = critical_cycle_mark.unwrap();
+        if use_sweep_line {
+            deps.sort_by_key(|d| (d.source.min(d.target), d.source.max(d.target)));
+        }
+        for dep in &deps {
+            let src = &edge_segments[dep.source as usize];
+            let tgt = &edge_segments[dep.target as usize];
+            if dep.is_critical {
+                HyperEdgeSegmentDependency::create_and_add_critical(src, tgt);
+            } else {
+                HyperEdgeSegmentDependency::create_and_add_regular(src, tgt, dep.weight);
+            }
+        }
+        for (idx, segment) in edge_segments.iter().enumerate() {
+            segment.borrow_mut().mark = crit_mark[idx];
+        }
+        let mut cycle_dependencies = Vec::new();
+        for (src_idx, segment) in edge_segments.iter().enumerate() {
+            let src_mark = crit_mark[src_idx];
+            let seg_guard = segment.borrow();
+            for dep in seg_guard.outgoing_segment_dependencies() {
+                let dep_guard = dep.borrow();
+                if dep_guard.dependency_type() == DependencyType::Critical {
+                    if let Some(target) = dep_guard.target() {
+                        let tgt_mark = target.borrow().mark;
+                        if src_mark > tgt_mark {
+                            cycle_dependencies.push(dep.clone());
+                        }
+                    }
+                }
+            }
+        }
+        HyperEdgeSegmentSplitter::split_segments(
+            self,
+            &cycle_dependencies,
+            &mut edge_segments,
+            self.critical_conflict_threshold,
+        );
         self.trace_segments("after_critical", &edge_segments);
 
         Self::break_non_critical_cycles(&edge_segments, &mut random);
@@ -434,31 +644,6 @@ impl OrthogonalRoutingGenerator {
         crossings
     }
 
-    fn minimum_horizontal_segment_distance(&self, edge_segments: &[HyperEdgeSegmentRef]) -> f64 {
-        let mut incoming: Vec<f64> = Vec::new();
-        let mut outgoing: Vec<f64> = Vec::new();
-        for segment in edge_segments {
-            let segment_guard = segment.borrow();
-            incoming.extend(
-                segment_guard
-                    .incoming_connection_coordinates()
-                    .iter()
-                    .cloned(),
-            );
-            outgoing.extend(
-                segment_guard
-                    .outgoing_connection_coordinates()
-                    .iter()
-                    .cloned(),
-            );
-        }
-
-        let min_incoming = Self::minimum_difference(&incoming);
-        let min_outgoing = Self::minimum_difference(&outgoing);
-
-        min_incoming.min(min_outgoing)
-    }
-
     fn minimum_difference(numbers: &[f64]) -> f64 {
         if numbers.len() < 2 {
             return f64::MAX;
@@ -486,20 +671,6 @@ impl OrthogonalRoutingGenerator {
         min_difference
     }
 
-    fn break_critical_cycles(
-        &mut self,
-        edge_segments: &mut Vec<HyperEdgeSegmentRef>,
-        random: &mut Random,
-    ) {
-        let cycle_dependencies = HyperEdgeCycleDetector::detect_cycles(edge_segments, true, random);
-        HyperEdgeSegmentSplitter::split_segments(
-            self,
-            &cycle_dependencies,
-            edge_segments,
-            self.critical_conflict_threshold,
-        );
-    }
-
     pub fn break_non_critical_cycles(edge_segments: &[HyperEdgeSegmentRef], random: &mut Random) {
         let cycle_dependencies =
             HyperEdgeCycleDetector::detect_cycles(edge_segments, false, random);
@@ -510,6 +681,105 @@ impl OrthogonalRoutingGenerator {
                 HyperEdgeSegmentDependency::reverse(&dep);
             }
         }
+    }
+
+    fn topological_numbering_flat(
+        n: usize,
+        deps: &[SegmentDep],
+        has_incoming_coords: &[bool],
+    ) -> Vec<i32> {
+        let mut in_deg = vec![0i32; n];
+        let mut out_deg = vec![0i32; n];
+        for dep in deps {
+            if dep.weight < 0 {
+                continue;
+            }
+            out_deg[dep.source as usize] += 1;
+            in_deg[dep.target as usize] += 1;
+        }
+
+        let mut out_offsets = Vec::with_capacity(n + 1);
+        let mut in_offsets = Vec::with_capacity(n + 1);
+        let mut out_sum = 0usize;
+        let mut in_sum = 0usize;
+        out_offsets.push(0);
+        in_offsets.push(0);
+        for i in 0..n {
+            out_sum += out_deg[i] as usize;
+            in_sum += in_deg[i] as usize;
+            out_offsets.push(out_sum);
+            in_offsets.push(in_sum);
+        }
+
+        let mut out_targets = vec![0usize; out_sum];
+        let mut in_sources = vec![0usize; in_sum];
+        let mut out_cursor = out_offsets[..n].to_vec();
+        let mut in_cursor = in_offsets[..n].to_vec();
+        for dep in deps {
+            if dep.weight < 0 {
+                continue;
+            }
+            let src = dep.source as usize;
+            let tgt = dep.target as usize;
+            let po = out_cursor[src];
+            out_cursor[src] = po + 1;
+            out_targets[po] = tgt;
+            let pi = in_cursor[tgt];
+            in_cursor[tgt] = pi + 1;
+            in_sources[pi] = src;
+        }
+
+        let mut slots = vec![0i32; n];
+        let mut sources: VecDeque<usize> = VecDeque::new();
+        let mut rightward_targets: VecDeque<usize> = VecDeque::new();
+        for i in 0..n {
+            if in_deg[i] == 0 {
+                sources.push_back(i);
+            }
+            if out_deg[i] == 0 && !has_incoming_coords[i] {
+                rightward_targets.push_back(i);
+            }
+        }
+
+        let mut max_rank = -1;
+        while let Some(node) = sources.pop_front() {
+            let new_slot = slots[node] + 1;
+            for &tgt in &out_targets[out_offsets[node]..out_offsets[node + 1]] {
+                if slots[tgt] < new_slot {
+                    slots[tgt] = new_slot;
+                }
+                if slots[tgt] > max_rank {
+                    max_rank = slots[tgt];
+                }
+                in_deg[tgt] -= 1;
+                if in_deg[tgt] == 0 {
+                    sources.push_back(tgt);
+                }
+            }
+        }
+
+        if max_rank > -1 {
+            for &node in &rightward_targets {
+                slots[node] = max_rank;
+            }
+            while let Some(node) = rightward_targets.pop_front() {
+                let new_slot = slots[node] - 1;
+                for &src in &in_sources[in_offsets[node]..in_offsets[node + 1]] {
+                    if has_incoming_coords[src] {
+                        continue;
+                    }
+                    if slots[src] > new_slot {
+                        slots[src] = new_slot;
+                    }
+                    out_deg[src] -= 1;
+                    if out_deg[src] == 0 {
+                        rightward_targets.push_back(src);
+                    }
+                }
+            }
+        }
+
+        slots
     }
 
     fn topological_numbering(segments: &[HyperEdgeSegmentRef]) {

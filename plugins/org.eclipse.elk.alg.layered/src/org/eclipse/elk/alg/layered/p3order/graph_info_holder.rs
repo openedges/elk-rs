@@ -130,6 +130,7 @@ impl GraphInfoHolder {
             node_influence,
             port_influence,
             thoroughness,
+            false,
         );
         // Graph lock is NOT held here — safe to use from_graph.
         holder.init_arena_sync(Arc::new(ArenaSync::from_graph(&graph)));
@@ -205,6 +206,7 @@ impl GraphInfoHolder {
             node_influence,
             port_influence,
             thoroughness,
+            true,
         );
         // Graph is borrowed as &mut LGraph — use from_lgraph to avoid re-locking.
         holder.init_arena_sync(Arc::new(ArenaSync::from_lgraph(graph)));
@@ -229,6 +231,7 @@ impl GraphInfoHolder {
         node_influence: f64,
         port_influence: f64,
         thoroughness: i32,
+        allow_deferred_port_sync: bool,
     ) -> Self {
         let trace = ElkTrace::global().crossmin;
         if trace {
@@ -351,7 +354,26 @@ impl GraphInfoHolder {
         }
 
         // Build snapshot now that all graph_element().id values are finalized.
-        let snapshot = Arc::new(CrossMinSnapshot::build(&order, holder.n_ports));
+        let mut snapshot = CrossMinSnapshot::build(&order, holder.n_ports);
+        let et = ElkTrace::global();
+        if allow_deferred_port_sync
+            && !has_parent
+            && !snapshot.has_any_nested_graph()
+            && !snapshot.has_any_north_south()
+            && !snapshot.has_any_hyperedges()
+            && cross_min_type == CrossMinType::Barycenter
+            && !force_model_order
+            && node_influence == 0.0
+            && port_influence == 0.0
+            && !et.crossmin
+            && !et.crossmin_stats
+            && !et.crossmin_timing
+            && !et.port_ranks
+            && !et.crossings_breakdown
+        {
+            snapshot.enable_deferred_port_sync();
+        }
+        let snapshot = Arc::new(snapshot);
         if trace {
             eprintln!("crossmin: graph_info_holder snapshot built (nodes={}, ports={})",
                 snapshot.n_nodes(), snapshot.n_ports());

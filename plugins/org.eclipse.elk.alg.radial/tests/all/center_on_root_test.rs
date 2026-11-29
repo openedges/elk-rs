@@ -119,6 +119,48 @@ fn test_larger_graph_centering() {
     assert!((parent_h / 2.0 - (root_y + margins.top + root_h / 2.0)).abs() < 0.1);
 }
 
+#[test]
+fn test_overlap_removal_uses_nonzero_default_step() {
+    init_radial_options();
+    let parent = ElkGraphUtil::create_graph();
+    let root = ElkGraphUtil::create_node(Some(parent.clone()));
+    set_dimensions(&root, 40.0, 40.0);
+
+    let mut children = Vec::new();
+    for _ in 0..12 {
+        let child = ElkGraphUtil::create_node(Some(parent.clone()));
+        set_dimensions(&child, 40.0, 40.0);
+        ElkGraphUtil::create_simple_edge(
+            ElkConnectableShapeRef::Node(root.clone()),
+            ElkConnectableShapeRef::Node(child.clone()),
+        );
+        children.push(child);
+    }
+
+    set_node_property(
+        &parent,
+        CoreOptions::ALGORITHM,
+        RadialOptions::ALGORITHM_ID.to_string(),
+    );
+    set_node_property(&parent, RadialOptions::RADIUS, 30.0);
+
+    let mut layout_provider = RadialLayoutProvider::new();
+    layout_provider.layout(&parent, &mut BasicProgressMonitor::new());
+
+    // Verify adjacent children on the ring no longer overlap
+    let n = children.len();
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let (x1, y1, w1, h1) = node_bounds(&children[i]);
+        let (x2, y2, w2, h2) = node_bounds(&children[j]);
+        let overlaps = x1 < x2 + w2 && x2 < x1 + w1 && y1 < y2 + h2 && y2 < y1 + h1;
+        assert!(
+            !overlaps,
+            "adjacent radial nodes {i} and {j} still overlap: ({x1},{y1},{w1},{h1}) vs ({x2},{y2},{w2},{h2})"
+        );
+    }
+}
+
 fn set_dimensions(node: &ElkNodeRef, width: f64, height: f64) {
     let mut node_mut = node.borrow_mut();
     let shape = node_mut.connectable().shape();

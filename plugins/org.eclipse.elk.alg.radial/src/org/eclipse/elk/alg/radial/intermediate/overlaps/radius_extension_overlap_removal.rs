@@ -1,6 +1,6 @@
-use std::collections::HashMap;
-use std::collections::HashSet;
 use std::rc::Rc;
+
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_processor::ILayoutProcessor;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::core_options::CoreOptions;
@@ -25,7 +25,7 @@ impl RadiusExtensionOverlapRemoval {
         graph: &ElkNodeRef,
         nodes: Vec<ElkNodeRef>,
         progress_monitor: &mut dyn IElkProgressMonitor,
-        successor_cache: &HashMap<usize, Vec<ElkNodeRef>>,
+        successor_cache: &FxHashMap<usize, Vec<ElkNodeRef>>,
         root_cx: f64,
         root_cy: f64,
     ) {
@@ -59,7 +59,15 @@ impl RadiusExtensionOverlapRemoval {
         let spacing = self.base.get_spacing();
         let step = self.base.get_compaction_step() as f64;
         let mut iterations = 0usize;
-        while AbstractRadiusExtensionCompaction::overlap_layer_soa(&xs, &ys, &ws, &hs, spacing) {
+        let mut overlap_hint = 0usize;
+        while AbstractRadiusExtensionCompaction::overlap_layer_soa_from(
+            &xs,
+            &ys,
+            &ws,
+            &hs,
+            spacing,
+            &mut overlap_hint,
+        ) {
             if iterations >= 10_000 {
                 break;
             }
@@ -211,10 +219,10 @@ impl ILayoutProcessor<ElkNodeRef> for RadiusExtensionOverlapRemoval {
 /// Cached next-level lookup using pre-built successor cache.
 fn get_next_level_cached(
     nodes: &[ElkNodeRef],
-    cache: &HashMap<usize, Vec<ElkNodeRef>>,
+    cache: &FxHashMap<usize, Vec<ElkNodeRef>>,
 ) -> Vec<ElkNodeRef> {
     let mut successors = Vec::new();
-    let mut seen = HashSet::new();
+    let mut seen = FxHashSet::default();
     for node in nodes {
         let key = Rc::as_ptr(node) as usize;
         if let Some(children) = cache.get(&key) {

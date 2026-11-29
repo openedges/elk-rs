@@ -1,9 +1,14 @@
 use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef;
 
-#[derive(Default)]
 pub struct AbstractRadiusExtensionCompaction {
     compaction_step: i32,
     spacing: f64,
+}
+
+impl Default for AbstractRadiusExtensionCompaction {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl AbstractRadiusExtensionCompaction {
@@ -51,13 +56,31 @@ impl AbstractRadiusExtensionCompaction {
 
     /// SoA overlap check — operates on plain f64 slices, zero borrows.
     pub fn overlap_layer_soa(x: &[f64], y: &[f64], w: &[f64], h: &[f64], spacing: f64) -> bool {
+        let mut hint = 0usize;
+        Self::overlap_layer_soa_from(x, y, w, h, spacing, &mut hint)
+    }
+
+    /// SoA overlap check starting from `start_hint` (wrapping around `0..n`).
+    /// On repeated expansion iterations the previously overlapping pair usually still overlaps,
+    /// turning repeated O(n) scans into O(1) checks with identical boolean result.
+    pub fn overlap_layer_soa_from(
+        x: &[f64],
+        y: &[f64],
+        w: &[f64],
+        h: &[f64],
+        spacing: f64,
+        start_hint: &mut usize,
+    ) -> bool {
         let n = x.len();
         if n < 2 {
             return false;
         }
         let half_s = spacing / 2.0;
-        for i in 0..n {
-            let j = if i < n - 1 { i + 1 } else { 0 };
+        let start = *start_hint % n;
+        for offset in 0..n {
+            let sum = start + offset;
+            let i = if sum < n { sum } else { sum - n };
+            let j = if i + 1 < n { i + 1 } else { 0 };
             let x1 = x[i] - half_s;
             let y1 = y[i] - half_s;
             let w1 = w[i] + spacing;
@@ -67,6 +90,7 @@ impl AbstractRadiusExtensionCompaction {
             let w2 = w[j] + spacing;
             let h2 = h[j] + spacing;
             if x1 < x2 + w2 && x2 < x1 + w1 && y1 < y2 + h2 && y2 < y1 + h1 {
+                *start_hint = i;
                 return true;
             }
         }

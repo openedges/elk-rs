@@ -1,5 +1,6 @@
-use std::collections::HashMap;
 use std::rc::Rc;
+
+use rustc_hash::FxHashMap;
 
 use org_eclipse_elk_core::org::eclipse::elk::core::options::core_options::CoreOptions;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef;
@@ -14,8 +15,8 @@ use crate::org::eclipse::elk::alg::radial::sorting::IRadialSorter;
 #[derive(Default)]
 pub struct AnnulusWedgeCompaction {
     base: AbstractRadiusExtensionCompaction,
-    left_contour: HashMap<usize, Vec<ElkNodeRef>>,
-    right_contour: HashMap<usize, Vec<ElkNodeRef>>,
+    left_contour: FxHashMap<usize, Vec<ElkNodeRef>>,
+    right_contour: FxHashMap<usize, Vec<ElkNodeRef>>,
     sorter: Option<Box<dyn IRadialSorter>>,
 }
 
@@ -23,8 +24,8 @@ impl AnnulusWedgeCompaction {
     pub fn new() -> Self {
         AnnulusWedgeCompaction {
             base: AbstractRadiusExtensionCompaction::new(),
-            left_contour: HashMap::new(),
-            right_contour: HashMap::new(),
+            left_contour: FxHashMap::default(),
+            right_contour: FxHashMap::default(),
             sorter: None,
         }
     }

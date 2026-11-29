@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::sync::atomic::Ordering as AtomicOrdering;
 use std::sync::Arc;
 
 use org_eclipse_elk_core::org::eclipse::elk::core::util::elk_trace::ElkTrace;
@@ -28,6 +29,8 @@ pub struct CrossingsCounter {
     scratch_port_ids: Vec<u32>,
     /// Reusable scratch buffer for per-node side-filtered port IDs
     scratch_filtered: Vec<u32>,
+    /// Reusable flat Vec for pending Fenwick tree insertions in snapshot paths
+    scratch_ends: Vec<usize>,
 }
 
 impl CrossingsCounter {
@@ -43,10 +46,15 @@ impl CrossingsCounter {
             scratch_edge_buf: Vec::new(),
             scratch_port_ids: Vec::new(),
             scratch_filtered: Vec::new(),
+            scratch_ends: Vec::new(),
         }
     }
 
     pub fn set_snapshot(&mut self, snapshot: Arc<CrossMinSnapshot>) {
+        let n_ports = snapshot.n_ports() as usize;
+        if self.port_positions.len() < n_ports {
+            self.port_positions.resize(n_ports, 0);
+        }
         self.snapshot = Some(snapshot);
     }
 
@@ -77,8 +85,16 @@ impl CrossingsCounter {
         left_layer: &[LNodeRef],
         right_layer: &[LNodeRef],
     ) -> i32 {
+        if left_layer.is_empty() || right_layer.is_empty() {
+            return 0;
+        }
         let snap = self.snapshot.clone();
         if let Some(ref snap) = snap {
+            let left_l = snap.node_layer_index(&left_layer[0]) as usize;
+            let right_l = snap.node_layer_index(&right_layer[0]) as usize;
+            if right_l == left_l + 1 && snap.is_layer_pair_pure_bipartite(left_l) {
+                return self.count_crossings_pure_bipartite_snap(snap, left_layer, right_layer);
+            }
             let mut port_ids = std::mem::take(&mut self.scratch_port_ids);
             port_ids.clear();
             self.init_positions_snap(snap, left_layer, &mut port_ids, PortSide::East, true, false);
@@ -94,9 +110,142 @@ impl CrossingsCounter {
         }
     }
 
+    /// Exact fast path when every edge touching East of `left_layer` connects strictly
+    /// to West of `right_layer` and vice versa (no in-layer or cross-side edges).
+    /// Uses a half-size Fenwick tree (K = right-layer West ports) with zero `remove_all`
+    /// calls and zero second-pass iteration over `right_layer`.
+    fn count_crossings_pure_bipartite_snap(
+        &mut self,
+        snap: &CrossMinSnapshot,
+        left_layer: &[LNodeRef],
+        right_layer: &[LNodeRef],
+    ) -> i32 {
+        let deferred = snap.deferred_port_sync();
+        let n_ports = snap.n_ports() as usize;
+        if self.port_positions.len() < n_ports {
+            self.port_positions.resize(n_ports, 0);
+        }
+
+        // 1. Index right_layer West ports bottom-up (need_reverse = false for West + bottom-up).
+        let mut right_count = 0i32;
+        if deferred {
+            for node in right_layer.iter().rev() {
+                let flat = snap.node_flat_index(node);
+                for slot in snap.live_node_ports(flat) {
+                    let pid = slot.load(AtomicOrdering::Relaxed);
+                    if snap.port_side_of(pid) == PortSide::West {
+                        self.port_positions[pid as usize] = right_count;
+                        right_count += 1;
+                    }
+                }
+            }
+        } else {
+            for node in right_layer.iter().rev() {
+                let flat = snap.node_flat_index(node);
+                if snap.node_ports_immutable_order(flat) {
+                    for &pid in snap.node_ports(flat) {
+                        if snap.port_side_of(pid) == PortSide::West {
+                            self.port_positions[pid as usize] = right_count;
+                            right_count += 1;
+                        }
+                    }
+                } else {
+                    let node_guard = node.lock();
+                    for p in node_guard.ports() {
+                        let pid = snap.port_id(p);
+                        if snap.port_side_of(pid) == PortSide::West {
+                            self.port_positions[pid as usize] = right_count;
+                            right_count += 1;
+                        }
+                    }
+                }
+            }
+        }
+
+        if right_count == 0 {
+            return 0;
+        }
+        self.index_tree.reset_sums_only(right_count as usize);
+
+        // 2. Sweep left_layer East ports top-down (need_reverse = false for East + top-down).
+        let mut crossings = 0i32;
+        let port_positions = &self.port_positions;
+        let index_tree = &mut self.index_tree;
+        let ends = &mut self.scratch_ends;
+
+        macro_rules! process_east_port {
+            ($pid:expr) => {{
+                let preds = snap.port_predecessors($pid);
+                let succs = snap.port_successors($pid);
+                let deg = preds.len() + succs.len();
+                if deg == 1 {
+                    let other_pid = if !succs.is_empty() { succs[0] } else { preds[0] };
+                    let end_pos = port_positions[other_pid as usize] as usize;
+                    crossings += index_tree.rank(end_pos);
+                    index_tree.add_sum_only(end_pos);
+                } else if deg > 1 {
+                    ends.clear();
+                    for &other_pid in preds {
+                        let end_pos = port_positions[other_pid as usize] as usize;
+                        crossings += index_tree.rank(end_pos);
+                        ends.push(end_pos);
+                    }
+                    for &other_pid in succs {
+                        let end_pos = port_positions[other_pid as usize] as usize;
+                        crossings += index_tree.rank(end_pos);
+                        ends.push(end_pos);
+                    }
+                    for &end_pos in ends.iter() {
+                        index_tree.add_sum_only(end_pos);
+                    }
+                }
+            }};
+        }
+
+        if deferred {
+            for node in left_layer {
+                let flat = snap.node_flat_index(node);
+                for slot in snap.live_node_ports(flat) {
+                    let pid = slot.load(AtomicOrdering::Relaxed);
+                    if snap.port_side_of(pid) == PortSide::East {
+                        process_east_port!(pid);
+                    }
+                }
+            }
+        } else {
+            for node in left_layer {
+                let flat = snap.node_flat_index(node);
+                if snap.node_ports_immutable_order(flat) {
+                    for &pid in snap.node_ports(flat) {
+                        if snap.port_side_of(pid) == PortSide::East {
+                            process_east_port!(pid);
+                        }
+                    }
+                } else {
+                    let node_guard = node.lock();
+                    for p in node_guard.ports() {
+                        let pid = snap.port_id(p);
+                        if snap.port_side_of(pid) == PortSide::East {
+                            process_east_port!(pid);
+                        }
+                    }
+                }
+            }
+        }
+
+        crossings
+    }
+
     pub fn count_in_layer_crossings_on_side(&mut self, nodes: &[LNodeRef], side: PortSide) -> i32 {
+        if nodes.is_empty() {
+            return 0;
+        }
         let snap = self.snapshot.clone();
         if let Some(ref snap) = snap {
+            let layer_idx = snap.node_layer_index(&nodes[0]) as usize;
+            if !snap.layer_side_has_in_layer_edges(layer_idx, side) {
+                return 0;
+            }
             let mut port_ids = std::mem::take(&mut self.scratch_port_ids);
             port_ids.clear();
             self.init_positions_snap(snap, nodes, &mut port_ids, side, true, true);
@@ -626,13 +775,64 @@ impl CrossingsCounter {
             PortSide::East => !top_down,
             _ => top_down,
         };
+        let deferred = snap.deferred_port_sync();
+        let n_ports = snap.n_ports() as usize;
+        if self.port_positions.len() < n_ports {
+            self.port_positions.resize(n_ports, 0);
+        }
         let mut filtered = std::mem::take(&mut self.scratch_filtered);
         for step in 0..len {
             let i = if top_down { step } else { len - 1 - step };
             let node = &nodes[i];
             let flat = snap.node_flat_index(node);
+            if !need_reverse {
+                let start_count = num_ports;
+                if deferred {
+                    for slot in snap.live_node_ports(flat) {
+                        let pid = slot.load(AtomicOrdering::Relaxed);
+                        if snap.port_side_of(pid) == side {
+                            self.port_positions[pid as usize] = num_ports;
+                            num_ports += 1;
+                            port_ids.push(pid);
+                        }
+                    }
+                } else if snap.node_ports_immutable_order(flat) {
+                    for &pid in snap.node_ports(flat) {
+                        if snap.port_side_of(pid) == side {
+                            self.port_positions[pid as usize] = num_ports;
+                            num_ports += 1;
+                            port_ids.push(pid);
+                        }
+                    }
+                } else {
+                    let node_guard = node.lock();
+                    for p in node_guard.ports() {
+                        let pid = snap.port_id(p);
+                        if snap.port_side_of(pid) == side {
+                            self.port_positions[pid as usize] = num_ports;
+                            num_ports += 1;
+                            port_ids.push(pid);
+                        }
+                    }
+                }
+                if get_cardinalities {
+                    let nid = snap.node_graph_id_of(flat) as usize;
+                    if nid < self.node_cardinalities.len() {
+                        self.node_cardinalities[nid] = num_ports - start_count;
+                    }
+                }
+                continue;
+            }
+
             filtered.clear();
-            if snap.node_ports_immutable_order(flat) {
+            if deferred {
+                for slot in snap.live_node_ports(flat) {
+                    let pid = slot.load(AtomicOrdering::Relaxed);
+                    if snap.port_side_of(pid) == side {
+                        filtered.push(pid);
+                    }
+                }
+            } else if snap.node_ports_immutable_order(flat) {
                 for &pid in snap.node_ports(flat) {
                     if snap.port_side_of(pid) == side {
                         filtered.push(pid);
@@ -647,7 +847,7 @@ impl CrossingsCounter {
                     }
                 }
             }
-            if need_reverse && filtered.len() > 1 {
+            if filtered.len() > 1 {
                 filtered.reverse();
             }
 
@@ -659,11 +859,7 @@ impl CrossingsCounter {
             }
 
             for &pid in &filtered {
-                let pid_usize = pid as usize;
-                if pid_usize >= self.port_positions.len() {
-                    self.port_positions.resize(pid_usize + 1, 0);
-                }
-                self.port_positions[pid_usize] = num_ports;
+                self.port_positions[pid as usize] = num_ports;
                 num_ports += 1;
             }
             port_ids.extend_from_slice(&filtered);
@@ -869,25 +1065,41 @@ impl CrossingsCounter {
         ports: &[u32],
     ) -> i32 {
         let mut crossings = 0;
+        let port_positions = &self.port_positions;
+        let index_tree = &mut self.index_tree;
+        let ends = &mut self.scratch_ends;
         for &pid in ports {
-            let current_position = *self.port_positions.get(pid as usize).unwrap_or(&0);
-            self.index_tree.remove_all(current_position as usize);
-            for &other_pid in snap.port_predecessors(pid) {
-                let end_position = *self.port_positions.get(other_pid as usize).unwrap_or(&0);
+            let current_position = port_positions[pid as usize];
+            index_tree.remove_all(current_position as usize);
+            let preds = snap.port_predecessors(pid);
+            let succs = snap.port_successors(pid);
+            let deg = preds.len() + succs.len();
+            if deg == 1 {
+                let other_pid = if !succs.is_empty() { succs[0] } else { preds[0] };
+                let end_position = port_positions[other_pid as usize];
                 if end_position > current_position {
-                    crossings += self.index_tree.rank(end_position as usize);
-                    self.ends.push_back(end_position);
+                    crossings += index_tree.rank(end_position as usize);
+                    index_tree.add(end_position as usize);
                 }
-            }
-            for &other_pid in snap.port_successors(pid) {
-                let end_position = *self.port_positions.get(other_pid as usize).unwrap_or(&0);
-                if end_position > current_position {
-                    crossings += self.index_tree.rank(end_position as usize);
-                    self.ends.push_back(end_position);
+            } else if deg > 1 {
+                ends.clear();
+                for &other_pid in preds {
+                    let end_position = port_positions[other_pid as usize];
+                    if end_position > current_position {
+                        crossings += index_tree.rank(end_position as usize);
+                        ends.push(end_position as usize);
+                    }
                 }
-            }
-            while let Some(end_pos) = self.ends.pop_back() {
-                self.index_tree.add(end_pos as usize);
+                for &other_pid in succs {
+                    let end_position = port_positions[other_pid as usize];
+                    if end_position > current_position {
+                        crossings += index_tree.rank(end_position as usize);
+                        ends.push(end_position as usize);
+                    }
+                }
+                for &end_pos in ends.iter() {
+                    index_tree.add(end_pos);
+                }
             }
         }
         crossings

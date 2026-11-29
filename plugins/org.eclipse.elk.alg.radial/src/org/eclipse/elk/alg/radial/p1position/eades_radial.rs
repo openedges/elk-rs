@@ -1,6 +1,7 @@
-use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::rc::Rc;
+
+use rustc_hash::FxHashMap;
 
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_phase::ILayoutPhase;
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::layout_processor_configuration::LayoutProcessorConfiguration;
@@ -23,7 +24,7 @@ pub struct EadesRadial;
 struct RadialSoA {
     nodes: Vec<ElkNodeRef>,
     /// node_key → index mapping
-    key_to_idx: HashMap<usize, usize>,
+    key_to_idx: FxHashMap<usize, usize>,
     /// Half-width per node (width / 2.0)
     half_w: Vec<f64>,
     /// Half-height per node (height / 2.0)
@@ -36,12 +37,12 @@ impl RadialSoA {
     /// Build SoA from tree caches — one borrow per node to extract sizes.
     fn build(
         root: &ElkNodeRef,
-        successor_cache: &HashMap<usize, Vec<ElkNodeRef>>,
-        leaf_cache: &HashMap<usize, f64>,
+        successor_cache: &FxHashMap<usize, Vec<ElkNodeRef>>,
+        leaf_cache: &FxHashMap<usize, f64>,
     ) -> Self {
         // BFS to discover all nodes
         let mut nodes: Vec<ElkNodeRef> = Vec::new();
-        let mut key_to_idx: HashMap<usize, usize> = HashMap::new();
+        let mut key_to_idx: FxHashMap<usize, usize> = FxHashMap::default();
         let mut queue: std::collections::VecDeque<ElkNodeRef> = std::collections::VecDeque::new();
 
         let root_key = Rc::as_ptr(root) as usize;
@@ -164,7 +165,7 @@ impl EadesRadial {
         root: &ElkNodeRef,
         radius: f64,
         sorter: &mut Option<Box<dyn IRadialSorter>>,
-        successor_cache: &HashMap<usize, Vec<ElkNodeRef>>,
+        successor_cache: &FxHashMap<usize, Vec<ElkNodeRef>>,
         current_radius: f64,
         min_alpha: f64,
         max_alpha: f64,
