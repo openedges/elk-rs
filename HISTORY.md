@@ -3,6 +3,43 @@
 - 본 문서는 기존 `AGENTS.md`의 `진행된 작업` 섹션을 분리 보관한 기록이다.
 - 신규 단계 완료 시 이 문서에 누적 기록하고, `AGENTS.md`의 핵심 스냅샷/우선순위를 동기화한다.
 
+## NAPI / WASM 전용 프로파일링·최적화 및 `0.12.2` vs `0.12.3` 정식 A/B 검증 (0.12.3, 2026-11-30)
+
+- **배경 및 병목 프로파일링**:
+  - Phase 3 직후 동일 머신(Apple M1)에서 `0.12.2 (main)` NAPI/WASM 워크트리 기준선과 내부 단계별 프로파일(`parse`, `import`, `layout`, `transfer`, `serialize`, `drop`, `wasm-bindgen` glue)을 측정한 결과 3개 핵심 병목을 확인했다:
+    1. `layout_api::layout_json`의 `transfer + serialize + drop`이 `layered_xlarge`에서 ~7.73 ms, `radial_xlarge`에서 전체의 45%를 차지(`transfer_layout_edge`가 `sections`/`bendPoints`/`point_object`용 임시 `serde_json::Map`(`BTreeMap`) + `String`을 ~95,000개 생성 후 즉시 직렬화·해제).
+    2. WASM이 `dlmalloc` + `crate-type = ["cdylib", "rlib"]`(Cargo 특성상 `rlib` 혼재 시 LTO 무효화) + `wasm-bindgen`의 `charCodeAt` 바이트 루프(`layered_xlarge` 0.424 ms vs `TextEncoder.encodeInto` 0.009 ms)로 인해 소/중/트리/radial/routing 시나리오에서 NAPI 대비 `1.6x~2.4x` 느렸음.
+    3. `elk-api.js`·`index.js`·`index.browser.js`·`load-wasm.js`·`elk-worker.js`의 빈 `layoutOptions` 매 호출 `JSON.stringify`, 동기 백엔드 불필요 `.then(JSON.parse)` 마이크로태스크, `index.js`의 명시적 `{ backend }` 덮어쓰기 버그.
+- **구현 내용 (공개 API 파괴 변경 0건, 100% 바이트 동일 JSON 보존)**:
+  1. **직접 무할당 JSON 스트리밍 직렬화 (`org.eclipse.elk.graph.json/`)**:
+     - `JsonImporter::try_transfer_and_serialize` 추가: `layout_api::layout_json`이 사전 크기 추정 `Vec<u8>`에 노드/포트/라벨/엣지 좌표와 `sections`·`bendPoints`·`junctionPoints`·`container`를 `BTreeMap`/`Value` 중간 할당 없이 2-way 병합으로 직접 출력. `serde_json/preserve_order`(`OnceLock<bool>` 정렬 프로브), 비어있지 않은 전역 기본 옵션, 사전 존재 `sections`, 좌표 모드 오버라이드, self-loop/passthrough 압축 시 기존 `transfer_layout` + 사전 할당 `serde_json::to_writer` 경로로 자동 폴백.
+     - 쓰기 전용이던 `edge_id_map` 제거 및 `id_by_element_ref`/`id_by_edge_section_ref` 참조 조회 도입. 바이트 동일성 및 중복 노드 ID 오류 동등성 단위 테스트(`test_streaming_layout_json_matches_layout_value_byte_for_byte`) 추가.
+  2. **WASM 전용 `WasmSmallBinAlloc` 슬랩 캐시, 실제 `fat LTO` 활성화, `layout_json_bytes` (`org.eclipse.elk.wasm/`)**:
+     - `talc` v4.4.3 실측 벤치마크 결과 소형 객체 위주 워크로드에서 `dlmalloc` 대비 최대 +41% 회귀함을 확인하고 즉시 폐기. 대신 단일 스레드 `wasm32`(`cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))`) 전용 12개 크기 클래스(`16..=1024 B`, L2 캐시 친화 상한 총 `<= 2.38 MiB`) 침입형 free-list 캐시 `WasmSmallBinAlloc`을 구현(30회 연속 `layered_xlarge` 실행 후 WASM 메모리 증분 **0 바이트** 검증).
+     - `org.eclipse.elk.wasm/Cargo.toml`을 `crate-type = ["cdylib"]`로 변경해 Cargo가 WASM에 실제 `fat LTO`를 수행하도록 수정.
+     - `layout_json_bytes(graph_utf8: &[u8], options_utf8: &[u8])` 엔트리포인트 추가로 256B 이상 입력의 UTF-8 복사 병목 제거.
+  3. **NAPI/WASM 배포 빌드 튜닝 & JS 래퍼 최적화 (`build.sh`, `.github/workflows/release.yml`, `plugins/org.eclipse.elk.js/js/`)**:
+     - 배포 NAPI/WASM 빌드에 `CARGO_PROFILE_RELEASE_LTO=fat`, `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1`, `CARGO_PROFILE_RELEASE_STRIP=symbols` 적용(`darwin-arm64` `.node` 크기 **`12.3 MiB → 6.9 MiB` (-44.1%)**, npm tarball `3.3 MB`).
+     - `elk-api.js` 빈 `layoutOptions` 및 동기 반환 즉시 `JSON.parse` fast path, `index.js` 명시적 `{ backend }` 보존 수정, `load-wasm.js`/`index.browser.js`(초기화 완료 후 동기 호출 포함)/`elk-worker.js`에 `layout_json_bytes` 자동 분기 적용 및 `testElk0122.test.js` UTF-8 회귀 테스트 추가.
+- **독립 코드리뷰 반영 (`NAPI/WASM Optimization Reviewer`, `WasmSmallBinAlloc` 사운드니스·API 호환성 이상 없음)**:
+  - Critical 1건: `serde_json/preserve_order` 활성화 시 정렬 가정 2-way 병합 중복 키 방지를 위해 `serde_json_map_is_sorted()` (`OnceLock<bool>`) 가드 추가.
+  - Medium 2건: `org-eclipse-elk-wasm`의 `crate-type = ["cdylib", "rlib"]`가 LTO를 침묵 스킵하던 문제 수정(`["cdylib"]`), `collect_stream_index`에 edge/port/label 경로 유효성 검사 추가로 중복 노드 ID 오류 parity 일치 보장.
+  - Minor: `testElk0122.test.js`에 `typeof wasmBackend.layout_json_bytes === 'function'` 단언 및 `index.js` 분기 보완.
+- **전체 품질 게이트 통과 (최종 코드 기준)**:
+  - `cargo build --workspace` / `cargo clippy --workspace --all-targets -- -D warnings` / `cargo check -p org-eclipse-elk-wasm --target wasm32-unknown-unknown` (기본 & `+simd128`): warning 0, error 0.
+  - `cargo test --workspace`: **1,161 passed / 0 failed / 2 ignored**.
+  - Full Model Parity (`MODEL_PARITY_STRICT=true`, ELK `v0.12.2`): **`total=1998, compared=1989, matches=1989, drift=0, skipped=9, errors=0, total_diffs=0`**.
+  - Strict Full Phase-Step Trace (`verify_phase_corpus.py`): **`expected_inputs=1998, successful_layouts=1997, expected_errors=1, verified_steps=196407, failed_models=0, status=pass`**.
+  - Vitest **56/56 (15 files)**; Node `v18.15.0` `simd128` + `layout_json_bytes` WASM (direct/fakeWorker/`worker_threads`) 일치 통과; 3-way JS parity (`--require-java`, `elkjs 0.12.2` + Java `0.12.2`) **NAPI · Web WASM · Node CJS WASM 3종 모두 550/550 Java 일치 (`PASS 547 + ELKJS_DRIFT 3`, failures 0)**; crates **18/18** & npm **7/7** dry-run 통과.
+- **동일 머신 정식 3라운드 교대 A/B (`main` `0.12.2` vs `0.12.3` 최종, Mac mini `Macmini9,1`, Apple M1 8코어 4P+4E, 8 GB RAM, macOS `27.2` `26B123`, Rust `1.97.1`, Node 24, 26 synthetic 10/3)**:
+  - **`rust_native` (`mimalloc-alloc`, load 8.67→6.42)**: `27.468 → 7.184 ms` (**-73.85%, 3.82x vs `0.12.2`**, 26/26 개선, +5% 초과 0건; Java 대비 **16.05x**).
+  - **`rust_api` (`mimalloc-alloc`, 스트리밍 JSON)**: `28.873 → 7.673 ms` (**-73.42%, 3.76x vs `0.12.2`**, 26/26 개선; 평균 JSON 오버헤드 `0.749 → 0.489 ms` -34.7%; Java 대비 **15.02x**, `elkjs` 대비 **189.36x**).
+  - **NAPI (`darwin-arm64`, `mimalloc`, `fat LTO`, load ~4.55)**: `30.138 → 7.877 ms` (**-73.86%, 3.83x vs `0.12.2`**, 26/26 개선, +5% 초과 0건; Java 대비 **14.64x** 전 26/26 우세, `elkjs` 대비 **184.5x**; `.node` `12.3 → 6.9 MiB`).
+  - **Web WASM (`layout_json`, `simd128` + `WasmSmallBinAlloc` + `fat LTO`)**: `43.056 → 10.513 ms` (**-75.58%, 4.10x vs `0.12.2`**, 26/26 개선, +5% 초과 0건; Java 대비 **10.97x** 전 26/26 우세, `elkjs` 대비 **138.2x**; `WASM/NAPI = 1.33x`; 30회 `layered_xlarge` 메모리 증분 0B).
+  - **WASM bytes (`load-wasm.js` / `layout_json_bytes`)**: `43.056 → 10.344 ms` (**-75.98%, 4.16x vs `0.12.2`**, Java 대비 **11.15x**, `elkjs` 대비 **140.5x**).
+  - **End-to-End `ELK.layout(graph)` JS 객체 API 중앙값**: `layered_medium` NAPI `1.62 ms`/WASM `2.12 ms`, `layered_large` `7.84`/`11.00 ms`, `layered_xlarge` `87.74`/`116.10 ms`, `force_xlarge` `34.19`/`45.31 ms`, `stress_xlarge` `48.41`/`61.82 ms`, `radial_xlarge` `4.58`/`7.62 ms`, `mrtree_xlarge` `5.65`/`8.23 ms`, `rectpacking_xlarge` `3.26`/`5.34 ms`.
+  - 상세 데이터: `tests/upgrade_0_12_2.md`, `tests/upgrade_0_12_2/perf/performance-summary.json`, `tests/upgrade_0_12_2/perf/napi-wasm-0123.csv`, `tests/upgrade_0_12_2/perf/napi-wasm-ab-summary.json`.
+
 ## Phase 3 API 호환 최종 최적화 및 NAPI/WASM 검증·최적화 (0.12.3, 2026-11-30)
 
 - **배경 및 범위 결정**:
