@@ -106,6 +106,22 @@ FakeWorker.prototype.terminate = function() {
 
 // --- Command handling (shared between Web Worker and FakeWorker) ---
 
+var workerTextEncoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+var workerEmptyOptionsUtf8 = workerTextEncoder ? workerTextEncoder.encode('{}') : null;
+var WORKER_BYTES_MIN_LEN = 256;
+
+function serializeOptions(layoutOptions) {
+  if (!layoutOptions) {
+    return '{}';
+  }
+  for (var key in layoutOptions) {
+    if (Object.prototype.hasOwnProperty.call(layoutOptions, key)) {
+      return JSON.stringify(layoutOptions);
+    }
+  }
+  return '{}';
+}
+
 function handleCommand(backend, msg) {
   switch (msg.cmd) {
     case 'register':
@@ -114,8 +130,18 @@ function handleCommand(backend, msg) {
 
     case 'layout': {
       var graphJson = JSON.stringify(msg.graph);
-      var optionsJson = JSON.stringify(msg.layoutOptions || {});
-      var resultJson = backend.layout_json(graphJson, optionsJson);
+      var optionsJson = serializeOptions(msg.layoutOptions);
+      var resultJson;
+      if (workerTextEncoder
+          && typeof backend.layout_json_bytes === 'function'
+          && graphJson.length >= WORKER_BYTES_MIN_LEN) {
+        var optBytes = (optionsJson === '{}' || optionsJson === '')
+          ? workerEmptyOptionsUtf8
+          : workerTextEncoder.encode(optionsJson);
+        resultJson = backend.layout_json_bytes(workerTextEncoder.encode(graphJson), optBytes);
+      } else {
+        resultJson = backend.layout_json(graphJson, optionsJson);
+      }
       return JSON.parse(resultJson);
     }
 

@@ -131,6 +131,11 @@ pub(crate) struct GlobalOptions {
 }
 
 impl GlobalOptions {
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
     pub(crate) fn parse(options_json: &str) -> Result<Self, String> {
         if options_json.is_empty() || options_json == "{}" {
             return Ok(Self::default());
@@ -416,8 +421,38 @@ pub fn layout_json(graph_json: &str, options_json: &str) -> Result<String, Strin
     catch_layout(|| {
         let input_value: Value = serde_json::from_str(graph_json)
             .map_err(|err| format!("Failed to parse graph JSON: {err}"))?;
-        let output = layout_value(input_value, options_json)?;
-        serde_json::to_string(&output).map_err(|err| format!("Failed to serialize JSON: {err}"))
+        let defaults = Rc::new(GlobalOptions::parse(options_json)?);
+        let shared = Rc::new(RefCell::new(input_value));
+        let mut importer = JsonImporter::new();
+        let root = importer
+            .transform_shared_with_defaults(shared.clone(), defaults.clone())
+            .map_err(|err| format!("{err}"))?;
+        importer.release_import_scratch();
+
+        ElkLayered::reset_trace_step_counter();
+
+        let mut engine = RecursiveGraphLayoutEngine::new();
+        let mut monitor = BasicProgressMonitor::new();
+        engine.layout(&root, &mut monitor);
+
+        if defaults.is_empty() {
+            if let Some(serialized) = importer
+                .try_transfer_and_serialize(&root, graph_json.len())
+                .map_err(|err| format!("{err}"))?
+            {
+                return Ok(serialized);
+            }
+        }
+
+        defaults.materialize(&mut shared.borrow_mut());
+        importer
+            .transfer_layout(&root)
+            .map_err(|err| format!("{err}"))?;
+        let output = std::mem::take(&mut *shared.borrow_mut());
+        let mut buf = Vec::with_capacity(graph_json.len().saturating_mul(2).max(256));
+        serde_json::to_writer(&mut buf, &output)
+            .map_err(|err| format!("Failed to serialize JSON: {err}"))?;
+        Ok(String::from_utf8(buf).expect("serde_json outputs valid UTF-8"))
     })
 }
 
@@ -931,5 +966,106 @@ mod tests {
         let result = known_layout_categories().unwrap();
         let value: Value = serde_json::from_str(&result).unwrap();
         assert!(!value.as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_streaming_layout_json_matches_layout_value_byte_for_byte() {
+        let cases = [
+            // Flat layered with custom metadata, ports, labels, and junction points
+            r#"{
+                "id": "root",
+                "customMeta": { "tag": "abc", "count": 3 },
+                "layoutOptions": {
+                    "org.eclipse.elk.algorithm": "org.eclipse.elk.layered",
+                    "org.eclipse.elk.direction": "RIGHT",
+                    "org.eclipse.elk.edgeRouting": "ORTHOGONAL"
+                },
+                "children": [
+                    {
+                        "id": "n\"1",
+                        "width": 40,
+                        "height": 30,
+                        "extra": true,
+                        "labels": [{ "text": "L1", "width": 15, "height": 10 }],
+                        "ports": [{ "id": "p1", "width": 5, "height": 5, "labels": [{ "text": "P", "width": 6, "height": 6 }] }]
+                    },
+                    { "id": "n2", "width": 40, "height": 30 },
+                    { "id": "n3", "width": 40, "height": 30 }
+                ],
+                "edges": [
+                    { "id": "e\\1", "sources": ["p1"], "targets": ["n2"], "labels": [{ "text": "E1", "width": 12, "height": 8 }] },
+                    { "id": "e2", "sources": ["p1"], "targets": ["n3"], "customEdge": [1, 2] }
+                ]
+            }"#,
+            // Nested compound graph with INCLUDE_CHILDREN and integer IDs
+            r#"{
+                "id": 0,
+                "layoutOptions": {
+                    "org.eclipse.elk.algorithm": "org.eclipse.elk.layered",
+                    "org.eclipse.elk.hierarchyHandling": "INCLUDE_CHILDREN"
+                },
+                "children": [
+                    {
+                        "id": 1,
+                        "children": [
+                            { "id": 10, "width": 30, "height": 20 },
+                            { "id": 11, "width": 30, "height": 20 }
+                        ],
+                        "edges": [
+                            { "id": 100, "sources": [10], "targets": [11] }
+                        ]
+                    },
+                    {
+                        "id": 2,
+                        "children": [
+                            { "id": 20, "width": 30, "height": 20 }
+                        ]
+                    }
+                ],
+                "edges": [
+                    { "id": 200, "sources": [11], "targets": [20] }
+                ]
+            }"#,
+            // Spline routing + float coordinates
+            r#"{
+                "id": "root",
+                "layoutOptions": {
+                    "org.eclipse.elk.algorithm": "org.eclipse.elk.layered",
+                    "org.eclipse.elk.edgeRouting": "SPLINES"
+                },
+                "children": [
+                    { "id": "a", "width": 37.5, "height": 25.25 },
+                    { "id": "b", "width": 41.5, "height": 19.75 },
+                    { "id": "c", "width": 33.0, "height": 22.0 }
+                ],
+                "edges": [
+                    { "id": "e1", "sources": ["a"], "targets": ["b"] },
+                    { "id": "e2", "sources": ["a"], "targets": ["c"] },
+                    { "id": "e3", "sources": ["b"], "targets": ["c"] }
+                ]
+            }"#,
+        ];
+
+        for (idx, graph) in cases.iter().enumerate() {
+            let streamed = layout_json(graph, "{}").unwrap();
+            let input: Value = serde_json::from_str(graph).unwrap();
+            let via_value = serde_json::to_string(&layout_value(input, "{}").unwrap()).unwrap();
+            assert_eq!(
+                streamed, via_value,
+                "streaming layout_json must match layout_value byte-for-byte (case {idx})"
+            );
+        }
+
+        // Duplicate node ID with an edge on the earlier node must return the exact same error.
+        let dup_graph = r#"{
+            "id": "root",
+            "children": [
+                { "id": "dup", "width": 10, "height": 10, "edges": [{ "id": "e1", "sources": ["dup"], "targets": ["dup"] }] },
+                { "id": "dup", "width": 10, "height": 10 }
+            ]
+        }"#;
+        let streamed_err = layout_json(dup_graph, "{}").unwrap_err();
+        let value_err = layout_value(serde_json::from_str(dup_graph).unwrap(), "{}").unwrap_err();
+        assert_eq!(streamed_err, value_err);
     }
 }

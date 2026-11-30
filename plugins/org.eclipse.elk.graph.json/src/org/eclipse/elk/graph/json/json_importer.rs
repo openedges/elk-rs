@@ -32,7 +32,7 @@ use super::layout_api::GlobalOptions;
 
 type JsonResult<T> = Result<T, JsonImportError>;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum PathStep {
     Children(usize),
     Ports(usize),
@@ -66,7 +66,7 @@ impl PathStep {
 }
 
 /// Compact inline path into the input JSON tree (0 heap allocations for depth <= 2).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 enum JsonPath {
     #[default]
     Root,
@@ -308,6 +308,870 @@ impl JsonImporter {
         Ok(())
     }
 
+    /// Fast zero-allocation JSON output path for `layout_api::layout_json`.
+    ///
+    /// Streams layout coordinates, edge sections, bend points, and junction points
+    /// directly into a pre-sized UTF-8 buffer without inserting thousands of
+    /// temporary `serde_json::Map` / `Value` nodes into the input JSON tree.
+    ///
+    /// Returns `Ok(None)` when rare coordinate-mode overrides, pre-existing edge
+    /// sections, or self-loop/passthrough post-compaction apply, letting the caller
+    /// fall back seamlessly to `transfer_layout` + `serde_json::to_writer`.
+    pub(crate) fn try_transfer_and_serialize(
+        &mut self,
+        graph: &ElkNodeRef,
+        input_json_len: usize,
+    ) -> JsonResult<Option<String>> {
+        if !serde_json_map_is_sorted()
+            || !self.edge_section_ptr_map.is_empty()
+            || ElkTrace::global().json_edge_adjust
+        {
+            return Ok(None);
+        }
+        let model = self
+            .input_model
+            .clone()
+            .ok_or_else(|| JsonImportException::new("No input model available."))?;
+        let json_root = model.borrow();
+        let Some(root_obj) = json_root.as_object() else {
+            return Ok(None);
+        };
+        let include_children_hint = root_obj
+            .get("layoutOptions")
+            .and_then(Value::as_object)
+            .or_else(|| root_obj.get("properties").and_then(Value::as_object))
+            .and_then(|opts| {
+                opts.get("org.eclipse.elk.hierarchyHandling")
+                    .or_else(|| opts.get("hierarchyHandling"))
+                    .and_then(Value::as_str)
+            })
+            .map(|value| value.eq_ignore_ascii_case("INCLUDE_CHILDREN"))
+            .unwrap_or(false);
+
+        let Some(index) = self.collect_stream_index(graph, &json_root, include_children_hint)?
+        else {
+            return Ok(None);
+        };
+
+        let est_cap = input_json_len
+            .saturating_mul(2)
+            .saturating_add(self.edge_ptr_map.len().saturating_mul(280))
+            .max(256);
+        let mut out = Vec::with_capacity(est_cap);
+        self.write_node_object(graph, root_obj, &JsonPath::Root, &index, &mut out);
+        Ok(Some(
+            String::from_utf8(out).expect("streamed JSON is always valid UTF-8"),
+        ))
+    }
+
+    fn collect_stream_index(
+        &self,
+        root: &ElkNodeRef,
+        json_root: &Value,
+        include_children_hint: bool,
+    ) -> JsonResult<Option<StreamIndex>> {
+        let root_obj = json_root
+            .as_object()
+            .ok_or_else(|| JsonImportException::new("Expected JSON object."))?;
+        let root_children_json = root_obj.get("children").and_then(Value::as_array);
+        let root_edges_json = root_obj.get("edges").and_then(Value::as_array);
+
+        let mut index = StreamIndex {
+            root_children: vec![None; root_children_json.map_or(0, Vec::len)],
+            root_edges: vec![None; root_edges_json.map_or(0, Vec::len)],
+            nodes: FxHashMap::default(),
+            ports: FxHashMap::default(),
+            edges: FxHashMap::default(),
+            labels: FxHashMap::default(),
+        };
+
+        let mut stack = vec![root.clone()];
+        while let Some(node) = stack.pop() {
+            let nkey = node_key(&node);
+            let path = self
+                .node_ptr_map
+                .get(&nkey)
+                .ok_or_else(|| JsonImportException::new("Node did not exist in input."))?;
+
+            let json_obj = match path {
+                JsonPath::Root => root_obj,
+                JsonPath::One(PathStep::Children(i)) => root_children_json
+                    .and_then(|arr| arr.get(*i))
+                    .and_then(Value::as_object)
+                    .ok_or_else(|| JsonImportException::new("JSON pointer did not resolve."))?,
+                _ => json_object_ref(json_root, path)?,
+            };
+
+            let (node_width, node_height, has_coord_override, labels, ports, edges, children) = {
+                let mut n = node.borrow_mut();
+                let shape = n.connectable().shape();
+                let w = shape.width();
+                let h = shape.height();
+                let props = shape.graph_element().properties();
+                let coord_override = !props.get_all_properties().is_empty()
+                    && (resolve_property_optional(props, CoreOptions::JSON_SHAPE_COORDS).is_some()
+                        || resolve_property_optional(props, CoreOptions::JSON_EDGE_COORDS)
+                            .is_some());
+                let labels = {
+                    let list = shape.graph_element().labels();
+                    if list.is_empty() {
+                        Vec::new()
+                    } else {
+                        list.iter().cloned().collect()
+                    }
+                };
+                let ports = if n.ports().is_empty() {
+                    Vec::new()
+                } else {
+                    n.ports().iter().cloned().collect()
+                };
+                let edges = if n.contained_edges().is_empty() {
+                    Vec::new()
+                } else {
+                    n.contained_edges().iter().cloned().collect()
+                };
+                let children = if n.children().is_empty() {
+                    Vec::new()
+                } else {
+                    n.children().iter().cloned().collect()
+                };
+                (w, h, coord_override, labels, ports, edges, children)
+            };
+
+            if has_coord_override {
+                return Ok(None);
+            }
+
+            let layout_options = JsonAdapter::opt_json_object(json_obj, "layoutOptions")
+                .or_else(|| JsonAdapter::opt_json_object(json_obj, "properties"));
+            let inside_self_loops_active = layout_options
+                .and_then(|opts| {
+                    opts.get(CoreOptions::INSIDE_SELF_LOOPS_ACTIVATE.id())
+                        .or_else(|| opts.get("insideSelfLoops.activate"))
+                })
+                .and_then(parse_bool_layout_option)
+                .unwrap_or(false);
+            let maybe_passthrough = !inside_self_loops_active
+                && !include_children_hint
+                && (node_height - 24.0).abs() <= 1e-9
+                && ((node_width - 24.0).abs() <= 1e-9 || (node_width - 64.0).abs() <= 1e-9);
+            let needs_fixed_order_check = layout_options
+                .and_then(|opts| {
+                    opts.get(CoreOptions::NODE_SIZE_CONSTRAINTS.id())
+                        .or_else(|| opts.get("nodeSize.constraints"))
+                })
+                .and_then(Value::as_str)
+                .map(|text| {
+                    let normalized = text.to_ascii_uppercase();
+                    normalized.contains("PORTS") && normalized.contains("PORT_LABELS")
+                })
+                .unwrap_or(false);
+            if inside_self_loops_active || maybe_passthrough || needs_fixed_order_check {
+                return Ok(None);
+            }
+
+            match path {
+                JsonPath::Root => {}
+                JsonPath::One(PathStep::Children(i)) if *i < index.root_children.len() => {
+                    index.root_children[*i] = Some(node.clone());
+                }
+                _ => {
+                    index.nodes.insert(path.clone(), node.clone());
+                }
+            }
+
+            for label in labels {
+                let lkey = label_key(&label);
+                let lpath = self
+                    .label_ptr_map
+                    .get(&lkey)
+                    .ok_or_else(|| JsonImportException::new("Label did not exist in input."))?;
+                let _ = json_object_ref(json_root, lpath)?;
+                let coord_override = {
+                    let mut l = label.borrow_mut();
+                    let props = l.shape().graph_element().properties();
+                    !props.get_all_properties().is_empty()
+                        && (resolve_property_optional(props, CoreOptions::JSON_SHAPE_COORDS)
+                            .is_some()
+                            || resolve_property_optional(props, CoreOptions::JSON_EDGE_COORDS)
+                                .is_some())
+                };
+                if coord_override {
+                    return Ok(None);
+                }
+                index.labels.insert(lpath.clone(), label);
+            }
+
+            for port in ports {
+                let pkey = port_key(&port);
+                let ppath = self
+                    .port_ptr_map
+                    .get(&pkey)
+                    .ok_or_else(|| JsonImportException::new("Port did not exist in input."))?;
+                let _ = json_object_ref(json_root, ppath)?;
+                let (coord_override, port_labels) = {
+                    let mut p = port.borrow_mut();
+                    let shape = p.connectable().shape();
+                    let props = shape.graph_element().properties();
+                    let ov = !props.get_all_properties().is_empty()
+                        && (resolve_property_optional(props, CoreOptions::JSON_SHAPE_COORDS)
+                            .is_some()
+                            || resolve_property_optional(props, CoreOptions::JSON_EDGE_COORDS)
+                                .is_some());
+                    let list = shape.graph_element().labels();
+                    let pl = if list.is_empty() {
+                        Vec::new()
+                    } else {
+                        list.iter().cloned().collect()
+                    };
+                    (ov, pl)
+                };
+                if coord_override {
+                    return Ok(None);
+                }
+                index.ports.insert(ppath.clone(), port);
+                for label in port_labels {
+                    let lkey = label_key(&label);
+                    let lpath = self
+                        .label_ptr_map
+                        .get(&lkey)
+                        .ok_or_else(|| JsonImportException::new("Label did not exist in input."))?;
+                    let _ = json_object_ref(json_root, lpath)?;
+                    let ov = {
+                        let mut l = label.borrow_mut();
+                        let props = l.shape().graph_element().properties();
+                        !props.get_all_properties().is_empty()
+                            && (resolve_property_optional(props, CoreOptions::JSON_SHAPE_COORDS)
+                                .is_some()
+                                || resolve_property_optional(props, CoreOptions::JSON_EDGE_COORDS)
+                                    .is_some())
+                    };
+                    if ov {
+                        return Ok(None);
+                    }
+                    index.labels.insert(lpath.clone(), label);
+                }
+            }
+
+            for edge in edges {
+                let ekey = edge_key(&edge);
+                let epath = self
+                    .edge_ptr_map
+                    .get(&ekey)
+                    .ok_or_else(|| JsonImportException::new("Edge did not exist in input."))?;
+                match epath {
+                    JsonPath::One(PathStep::Edges(i)) => {
+                        root_edges_json
+                            .and_then(|arr| arr.get(*i))
+                            .and_then(Value::as_object)
+                            .ok_or_else(|| {
+                                JsonImportException::new("JSON pointer did not resolve.")
+                            })?;
+                    }
+                    _ => {
+                        let _ = json_object_ref(json_root, epath)?;
+                    }
+                }
+                let (coord_override, needs_container_err, edge_labels) = {
+                    let mut e = edge.borrow_mut();
+                    let has_container = e.containing_node().is_some();
+                    let has_sections = !e.sections().is_empty();
+                    let props = e.element().properties();
+                    let (ov, has_jps) = if props.get_all_properties().is_empty() {
+                        (false, false)
+                    } else {
+                        let ov = resolve_property_optional(props, CoreOptions::JSON_SHAPE_COORDS)
+                            .is_some()
+                            || resolve_property_optional(props, CoreOptions::JSON_EDGE_COORDS)
+                                .is_some()
+                            || props
+                                .get_property(CoreOptions::INSIDE_SELF_LOOPS_YO)
+                                .unwrap_or(false);
+                        let has_jps = props.has_property(CoreOptions::JUNCTION_POINTS)
+                            && props
+                                .get_property(CoreOptions::JUNCTION_POINTS)
+                                .is_some_and(|jps| !jps.is_empty());
+                        (ov, has_jps)
+                    };
+                    let list = e.element().labels();
+                    let el = if list.is_empty() {
+                        Vec::new()
+                    } else {
+                        list.iter().cloned().collect()
+                    };
+                    (ov, (has_sections || has_jps) && !has_container, el)
+                };
+                if coord_override {
+                    return Ok(None);
+                }
+                if needs_container_err {
+                    return Err(JsonImportError::from(JsonImportException::new(
+                        "Edge has no container.",
+                    )));
+                }
+                match epath {
+                    JsonPath::One(PathStep::Edges(i)) if *i < index.root_edges.len() => {
+                        index.root_edges[*i] = Some(edge);
+                    }
+                    _ => {
+                        index.edges.insert(epath.clone(), edge);
+                    }
+                }
+                for label in edge_labels {
+                    let lkey = label_key(&label);
+                    let lpath = self
+                        .label_ptr_map
+                        .get(&lkey)
+                        .ok_or_else(|| JsonImportException::new("Label did not exist in input."))?;
+                    let _ = json_object_ref(json_root, lpath)?;
+                    let ov = {
+                        let mut l = label.borrow_mut();
+                        let props = l.shape().graph_element().properties();
+                        !props.get_all_properties().is_empty()
+                            && (resolve_property_optional(props, CoreOptions::JSON_SHAPE_COORDS)
+                                .is_some()
+                                || resolve_property_optional(props, CoreOptions::JSON_EDGE_COORDS)
+                                    .is_some())
+                    };
+                    if ov {
+                        return Ok(None);
+                    }
+                    index.labels.insert(lpath.clone(), label);
+                }
+            }
+
+            stack.extend(children);
+        }
+
+        Ok(Some(index))
+    }
+
+    fn write_node_object(
+        &self,
+        node: &ElkNodeRef,
+        json_obj: &Map<String, Value>,
+        path: &JsonPath,
+        index: &StreamIndex,
+        out: &mut Vec<u8>,
+    ) {
+        let (x, y, w, h) = {
+            let mut n = node.borrow_mut();
+            let s = n.connectable().shape();
+            (s.x(), s.y(), s.width(), s.height())
+        };
+        let injected: [(&str, f64); 4] = [("height", h), ("width", w), ("x", x), ("y", y)];
+        let mut inj_idx = 0usize;
+        let mut first = true;
+        out.push(b'{');
+        for (k, v) in json_obj {
+            while inj_idx < 4 && injected[inj_idx].0 < k.as_str() {
+                if !first {
+                    out.push(b',');
+                }
+                first = false;
+                write_json_str(out, injected[inj_idx].0);
+                out.push(b':');
+                write_json_f64(out, injected[inj_idx].1);
+                inj_idx += 1;
+            }
+            if !first {
+                out.push(b',');
+            }
+            first = false;
+            if inj_idx < 4 && injected[inj_idx].0 == k.as_str() {
+                write_json_str(out, injected[inj_idx].0);
+                out.push(b':');
+                write_json_f64(out, injected[inj_idx].1);
+                inj_idx += 1;
+                continue;
+            }
+            write_json_str(out, k);
+            out.push(b':');
+            match k.as_str() {
+                "children" => {
+                    if let Value::Array(arr) = v {
+                        out.push(b'[');
+                        let is_root = matches!(path, JsonPath::Root);
+                        for (i, item) in arr.iter().enumerate() {
+                            if i > 0 {
+                                out.push(b',');
+                            }
+                            if let Some(child_obj) = item.as_object() {
+                                let child_path = path.with_step(PathStep::Children(i));
+                                let child_ref = if is_root {
+                                    index.root_children.get(i).and_then(|o| o.as_ref())
+                                } else {
+                                    index.nodes.get(&child_path)
+                                };
+                                if let Some(child_node) = child_ref {
+                                    self.write_node_object(
+                                        child_node,
+                                        child_obj,
+                                        &child_path,
+                                        index,
+                                        out,
+                                    );
+                                } else {
+                                    write_json_value(out, item);
+                                }
+                            } else {
+                                write_json_value(out, item);
+                            }
+                        }
+                        out.push(b']');
+                    } else {
+                        write_json_value(out, v);
+                    }
+                }
+                "edges" => {
+                    if let Value::Array(arr) = v {
+                        out.push(b'[');
+                        let is_root = matches!(path, JsonPath::Root);
+                        for (i, item) in arr.iter().enumerate() {
+                            if i > 0 {
+                                out.push(b',');
+                            }
+                            if let Some(edge_obj) = item.as_object() {
+                                if is_root {
+                                    if let Some(edge_ref) =
+                                        index.root_edges.get(i).and_then(|o| o.as_ref())
+                                    {
+                                        let edge_path = JsonPath::One(PathStep::Edges(i));
+                                        self.write_edge_object(
+                                            edge_ref,
+                                            edge_obj,
+                                            &edge_path,
+                                            index,
+                                            out,
+                                        );
+                                    } else {
+                                        write_json_value(out, item);
+                                    }
+                                } else {
+                                    let edge_path = path.with_step(PathStep::Edges(i));
+                                    if let Some(edge_ref) = index.edges.get(&edge_path) {
+                                        self.write_edge_object(
+                                            edge_ref,
+                                            edge_obj,
+                                            &edge_path,
+                                            index,
+                                            out,
+                                        );
+                                    } else {
+                                        write_json_value(out, item);
+                                    }
+                                }
+                            } else {
+                                write_json_value(out, item);
+                            }
+                        }
+                        out.push(b']');
+                    } else {
+                        write_json_value(out, v);
+                    }
+                }
+                "ports" => {
+                    if let Value::Array(arr) = v {
+                        out.push(b'[');
+                        for (i, item) in arr.iter().enumerate() {
+                            if i > 0 {
+                                out.push(b',');
+                            }
+                            if let Some(port_obj) = item.as_object() {
+                                let port_path = path.with_step(PathStep::Ports(i));
+                                if let Some(port_ref) = index.ports.get(&port_path) {
+                                    self.write_port_object(
+                                        port_ref,
+                                        port_obj,
+                                        &port_path,
+                                        index,
+                                        out,
+                                    );
+                                } else {
+                                    write_json_value(out, item);
+                                }
+                            } else {
+                                write_json_value(out, item);
+                            }
+                        }
+                        out.push(b']');
+                    } else {
+                        write_json_value(out, v);
+                    }
+                }
+                "labels" => {
+                    self.write_labels_array(v, path, index, out);
+                }
+                _ => write_json_value(out, v),
+            }
+        }
+        while inj_idx < 4 {
+            if !first {
+                out.push(b',');
+            }
+            first = false;
+            write_json_str(out, injected[inj_idx].0);
+            out.push(b':');
+            write_json_f64(out, injected[inj_idx].1);
+            inj_idx += 1;
+        }
+        out.push(b'}');
+    }
+
+    fn write_port_object(
+        &self,
+        port: &ElkPortRef,
+        json_obj: &Map<String, Value>,
+        path: &JsonPath,
+        index: &StreamIndex,
+        out: &mut Vec<u8>,
+    ) {
+        let (x, y, w, h) = {
+            let mut p = port.borrow_mut();
+            let s = p.connectable().shape();
+            (s.x(), s.y(), s.width(), s.height())
+        };
+        let injected: [(&str, f64); 4] = [("height", h), ("width", w), ("x", x), ("y", y)];
+        let mut inj_idx = 0usize;
+        let mut first = true;
+        out.push(b'{');
+        for (k, v) in json_obj {
+            while inj_idx < 4 && injected[inj_idx].0 < k.as_str() {
+                if !first {
+                    out.push(b',');
+                }
+                first = false;
+                write_json_str(out, injected[inj_idx].0);
+                out.push(b':');
+                write_json_f64(out, injected[inj_idx].1);
+                inj_idx += 1;
+            }
+            if !first {
+                out.push(b',');
+            }
+            first = false;
+            if inj_idx < 4 && injected[inj_idx].0 == k.as_str() {
+                write_json_str(out, injected[inj_idx].0);
+                out.push(b':');
+                write_json_f64(out, injected[inj_idx].1);
+                inj_idx += 1;
+                continue;
+            }
+            write_json_str(out, k);
+            out.push(b':');
+            if k.as_str() == "labels" {
+                self.write_labels_array(v, path, index, out);
+            } else {
+                write_json_value(out, v);
+            }
+        }
+        while inj_idx < 4 {
+            if !first {
+                out.push(b',');
+            }
+            first = false;
+            write_json_str(out, injected[inj_idx].0);
+            out.push(b':');
+            write_json_f64(out, injected[inj_idx].1);
+            inj_idx += 1;
+        }
+        out.push(b'}');
+    }
+
+    fn write_labels_array(
+        &self,
+        v: &Value,
+        parent_path: &JsonPath,
+        index: &StreamIndex,
+        out: &mut Vec<u8>,
+    ) {
+        if let Value::Array(arr) = v {
+            out.push(b'[');
+            for (i, item) in arr.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                if let Some(label_obj) = item.as_object() {
+                    let label_path = parent_path.with_step(PathStep::Labels(i));
+                    if let Some(label_ref) = index.labels.get(&label_path) {
+                        write_label_object(label_ref, label_obj, out);
+                    } else {
+                        write_json_value(out, item);
+                    }
+                } else {
+                    write_json_value(out, item);
+                }
+            }
+            out.push(b']');
+        } else {
+            write_json_value(out, v);
+        }
+    }
+
+    fn write_edge_object(
+        &self,
+        edge: &ElkEdgeRef,
+        json_obj: &Map<String, Value>,
+        path: &JsonPath,
+        index: &StreamIndex,
+        out: &mut Vec<u8>,
+    ) {
+        let ekey = edge_key(edge);
+        let (sections, junction_points, containing_node) = {
+            let mut e = edge.borrow_mut();
+            let cn = e.containing_node();
+            let sections = {
+                let list = e.sections();
+                if list.is_empty() {
+                    Vec::new()
+                } else {
+                    list.iter().cloned().collect::<Vec<_>>()
+                }
+            };
+            let props = e.element().properties();
+            let jps = if !props.get_all_properties().is_empty()
+                && props.has_property(CoreOptions::JUNCTION_POINTS)
+            {
+                props.get_property(CoreOptions::JUNCTION_POINTS)
+            } else {
+                None
+            };
+            (sections, jps, cn)
+        };
+
+        let container_node = if self.edge_original_parent.contains_key(&ekey) {
+            containing_node.as_ref().filter(|node| {
+                node.borrow_mut()
+                    .connectable()
+                    .shape()
+                    .graph_element()
+                    .identifier()
+                    .is_some()
+            })
+        } else {
+            None
+        };
+        let has_container = container_node.is_some();
+        let has_jps = junction_points.as_ref().is_some_and(|jps| !jps.is_empty());
+        let has_sections = !sections.is_empty();
+
+        // Build compact sorted list of injected edge keys (lexicographical: container < junctionPoints < sections).
+        let mut injected_keys: [&str; 3] = ["", "", ""];
+        let mut inj_len = 0usize;
+        if has_container {
+            injected_keys[inj_len] = "container";
+            inj_len += 1;
+        }
+        if has_jps {
+            injected_keys[inj_len] = "junctionPoints";
+            inj_len += 1;
+        }
+        if has_sections {
+            injected_keys[inj_len] = "sections";
+            inj_len += 1;
+        }
+
+        let write_injected = |key: &str, out: &mut Vec<u8>| match key {
+            "container" => {
+                out.extend_from_slice(b"\"container\":");
+                let mut cn = container_node.unwrap().borrow_mut();
+                let id = cn
+                    .connectable()
+                    .shape()
+                    .graph_element()
+                    .identifier()
+                    .unwrap();
+                write_json_str(out, id);
+            }
+            "junctionPoints" => {
+                out.extend_from_slice(b"\"junctionPoints\":[");
+                let jps = junction_points.as_ref().unwrap();
+                for (i, jp) in jps.iter().enumerate() {
+                    if i > 0 {
+                        out.push(b',');
+                    }
+                    write_point(out, jp.x, jp.y);
+                }
+                out.push(b']');
+            }
+            "sections" => {
+                out.extend_from_slice(b"\"sections\":[");
+                for (sec_idx, section) in sections.iter().enumerate() {
+                    if sec_idx > 0 {
+                        out.push(b',');
+                    }
+                    self.write_edge_section(section, ekey, sec_idx, out);
+                }
+                out.push(b']');
+            }
+            _ => unreachable!(),
+        };
+
+        let mut inj_idx = 0usize;
+        let mut first = true;
+        out.push(b'{');
+        for (k, v) in json_obj {
+            while inj_idx < inj_len && injected_keys[inj_idx] < k.as_str() {
+                if !first {
+                    out.push(b',');
+                }
+                first = false;
+                write_injected(injected_keys[inj_idx], out);
+                inj_idx += 1;
+            }
+            if !first {
+                out.push(b',');
+            }
+            first = false;
+            if inj_idx < inj_len && injected_keys[inj_idx] == k.as_str() {
+                write_injected(injected_keys[inj_idx], out);
+                inj_idx += 1;
+                continue;
+            }
+            write_json_str(out, k);
+            out.push(b':');
+            if k.as_str() == "labels" {
+                self.write_labels_array(v, path, index, out);
+            } else {
+                write_json_value(out, v);
+            }
+        }
+        while inj_idx < inj_len {
+            if !first {
+                out.push(b',');
+            }
+            first = false;
+            write_injected(injected_keys[inj_idx], out);
+            inj_idx += 1;
+        }
+        out.push(b'}');
+    }
+
+    fn write_edge_section(
+        &self,
+        section: &ElkEdgeSectionRef,
+        ekey: usize,
+        sec_idx: usize,
+        out: &mut Vec<u8>,
+    ) {
+        // Sorted key order matches BTreeMap:
+        // bendPoints < endPoint < id < incomingSections < incomingShape < outgoingSections < outgoingShape < startPoint
+        let mut sec = section.borrow_mut();
+        out.push(b'{');
+        let mut first = true;
+
+        {
+            let bends = sec.bend_points();
+            if !bends.is_empty() {
+                out.extend_from_slice(b"\"bendPoints\":[");
+                for (i, bend) in bends.iter().enumerate() {
+                    if i > 0 {
+                        out.push(b',');
+                    }
+                    let br = bend.borrow();
+                    write_point(out, br.x(), br.y());
+                }
+                out.push(b']');
+                first = false;
+            }
+        }
+
+        if !first {
+            out.push(b',');
+        }
+        out.extend_from_slice(b"\"endPoint\":");
+        write_point(out, sec.end_x(), sec.end_y());
+
+        out.extend_from_slice(b",\"id\":");
+        if let Some(sec_id) = sec.identifier() {
+            write_json_str(out, sec_id);
+        } else {
+            match self.edge_ids_by_key.get(&ekey) {
+                Some(JsonId::String(eid))
+                    if eid.bytes().all(|b| b >= 0x20 && b != b'"' && b != b'\\') =>
+                {
+                    out.push(b'"');
+                    out.extend_from_slice(eid.as_bytes());
+                    out.extend_from_slice(b"_s");
+                    write_u64(out, sec_idx as u64);
+                    out.push(b'"');
+                }
+                Some(JsonId::String(eid)) => {
+                    let s = format!("{eid}_s{sec_idx}");
+                    write_json_str(out, &s);
+                }
+                Some(JsonId::Int(eid)) => {
+                    out.push(b'"');
+                    write_i64(out, *eid);
+                    out.extend_from_slice(b"_s");
+                    write_u64(out, sec_idx as u64);
+                    out.push(b'"');
+                }
+                None => {
+                    out.extend_from_slice(b"\"_s");
+                    write_u64(out, sec_idx as u64);
+                    out.push(b'"');
+                }
+            }
+        }
+
+        let start_x = sec.start_x();
+        let start_y = sec.start_y();
+        let incoming_shape = sec.incoming_shape();
+        let outgoing_shape = sec.outgoing_shape();
+        let incoming_sections = sec.incoming_sections();
+        let outgoing_sections = sec.outgoing_sections();
+        drop(sec);
+
+        if !incoming_sections.is_empty() {
+            out.extend_from_slice(b",\"incomingSections\":[");
+            let mut wrote = false;
+            for inc_sec in &incoming_sections {
+                if let Some(id) = self.id_by_edge_section_ref(inc_sec) {
+                    if wrote {
+                        out.push(b',');
+                    }
+                    write_json_id(out, id);
+                    wrote = true;
+                }
+            }
+            out.push(b']');
+        }
+
+        if let Some(shape) = incoming_shape.as_ref() {
+            if let Some(id) = self.id_by_element_ref(shape) {
+                out.extend_from_slice(b",\"incomingShape\":");
+                write_json_id(out, id);
+            }
+        }
+
+        if !outgoing_sections.is_empty() {
+            out.extend_from_slice(b",\"outgoingSections\":[");
+            let mut wrote = false;
+            for out_sec in &outgoing_sections {
+                if let Some(id) = self.id_by_edge_section_ref(out_sec) {
+                    if wrote {
+                        out.push(b',');
+                    }
+                    write_json_id(out, id);
+                    wrote = true;
+                }
+            }
+            out.push(b']');
+        }
+
+        if let Some(shape) = outgoing_shape.as_ref() {
+            if let Some(id) = self.id_by_element_ref(shape) {
+                out.extend_from_slice(b",\"outgoingShape\":");
+                write_json_id(out, id);
+            }
+        }
+
+        out.extend_from_slice(b",\"startPoint\":");
+        write_point(out, start_x, start_y);
+        out.push(b'}');
+    }
+
     fn clear_maps(&mut self) {
         self.option_data.get_mut().clear();
         self.node_id_map.clear();
@@ -411,7 +1275,6 @@ impl JsonImporter {
         if let Some(edges) = JsonAdapter::opt_json_array(json_obj, "edges") {
             let count = edges.len();
             if count > 0 {
-                self.edge_id_map.reserve_strings(count);
                 self.edge_ids_by_key.reserve(count);
                 self.edge_ptr_map.reserve(count);
                 self.edge_original_parent.reserve(count);
@@ -449,7 +1312,7 @@ impl JsonImporter {
         path: &JsonPath,
     ) -> JsonResult<ElkEdgeRef> {
         let edge = ElkGraphUtil::create_edge(Some(parent.clone()));
-        let identifier = self.register_edge(&edge, json_edge, path.clone())?;
+        let identifier = self.register_edge(&edge, parent, json_edge, path.clone())?;
 
         if let Some(identifier) = identifier {
             edge.borrow_mut().element().set_identifier(Some(identifier));
@@ -588,7 +1451,7 @@ impl JsonImporter {
         path: &JsonPath,
     ) -> JsonResult<ElkEdgeRef> {
         let edge = ElkGraphUtil::create_edge(Some(parent.clone()));
-        let identifier = self.register_edge(&edge, json_edge, path.clone())?;
+        let identifier = self.register_edge(&edge, parent, json_edge, path.clone())?;
 
         if let Some(identifier) = identifier {
             edge.borrow_mut().element().set_identifier(Some(identifier));
@@ -1052,6 +1915,7 @@ impl JsonImporter {
     fn register_edge(
         &mut self,
         edge: &ElkEdgeRef,
+        parent: &ElkNodeRef,
         json_obj: &Map<String, Value>,
         path: JsonPath,
     ) -> JsonResult<Option<String>> {
@@ -1061,12 +1925,9 @@ impl JsonImporter {
             JsonId::Int(_) => JsonAdapter::id_save(json_obj)?,
         };
         let key = edge_key(edge);
-        self.edge_id_map.insert(id.clone(), edge.clone());
         self.edge_ids_by_key.insert(key, id);
         self.edge_ptr_map.insert(key, path);
-        if let Some(parent) = edge.borrow().containing_node() {
-            self.edge_original_parent.insert(key, parent);
-        }
+        self.edge_original_parent.insert(key, parent.clone());
         Ok(identifier)
     }
 
@@ -2156,20 +3017,22 @@ impl JsonImporter {
     }
 
     fn id_by_element(&self, shape: &ElkConnectableShapeRef) -> Option<JsonId> {
+        self.id_by_element_ref(shape).cloned()
+    }
+
+    fn id_by_element_ref(&self, shape: &ElkConnectableShapeRef) -> Option<&JsonId> {
         match shape {
-            ElkConnectableShapeRef::Node(node) => {
-                self.node_ids_by_key.get(&node_key(node)).cloned()
-            }
-            ElkConnectableShapeRef::Port(port) => {
-                self.port_ids_by_key.get(&port_key(port)).cloned()
-            }
+            ElkConnectableShapeRef::Node(node) => self.node_ids_by_key.get(&node_key(node)),
+            ElkConnectableShapeRef::Port(port) => self.port_ids_by_key.get(&port_key(port)),
         }
     }
 
     fn id_by_edge_section(&self, section: &ElkEdgeSectionRef) -> Option<JsonId> {
-        self.edge_section_ids_by_key
-            .get(&edge_section_key(section))
-            .cloned()
+        self.id_by_edge_section_ref(section).cloned()
+    }
+
+    fn id_by_edge_section_ref(&self, section: &ElkEdgeSectionRef) -> Option<&JsonId> {
+        self.edge_section_ids_by_key.get(&edge_section_key(section))
     }
 
     fn node_ref_by_key(&self, key: usize) -> Option<ElkNodeRef> {
@@ -2394,6 +3257,188 @@ fn step_value(val: &Value, step: PathStep) -> Option<&Value> {
         .get(step.key())?
         .as_array()?
         .get(step.index())
+}
+
+fn serde_json_map_is_sorted() -> bool {
+    static IS_SORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *IS_SORTED.get_or_init(|| {
+        let mut probe = Map::new();
+        probe.insert("b".to_string(), Value::Null);
+        probe.insert("a".to_string(), Value::Null);
+        probe.keys().next().map(String::as_str) == Some("a")
+    })
+}
+
+struct StreamIndex {
+    root_children: Vec<Option<ElkNodeRef>>,
+    root_edges: Vec<Option<ElkEdgeRef>>,
+    nodes: FxHashMap<JsonPath, ElkNodeRef>,
+    ports: FxHashMap<JsonPath, ElkPortRef>,
+    edges: FxHashMap<JsonPath, ElkEdgeRef>,
+    labels: FxHashMap<JsonPath, ElkLabelRef>,
+}
+
+fn write_label_object(label: &ElkLabelRef, json_obj: &Map<String, Value>, out: &mut Vec<u8>) {
+    let (x, y, w, h) = {
+        let mut l = label.borrow_mut();
+        let s = l.shape();
+        (s.x(), s.y(), s.width(), s.height())
+    };
+    let injected: [(&str, f64); 4] = [("height", h), ("width", w), ("x", x), ("y", y)];
+    let mut inj_idx = 0usize;
+    let mut first = true;
+    out.push(b'{');
+    for (k, v) in json_obj {
+        while inj_idx < 4 && injected[inj_idx].0 < k.as_str() {
+            if !first {
+                out.push(b',');
+            }
+            first = false;
+            write_json_str(out, injected[inj_idx].0);
+            out.push(b':');
+            write_json_f64(out, injected[inj_idx].1);
+            inj_idx += 1;
+        }
+        if !first {
+            out.push(b',');
+        }
+        first = false;
+        if inj_idx < 4 && injected[inj_idx].0 == k.as_str() {
+            write_json_str(out, injected[inj_idx].0);
+            out.push(b':');
+            write_json_f64(out, injected[inj_idx].1);
+            inj_idx += 1;
+            continue;
+        }
+        write_json_str(out, k);
+        out.push(b':');
+        write_json_value(out, v);
+    }
+    while inj_idx < 4 {
+        if !first {
+            out.push(b',');
+        }
+        first = false;
+        write_json_str(out, injected[inj_idx].0);
+        out.push(b':');
+        write_json_f64(out, injected[inj_idx].1);
+        inj_idx += 1;
+    }
+    out.push(b'}');
+}
+
+#[inline]
+fn write_u64(out: &mut Vec<u8>, mut v: u64) {
+    let mut buf = [0u8; 20];
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (v % 10) as u8;
+        v /= 10;
+        if v == 0 {
+            break;
+        }
+    }
+    out.extend_from_slice(&buf[i..]);
+}
+
+#[inline]
+fn write_i64(out: &mut Vec<u8>, v: i64) {
+    if v < 0 {
+        out.push(b'-');
+    }
+    write_u64(out, v.unsigned_abs());
+}
+
+#[inline]
+fn write_json_f64(out: &mut Vec<u8>, value: f64) {
+    if value.is_finite() {
+        let rounded = value.round();
+        if (value - rounded).abs() <= 1e-6 {
+            if rounded >= 0.0 && rounded <= u64::MAX as f64 {
+                write_u64(out, rounded as u64);
+                return;
+            }
+            if rounded >= i64::MIN as f64 && rounded <= i64::MAX as f64 {
+                write_i64(out, rounded as i64);
+                return;
+            }
+        }
+        let _ = serde_json::to_writer(&mut *out, &value);
+        return;
+    }
+    out.push(b'0');
+}
+
+#[inline]
+fn write_json_str(out: &mut Vec<u8>, s: &str) {
+    let bytes = s.as_bytes();
+    if bytes.iter().all(|&b| b >= 0x20 && b != b'"' && b != b'\\') {
+        out.push(b'"');
+        out.extend_from_slice(bytes);
+        out.push(b'"');
+    } else {
+        let _ = serde_json::to_writer(&mut *out, s);
+    }
+}
+
+#[inline]
+fn write_json_id(out: &mut Vec<u8>, id: &JsonId) {
+    match id {
+        JsonId::String(s) => write_json_str(out, s),
+        JsonId::Int(i) => write_i64(out, *i),
+    }
+}
+
+#[inline]
+fn write_point(out: &mut Vec<u8>, x: f64, y: f64) {
+    out.extend_from_slice(b"{\"x\":");
+    write_json_f64(out, x);
+    out.extend_from_slice(b",\"y\":");
+    write_json_f64(out, y);
+    out.push(b'}');
+}
+
+fn write_json_value(out: &mut Vec<u8>, v: &Value) {
+    match v {
+        Value::Null => out.extend_from_slice(b"null"),
+        Value::Bool(true) => out.extend_from_slice(b"true"),
+        Value::Bool(false) => out.extend_from_slice(b"false"),
+        Value::String(s) => write_json_str(out, s),
+        Value::Array(arr) => {
+            out.push(b'[');
+            for (i, item) in arr.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                write_json_value(out, item);
+            }
+            out.push(b']');
+        }
+        Value::Number(_) | Value::Object(_) => {
+            let _ = serde_json::to_writer(&mut *out, v);
+        }
+    }
+}
+
+fn json_object_ref<'a>(
+    root: &'a Value,
+    path: &JsonPath,
+) -> JsonResult<&'a Map<String, Value>> {
+    let value = match path {
+        JsonPath::Root => Some(root),
+        JsonPath::One(a) => step_value(root, *a),
+        JsonPath::Two(a, b) => step_value(root, *a).and_then(|v| step_value(v, *b)),
+        JsonPath::Many(steps) => steps
+            .iter()
+            .try_fold(root, |cur, &step| step_value(cur, step)),
+    }
+    .ok_or_else(|| {
+        JsonImportError::from(JsonImportException::new("JSON pointer did not resolve."))
+    })?;
+    value
+        .as_object()
+        .ok_or_else(|| JsonImportError::from(JsonImportException::new("Expected JSON object.")))
 }
 
 fn json_object_mut<'a>(

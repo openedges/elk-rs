@@ -15,8 +15,8 @@ mkdir -p "$DIST_DIR/wasm" "$DIST_DIR/wasm-node"
 # 1. WASM build
 echo "--- Building WASM ---"
 if command -v wasm-pack &> /dev/null; then
-  (cd "$WASM_DIR" && RUSTFLAGS="-C target-feature=+simd128" wasm-pack build --target web --out-dir "$DIST_DIR/wasm" --release)
-  (cd "$WASM_DIR" && RUSTFLAGS="-C target-feature=+simd128" wasm-pack build --target nodejs --out-dir "$DIST_DIR/wasm-node" --release)
+  (cd "$WASM_DIR" && CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_STRIP=symbols RUSTFLAGS="-C target-feature=+simd128" wasm-pack build --target web --out-dir "$DIST_DIR/wasm" --release)
+  (cd "$WASM_DIR" && CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_STRIP=symbols RUSTFLAGS="-C target-feature=+simd128" wasm-pack build --target nodejs --out-dir "$DIST_DIR/wasm-node" --release)
   # wasm-pack generates .gitignore (containing "*") and package.json in the output dir.
   # Remove them so npm pack can include the WASM files.
   rm -f "$DIST_DIR/wasm/.gitignore" "$DIST_DIR/wasm/package.json"
@@ -30,7 +30,7 @@ fi
 # 2. Native addon build
 echo "--- Building native addon ---"
 if command -v npx &> /dev/null && [ -f "$NAPI_DIR/Cargo.toml" ]; then
-  (cd "$NAPI_DIR" && npx napi build --release --platform --output-dir "$DIST_DIR")
+  (cd "$NAPI_DIR" && CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_STRIP=symbols npx napi build --release --platform --output-dir "$DIST_DIR")
   # Copy to platform package directory for local dev/publish
   PLATFORM_DIR="$SCRIPT_DIR/npm"
   if [ -d "$PLATFORM_DIR" ]; then

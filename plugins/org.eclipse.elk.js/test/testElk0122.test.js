@@ -155,4 +155,43 @@ describe('ELK 0.12.2 parity regressions', () => {
         .toEqual(first.children.map(({ x, y }) => ({ x, y })));
     }
   });
+
+  it('honors explicit backend option and matches NAPI vs WASM bytes fast path with UTF-8', async () => {
+    const loadWasm = require('../js/load-wasm.js');
+    const wasmBackend = loadWasm();
+    expect(typeof wasmBackend.layout_json_bytes).toBe('function');
+    const elkNapi = new ELK();
+    const elkWasm = new ELK({ backend: wasmBackend });
+    expect(elkWasm.backend).toBe(wasmBackend);
+
+    // >256 bytes JSON with multi-byte UTF-8 characters to exercise layout_json_bytes fast path
+    const children = [];
+    const edges = [];
+    for (let i = 0; i < 12; i++) {
+      children.push({
+        id: `노드_${i}`,
+        width: 40,
+        height: 30,
+        labels: [{ text: `레이블_${i}_αβ`, width: 20, height: 10 }],
+      });
+      if (i > 0) {
+        edges.push({ id: `간선_${i}`, sources: [`노드_${i - 1}`], targets: [`노드_${i}`] });
+      }
+    }
+    const graph = {
+      id: 'root',
+      layoutOptions: { 'elk.algorithm': 'layered', 'elk.direction': 'RIGHT' },
+      children,
+      edges,
+    };
+
+    const resNapi = await elkNapi.layout(graph);
+    const resWasm = await elkWasm.layout(graph);
+    expect(resWasm).toEqual(resNapi);
+
+    // Also verify non-empty global layoutOptions through both paths
+    const resNapiOpts = await elkNapi.layout(graph, { layoutOptions: { 'elk.spacing.nodeNode': '25' } });
+    const resWasmOpts = await elkWasm.layout(graph, { layoutOptions: { 'elk.spacing.nodeNode': '25' } });
+    expect(resWasmOpts).toEqual(resNapiOpts);
+  });
 });

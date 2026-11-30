@@ -133,6 +133,10 @@ jobs:
         run: npm install -g @napi-rs/cli
       - name: Build the NAPI binding
         working-directory: plugins/org.eclipse.elk.napi
+        env:
+          CARGO_PROFILE_RELEASE_LTO: fat
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+          CARGO_PROFILE_RELEASE_STRIP: symbols
         run: npx napi build --release --platform --target ${{ matrix.target }}
       - uses: actions/upload-artifact@v7
         with:
@@ -156,6 +160,9 @@ jobs:
       - name: Build the WASM bundle of the main package
         working-directory: plugins/org.eclipse.elk.wasm
         env:
+          CARGO_PROFILE_RELEASE_LTO: fat
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+          CARGO_PROFILE_RELEASE_STRIP: symbols
           RUSTFLAGS: -C target-feature=+simd128
         run: |
           wasm-pack build --target web --out-dir ../org.eclipse.elk.js/dist/wasm --release

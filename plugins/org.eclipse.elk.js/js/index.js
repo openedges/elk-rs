@@ -101,11 +101,11 @@ class ELKNode extends ELK {
       }
     }
 
-    // If no workerFactory yet, try direct mode (native/WASM)
-    if (!optionsClone.workerFactory && !optionsClone.workerUrl) {
+    // If no backend or worker requested yet, try direct mode (native/WASM)
+    if (!optionsClone.backend && !optionsClone.workerFactory && !optionsClone.workerUrl) {
       optionsClone.backend = loadBackend();
-    } else if (!optionsClone.workerFactory) {
-      // workerUrl provided but no workerFactory and web-worker not installed
+    } else if (!optionsClone.backend && !optionsClone.workerFactory && optionsClone.workerUrl) {
+      // workerUrl provided but no workerFactory and worker_threads not available
       var FakeWorker = require('./elk-worker.js').Worker;
       optionsClone.workerFactory = function(_url) { return new FakeWorker(); };
     }

@@ -7,6 +7,18 @@
  *  - Worker mode: workerUrl or workerFactory provided → delegates to a Web Worker / worker_threads
  *  - Direct mode: neither provided → calls the backend synchronously and wraps in a Promise
  */
+function serializeLayoutOptions(layoutOptions) {
+  if (!layoutOptions) {
+    return '{}';
+  }
+  for (var key in layoutOptions) {
+    if (Object.prototype.hasOwnProperty.call(layoutOptions, key)) {
+      return JSON.stringify(layoutOptions);
+    }
+  }
+  return '{}';
+}
+
 class ELK {
 
   constructor({
@@ -77,8 +89,11 @@ class ELK {
     if (this.backend) {
       try {
         const graphJson = JSON.stringify(graph);
-        const optionsJson = JSON.stringify(layoutOptions || {});
+        const optionsJson = serializeLayoutOptions(layoutOptions);
         const resultJson = this.backend.layout_json(graphJson, optionsJson);
+        if (typeof resultJson === 'string') {
+          return Promise.resolve(JSON.parse(resultJson));
+        }
         return Promise.resolve(resultJson).then(JSON.parse);
       } catch (err) {
         return Promise.reject(err);
