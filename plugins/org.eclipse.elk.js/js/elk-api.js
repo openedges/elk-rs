@@ -11,9 +11,14 @@ function serializeLayoutOptions(layoutOptions) {
   if (!layoutOptions) {
     return '{}';
   }
+  if (typeof layoutOptions.toJSON === 'function') {
+    var custom = JSON.stringify(layoutOptions);
+    return typeof custom === 'string' ? custom : '{}';
+  }
   for (var key in layoutOptions) {
     if (Object.prototype.hasOwnProperty.call(layoutOptions, key)) {
-      return JSON.stringify(layoutOptions);
+      var serialized = JSON.stringify(layoutOptions);
+      return typeof serialized === 'string' ? serialized : '{}';
     }
   }
   return '{}';
@@ -76,14 +81,14 @@ class ELK {
       .catch(console.error);
   }
 
-  layout(graph, {
-    layoutOptions = this.defaultLayoutOptions,
-    logging = false,
-    measureExecutionTime = false,
-  } = {}) {
+  layout(graph, options) {
     if (!graph) {
       return Promise.reject(new Error("Missing mandatory parameter 'graph'."));
     }
+    const opts = options || {};
+    const layoutOptions = opts.layoutOptions !== undefined ? opts.layoutOptions : this.defaultLayoutOptions;
+    const logging = opts.logging !== undefined ? opts.logging : false;
+    const measureExecutionTime = opts.measureExecutionTime !== undefined ? opts.measureExecutionTime : false;
 
     // Direct mode
     if (this.backend) {
@@ -181,7 +186,12 @@ class PromisedWorker {
           resolve(res);
         }
       };
-      self.worker.postMessage(msg);
+      try {
+        self.worker.postMessage(msg);
+      } catch (err) {
+        delete self.resolvers[id];
+        reject(err);
+      }
     });
   }
 

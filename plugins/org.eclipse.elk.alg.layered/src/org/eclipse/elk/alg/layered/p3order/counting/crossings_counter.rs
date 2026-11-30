@@ -88,15 +88,17 @@ impl CrossingsCounter {
         left_layer: &[LNodeRef],
         right_layer: &[LNodeRef],
     ) -> i32 {
-        if left_layer.is_empty() || right_layer.is_empty() {
+        if left_layer.is_empty() && right_layer.is_empty() {
             return 0;
         }
         let snap = self.snapshot.clone();
         if let Some(ref snap) = snap {
-            let left_l = snap.node_layer_index(&left_layer[0]) as usize;
-            let right_l = snap.node_layer_index(&right_layer[0]) as usize;
-            if right_l == left_l + 1 && snap.is_layer_pair_pure_bipartite(left_l) {
-                return self.count_crossings_pure_bipartite_snap(snap, left_layer, right_layer);
+            if !left_layer.is_empty() && !right_layer.is_empty() {
+                let left_l = snap.node_layer_index(&left_layer[0]) as usize;
+                let right_l = snap.node_layer_index(&right_layer[0]) as usize;
+                if right_l == left_l + 1 && snap.is_layer_pair_pure_bipartite(left_l) {
+                    return self.count_crossings_pure_bipartite_snap(snap, left_layer, right_layer);
+                }
             }
             let mut port_ids = std::mem::take(&mut self.scratch_port_ids);
             port_ids.clear();
@@ -1238,14 +1240,14 @@ impl CrossingsCounter {
         let index_tree = &mut self.index_tree;
         let ends = &mut self.scratch_ends;
         for &pid in ports {
-            let current_position = port_positions[pid as usize];
+            let current_position = port_positions.get(pid as usize).copied().unwrap_or(0);
             index_tree.remove_all(current_position as usize);
             let preds = snap.port_predecessors(pid);
             let succs = snap.port_successors(pid);
             let deg = preds.len() + succs.len();
             if deg == 1 {
                 let other_pid = if !succs.is_empty() { succs[0] } else { preds[0] };
-                let end_position = port_positions[other_pid as usize];
+                let end_position = port_positions.get(other_pid as usize).copied().unwrap_or(0);
                 if end_position > current_position {
                     crossings += index_tree.rank(end_position as usize);
                     index_tree.add(end_position as usize);
@@ -1253,14 +1255,14 @@ impl CrossingsCounter {
             } else if deg > 1 {
                 ends.clear();
                 for &other_pid in preds {
-                    let end_position = port_positions[other_pid as usize];
+                    let end_position = port_positions.get(other_pid as usize).copied().unwrap_or(0);
                     if end_position > current_position {
                         crossings += index_tree.rank(end_position as usize);
                         ends.push(end_position as usize);
                     }
                 }
                 for &other_pid in succs {
-                    let end_position = port_positions[other_pid as usize];
+                    let end_position = port_positions.get(other_pid as usize).copied().unwrap_or(0);
                     if end_position > current_position {
                         crossings += index_tree.rank(end_position as usize);
                         ends.push(end_position as usize);
@@ -1513,4 +1515,172 @@ fn set_port_position(port_positions: &mut Vec<i32>, pid: usize, position: i32) {
         port_positions.resize(pid + 1, 0);
     }
     port_positions[pid] = position;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::org::eclipse::elk::alg::layered::graph::{LEdge, LGraph, LNode, LPort, Layer};
+    use crate::org::eclipse::elk::alg::layered::p3order::cross_min_snapshot::CrossMinSnapshot;
+
+    fn add_node(
+        graph: &crate::org::eclipse::elk::alg::layered::graph::LGraphRef,
+        layer: &crate::org::eclipse::elk::alg::layered::graph::LayerRef,
+    ) -> LNodeRef {
+        let node = LNode::new(graph);
+        LNode::set_layer(&node, Some(layer.clone()));
+        node
+    }
+
+    fn add_port(node: &LNodeRef, side: PortSide) -> LPortRef {
+        let port = LPort::new();
+        port.lock().set_side(side);
+        LPort::set_node(&port, Some(node.clone()));
+        port
+    }
+
+    fn connect(source: &LPortRef, target: &LPortRef) {
+        let edge = LEdge::new();
+        LEdge::set_source(&edge, Some(source.clone()));
+        LEdge::set_target(&edge, Some(target.clone()));
+    }
+
+    fn assign_ids(order: &[Vec<LNodeRef>]) -> usize {
+        let mut next_pid = 0i32;
+        for layer in order {
+            for (ni, node) in layer.iter().enumerate() {
+                let mut ng = node.lock();
+                ng.shape().graph_element().id = ni as i32;
+                for port in ng.ports_mut() {
+                    port.lock().shape().graph_element().id = next_pid;
+                    next_pid += 1;
+                }
+            }
+        }
+        next_pid as usize
+    }
+
+    #[test]
+    fn count_crossings_between_layers_counts_east_in_layer_when_right_empty() {
+        let graph = LGraph::new();
+        let layer = Layer::new(&graph);
+        graph.lock().layers_mut().push(layer.clone());
+
+        let n0 = add_node(&graph, &layer);
+        let n1 = add_node(&graph, &layer);
+        let n2 = add_node(&graph, &layer);
+        let n3 = add_node(&graph, &layer);
+
+        // Two crossing East in-layer edges: n0 -> n2 and n1 -> n3.
+        let p0 = add_port(&n0, PortSide::East);
+        let p1 = add_port(&n1, PortSide::East);
+        let p2 = add_port(&n2, PortSide::East);
+        let p3 = add_port(&n3, PortSide::East);
+        connect(&p0, &p2);
+        connect(&p1, &p3);
+
+        let left = vec![n0, n1, n2, n3];
+        let order = vec![left.clone()];
+        let n_ports = assign_ids(&order);
+
+        let mut counter_no_snap = CrossingsCounter::new(vec![0; n_ports]);
+        assert_eq!(counter_no_snap.count_crossings_between_layers(&left, &[]), 1);
+        assert_eq!(counter_no_snap.count_crossings_between_layers(&[], &[]), 0);
+
+        let snap = Arc::new(CrossMinSnapshot::build(&order, n_ports));
+        let mut counter_snap = CrossingsCounter::new(vec![0; n_ports]);
+        counter_snap.set_snapshot(snap);
+        assert_eq!(counter_snap.count_crossings_between_layers(&left, &[]), 1);
+        assert_eq!(counter_snap.count_crossings_between_layers(&[], &[]), 0);
+    }
+
+    #[test]
+    fn count_crossings_between_layers_counts_west_in_layer_when_left_empty() {
+        let graph = LGraph::new();
+        let layer = Layer::new(&graph);
+        graph.lock().layers_mut().push(layer.clone());
+
+        let n0 = add_node(&graph, &layer);
+        let n1 = add_node(&graph, &layer);
+        let n2 = add_node(&graph, &layer);
+        let n3 = add_node(&graph, &layer);
+
+        // Two crossing West in-layer edges: n0 -> n2 and n1 -> n3.
+        let p0 = add_port(&n0, PortSide::West);
+        let p1 = add_port(&n1, PortSide::West);
+        let p2 = add_port(&n2, PortSide::West);
+        let p3 = add_port(&n3, PortSide::West);
+        connect(&p0, &p2);
+        connect(&p1, &p3);
+
+        let right = vec![n0, n1, n2, n3];
+        let order = vec![right.clone()];
+        let n_ports = assign_ids(&order);
+
+        let mut counter_no_snap = CrossingsCounter::new(vec![0; n_ports]);
+        assert_eq!(counter_no_snap.count_crossings_between_layers(&[], &right), 1);
+
+        let snap = Arc::new(CrossMinSnapshot::build(&order, n_ports));
+        let mut counter_snap = CrossingsCounter::new(vec![0; n_ports]);
+        counter_snap.set_snapshot(snap);
+        assert_eq!(counter_snap.count_crossings_between_layers(&[], &right), 1);
+    }
+
+    #[test]
+    fn count_crossings_on_ports_snap_handles_out_of_snapshot_neighbor_ports() {
+        let graph = LGraph::new();
+        let layer0 = Layer::new(&graph);
+        let layer1 = Layer::new(&graph);
+        {
+            let mut g = graph.lock();
+            g.layers_mut().push(layer0.clone());
+            g.layers_mut().push(layer1.clone());
+        }
+
+        let l0 = add_node(&graph, &layer0);
+        let l1 = add_node(&graph, &layer0);
+        let r0 = add_node(&graph, &layer1);
+        let r1 = add_node(&graph, &layer1);
+
+        let l0_e = add_port(&l0, PortSide::East);
+        let l0_e_single_ext = add_port(&l0, PortSide::East);
+        let l1_e = add_port(&l1, PortSide::East);
+        let r0_w = add_port(&r0, PortSide::West);
+        let r1_w = add_port(&r1, PortSide::West);
+
+        // Crossing between-layer edges inside the snapshot: l0_e -> r1_w and l1_e -> r0_w.
+        connect(&l0_e, &r1_w);
+        connect(&l1_e, &r0_w);
+
+        // External ports NOT present in the snapshot: one with id = -1 (u32::MAX) and one >= n_ports.
+        let ext_graph = LGraph::new();
+        let ext_layer = Layer::new(&ext_graph);
+        let ext_node = add_node(&ext_graph, &ext_layer);
+        let ext_neg = add_port(&ext_node, PortSide::West);
+        ext_neg.lock().shape().graph_element().id = -1;
+        let ext_oob = add_port(&ext_node, PortSide::West);
+        ext_oob.lock().shape().graph_element().id = 999;
+
+        // deg == 1 out-of-snapshot edge (u32::MAX) and deg > 1 mixed edges (both pred and succ).
+        connect(&l0_e_single_ext, &ext_neg);
+        connect(&l0_e, &ext_oob);
+        connect(&ext_neg, &l1_e);
+
+        let left = vec![l0, l1];
+        let right = vec![r0, r1];
+        let order = vec![left.clone(), right.clone()];
+        let n_ports = assign_ids(&order);
+
+        let mut counter_no_snap = CrossingsCounter::new(vec![0; n_ports]);
+        let expected = counter_no_snap.count_crossings_between_layers(&left, &right);
+        assert_eq!(expected, 1);
+
+        let snap = Arc::new(CrossMinSnapshot::build(&order, n_ports));
+        assert!(!snap.is_layer_pair_pure_bipartite(0));
+        let mut counter_snap = CrossingsCounter::new(vec![0; n_ports]);
+        counter_snap.set_snapshot(snap);
+        let actual = counter_snap.count_crossings_between_layers(&left, &right);
+        assert_eq!(actual, expected);
+    }
 }

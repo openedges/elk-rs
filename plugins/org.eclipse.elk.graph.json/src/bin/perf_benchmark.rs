@@ -5,9 +5,11 @@
 //!   - `rust_api`: JSON-based layout_api::layout_json() (same path as NAPI/WASM)
 //!
 //! Usage:
-//!   perf_benchmark --engine rust_native --mode synthetic [options]
-//!   perf_benchmark --engine rust_api    --mode synthetic [options]
-//!   perf_benchmark --engine rust_api    --mode models   [options]
+//! ```text
+//! perf_benchmark --engine rust_native --mode synthetic [options]
+//! perf_benchmark --engine rust_api    --mode synthetic [options]
+//! perf_benchmark --engine rust_api    --mode models   [options]
+//! ```
 //!
 //! Options:
 //!   --engine ENGINE        rust_native or rust_api (default: rust_native)

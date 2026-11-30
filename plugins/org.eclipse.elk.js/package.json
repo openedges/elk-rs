@@ -6,13 +6,49 @@
   "main": "js/index.js",
   "browser": "js/index.browser.js",
   "types": "typings/elk-api.d.ts",
+  "typesVersions": {
+    "*": {
+      "js/elk-worker.js": [
+        "typings/elk-worker.d.ts"
+      ],
+      "js/elk-worker": [
+        "typings/elk-worker.d.ts"
+      ]
+    }
+  },
   "exports": {
     ".": {
-      "types": "./typings/elk-api.d.ts",
-      "browser": "./js/index.browser.js",
+      "browser": {
+        "require": {
+          "types": "./typings/elk-api.d.cts",
+          "default": "./js/index.browser.js"
+        },
+        "types": "./typings/elk-api.d.mts",
+        "default": "./js/index.browser.js"
+      },
+      "require": {
+        "types": "./typings/elk-api.d.cts",
+        "default": "./js/index.js"
+      },
+      "types": "./typings/elk-api.d.mts",
       "default": "./js/index.js"
     },
-    "./js/elk-worker.js": "./js/elk-worker.js",
+    "./js/elk-worker.js": {
+      "browser": {
+        "require": {
+          "types": "./typings/elk-worker.d.cts",
+          "default": "./js/elk-worker.browser.js"
+        },
+        "types": "./typings/elk-worker.d.mts",
+        "default": "./js/elk-worker.browser.js"
+      },
+      "require": {
+        "types": "./typings/elk-worker.d.cts",
+        "default": "./js/elk-worker.js"
+      },
+      "types": "./typings/elk-worker.d.cts",
+      "default": "./js/elk-worker.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [

@@ -1,4 +1,4 @@
-//! Bidirectional bridge between Arc<Mutex<T>> graph and [`super::LArena`].
+//! Bidirectional bridge between `Arc<Mutex<T>>` graph and [`super::LArena`].
 //!
 //! [`ArenaSync`] builds an arena from the existing graph (single lock pass)
 //! and provides methods to synchronize results back to the Arc graph.

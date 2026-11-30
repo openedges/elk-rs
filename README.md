@@ -29,7 +29,7 @@ npm install @openedges/elk-layout
 ```
 
 - **Node.js**: Requires **Node.js 18 or later**. On supported platforms, npm installs the matching native NAPI addon via `optionalDependencies`; other targets automatically fall back to the bundled Node.js WASM module.
-- **Browsers**: Uses the bundled ESM WebAssembly module (`simd128` enabled; requires Chrome 91+, Firefox 89+, or Safari 16.4+).
+- **Browsers**: Uses the bundled ESM WebAssembly module (`simd128` enabled; requires Chrome 96+, Firefox 89+, or Safari 16.4+).
 
 ### Usage
 

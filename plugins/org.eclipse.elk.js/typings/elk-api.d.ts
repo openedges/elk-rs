@@ -117,11 +117,25 @@ export interface ElkLayoutCategoryDescription extends ElkCommonDescription {
     knownLayouters?: string[]
 }
 
+export interface ElkWorker {
+    postMessage(message: any): void;
+    terminate(): void;
+    onmessage?: any;
+}
+
+export interface ElkBackend {
+    layout_json(graphJson: string, optionsJson: string): string | Promise<string>;
+    layout_json_bytes?(graphUtf8: Uint8Array, optionsUtf8: Uint8Array): string;
+    known_layout_algorithms(): string | Promise<string>;
+    known_layout_options(): string | Promise<string>;
+    known_layout_categories(): string | Promise<string>;
+}
+
 export interface ELK {
     layout<T extends ElkNode>(
         graph: T,
         args?: ElkLayoutArguments
-    ): Promise<Omit<T, 'children'> & { children?: (T['children'][number] & ElkNode)[] }>;
+    ): Promise<Omit<T, 'children'> & { children?: (NonNullable<T['children']>[number] & ElkNode)[] }>;
     knownLayoutAlgorithms(): Promise<ElkLayoutAlgorithmDescription[]>
     knownLayoutOptions(): Promise<ElkLayoutOptionDescription[]>
     knownLayoutCategories(): Promise<ElkLayoutCategoryDescription[]>
@@ -132,10 +146,21 @@ export interface ELKConstructorArguments {
     defaultLayoutOptions?: LayoutOptions
     algorithms?: string[]
     workerUrl?: string
-    workerFactory?: (url?: string) => Worker
+    workerFactory?: (url?: string) => ElkWorker
+    backend?: ElkBackend
 }
 
-declare const ElkConstructor: {
-    new(args?: ELKConstructorArguments): ELK;
-};
-export default ElkConstructor;
+declare class ELKClass implements ELK {
+    static readonly default: typeof ELKClass;
+    constructor(args?: ELKConstructorArguments);
+    layout<T extends ElkNode>(
+        graph: T,
+        args?: ElkLayoutArguments
+    ): Promise<Omit<T, 'children'> & { children?: (NonNullable<T['children']>[number] & ElkNode)[] }>;
+    knownLayoutAlgorithms(): Promise<ElkLayoutAlgorithmDescription[]>;
+    knownLayoutOptions(): Promise<ElkLayoutOptionDescription[]>;
+    knownLayoutCategories(): Promise<ElkLayoutCategoryDescription[]>;
+    terminateWorker(): void;
+}
+
+export default ELKClass;

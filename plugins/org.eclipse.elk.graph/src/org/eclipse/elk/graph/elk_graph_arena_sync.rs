@@ -11,7 +11,7 @@ use crate::org::eclipse::elk::graph::elk_graph_arena::{
     ElkGraphArena,
 };
 
-/// Bidirectional bridge between the Rc<RefCell<T>> ElkGraph tree and ElkGraphArena.
+/// Bidirectional bridge between the `Rc<RefCell<T>>` ElkGraph tree and ElkGraphArena.
 pub struct ElkGraphArenaSync {
     arena: ElkGraphArena,
     node_rc_to_id: FxHashMap<usize, ENodeId>,

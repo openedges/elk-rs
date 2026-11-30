@@ -135,6 +135,5 @@ class ELKNode extends ELK {
   }
 }
 
-Object.defineProperty(module.exports, "__esModule", { value: true });
 module.exports = ELKNode;
 ELKNode.default = ELKNode;

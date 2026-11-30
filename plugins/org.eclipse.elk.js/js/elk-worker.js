@@ -19,7 +19,7 @@ function isMusl() {
     return _isMuslCached;
   }
   try {
-    var report = process.report && process.report.getReport && process.report.getReport();
+    var report = typeof process !== 'undefined' && process.report && process.report.getReport && process.report.getReport();
     if (report && report.header) {
       _isMuslCached = !report.header.glibcVersionRuntime;
       return _isMuslCached;
@@ -32,6 +32,9 @@ function isMusl() {
 }
 
 function platformTriple() {
+  if (typeof process === 'undefined' || !process.platform || !process.arch) {
+    return null;
+  }
   var platform = process.platform;
   var arch = process.arch;
   if (platform === 'linux' && arch === 'x64') {
@@ -48,6 +51,9 @@ function platformTriple() {
 }
 
 function loadNativeAddon() {
+  if (typeof require !== 'function') {
+    return null;
+  }
   var triple = platformTriple();
   // 1. Try platform-specific NAPI package
   if (triple) {
@@ -88,6 +94,7 @@ FakeWorker.prototype._ensureBackend = function() {
       self._backend = backend;
       resolve(backend);
     } catch (err) {
+      self._initPromise = null;
       reject(err);
     }
   });
@@ -135,9 +142,14 @@ function serializeOptions(layoutOptions) {
   if (!layoutOptions) {
     return '{}';
   }
+  if (typeof layoutOptions.toJSON === 'function') {
+    var custom = JSON.stringify(layoutOptions);
+    return typeof custom === 'string' ? custom : '{}';
+  }
   for (var key in layoutOptions) {
     if (Object.prototype.hasOwnProperty.call(layoutOptions, key)) {
-      return JSON.stringify(layoutOptions);
+      var serialized = JSON.stringify(layoutOptions);
+      return typeof serialized === 'string' ? serialized : '{}';
     }
   }
   return '{}';
@@ -155,6 +167,7 @@ function handleCommand(backend, msg) {
       var resultJson;
       if (workerTextEncoder
           && typeof backend.layout_json_bytes === 'function'
+          && typeof graphJson === 'string'
           && graphJson.length >= WORKER_BYTES_MIN_LEN) {
         var optBytes = (optionsJson === '{}' || optionsJson === '')
           ? workerEmptyOptionsUtf8
@@ -225,26 +238,44 @@ if (_parentPort) {
     }
   });
 } else if (isWebWorker) {
-  // Pure browser Web Worker — use WASM via dynamic import
+  // Pure browser Web Worker — lazy, retryable WASM init via dynamic import
   var wasmBackend = null;
-  var wasmReady = null;
+  var wasmReady;
 
-  wasmReady = (function() {
-    return import('../dist/wasm/org_eclipse_elk_wasm.js').then(function(module) {
-      if (module.default && typeof module.default === 'function') {
-        return module.default().then(function() {
-          wasmBackend = module;
-          return module;
-        });
-      }
-      wasmBackend = module;
-      return module;
-    });
-  })();
+  var getWasm = function() {
+    if (wasmBackend) {
+      return Promise.resolve(wasmBackend);
+    }
+    if (!wasmReady) {
+      wasmReady = import('../dist/wasm/org_eclipse_elk_wasm.js').then(function(module) {
+        if (module.default && typeof module.default === 'function') {
+          return Promise.resolve(module.default()).then(function() {
+            wasmBackend = module;
+            return module;
+          });
+        }
+        wasmBackend = module;
+        return module;
+      }).catch(function(err) {
+        wasmReady = undefined;
+        throw err;
+      });
+    }
+    return wasmReady;
+  };
 
   self.onmessage = function(e) {
     var msg = e.data;
-    wasmReady.then(function(backend) {
+    if (wasmBackend) {
+      try {
+        var syncResult = handleCommand(wasmBackend, msg);
+        self.postMessage({ id: msg.id, data: syncResult });
+      } catch (err) {
+        self.postMessage({ id: msg.id, error: convertError(err) });
+      }
+      return;
+    }
+    getWasm().then(function(backend) {
       try {
         var result = handleCommand(backend, msg);
         self.postMessage({ id: msg.id, data: result });

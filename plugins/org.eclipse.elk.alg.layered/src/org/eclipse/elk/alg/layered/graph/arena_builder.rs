@@ -129,7 +129,7 @@ impl LArenaBuilder {
 
     /// Add a node and return its [`NodeId`].
     ///
-    /// The node is not assigned to any layer; call [`set_node_layer`] afterwards.
+    /// The node is not assigned to any layer; call [`Self::set_node_layer`] afterwards.
     #[allow(clippy::too_many_arguments)]
     pub fn add_node(
         &mut self,
@@ -214,8 +214,8 @@ impl LArenaBuilder {
 
     /// Add a label and return its [`LabelId`].
     ///
-    /// The label is not linked to any owner; use [`add_node_label`],
-    /// [`add_port_label`], or [`add_edge_label`] to establish ownership.
+    /// The label is not linked to any owner; use [`Self::add_node_label`],
+    /// [`Self::add_port_label`], or [`Self::add_edge_label`] to establish ownership.
     pub fn add_label(
         &mut self,
         pos: KVector,

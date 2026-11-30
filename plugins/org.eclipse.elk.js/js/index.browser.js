@@ -13,6 +13,7 @@ var BYTES_FAST_PATH_MIN_LEN = 256;
 function invokeWasmLayout(wasm, graphJson, optionsJson) {
   if (browserTextEncoder
       && typeof wasm.layout_json_bytes === 'function'
+      && typeof graphJson === 'string'
       && graphJson.length >= BYTES_FAST_PATH_MIN_LEN) {
     var optBytes = (optionsJson === '{}' || optionsJson === '')
       ? emptyOptionsUtf8
@@ -78,6 +79,5 @@ class ELKBrowser extends ELK {
   }
 }
 
-Object.defineProperty(module.exports, "__esModule", { value: true });
 module.exports = ELKBrowser;
 ELKBrowser.default = ELKBrowser;

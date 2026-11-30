@@ -8,7 +8,7 @@
 //!
 //! Topology (CSR) is immutable; per-element attributes (positions, sizes, etc.)
 //! are mutable.  To modify topology, convert to [`super::LArenaBuilder`] via
-//! [`LArenaBuilder::thaw`].
+//! [`super::LArenaBuilder::thaw`].
 
 use org_eclipse_elk_core::org::eclipse::elk::core::math::kvector::KVector;
 use org_eclipse_elk_core::org::eclipse::elk::core::math::kvector_chain::KVectorChain;

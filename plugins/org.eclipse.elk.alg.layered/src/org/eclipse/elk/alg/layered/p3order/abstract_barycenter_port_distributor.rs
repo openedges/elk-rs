@@ -1001,10 +1001,10 @@ impl AbstractBarycenterPortDistributor {
                         if deg > 0 {
                             let mut sum: f32 = 0.0;
                             for &tgt_pid in succs {
-                                sum += port_ranks[tgt_pid as usize] as f32;
+                                sum += port_ranks.get(tgt_pid as usize).copied().unwrap_or(0.0) as f32;
                             }
                             for &src_pid in preds {
-                                sum -= port_ranks[src_pid as usize] as f32;
+                                sum -= port_ranks.get(src_pid as usize).copied().unwrap_or(0.0) as f32;
                             }
                             port_barycenter[pid as usize] = (sum / deg as f32) as f64;
                         }
@@ -1156,7 +1156,7 @@ impl AbstractBarycenterPortDistributor {
                         self.in_layer_port_ids.push(pid);
                         continue 'port_iteration;
                     } else {
-                        sum += self.port_ranks[tgt_pid as usize] as f32;
+                        sum += self.port_ranks.get(tgt_pid as usize).copied().unwrap_or(0.0) as f32;
                     }
                 }
                 for &src_pid in snap.port_predecessors(pid) {
@@ -1164,7 +1164,7 @@ impl AbstractBarycenterPortDistributor {
                         self.in_layer_port_ids.push(pid);
                         continue 'port_iteration;
                     } else {
-                        sum -= self.port_ranks[src_pid as usize] as f32;
+                        sum -= self.port_ranks.get(src_pid as usize).copied().unwrap_or(0.0) as f32;
                     }
                 }
             } else {
@@ -1183,10 +1183,10 @@ impl AbstractBarycenterPortDistributor {
                 let succs = snap.port_successors(pid);
                 let preds = snap.port_predecessors(pid);
                 for &tgt_pid in succs {
-                    sum += self.port_ranks[tgt_pid as usize] as f32;
+                    sum += self.port_ranks.get(tgt_pid as usize).copied().unwrap_or(0.0) as f32;
                 }
                 for &src_pid in preds {
-                    sum -= self.port_ranks[src_pid as usize] as f32;
+                    sum -= self.port_ranks.get(src_pid as usize).copied().unwrap_or(0.0) as f32;
                 }
             }
 
@@ -2494,4 +2494,199 @@ fn port_owner_is(port: &LPortRef, node: &LNodeRef) -> bool {
     port.lock().node()
         .map(|owner| Arc::ptr_eq(&owner, node))
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::org::eclipse::elk::alg::layered::graph::{LEdge, LGraph, LNode, LPort, Layer};
+    use crate::org::eclipse::elk::alg::layered::p3order::counting::init_initializables;
+
+    fn add_node(
+        graph: &crate::org::eclipse::elk::alg::layered::graph::LGraphRef,
+        layer: &crate::org::eclipse::elk::alg::layered::graph::LayerRef,
+    ) -> LNodeRef {
+        let node = LNode::new(graph);
+        LNode::set_layer(&node, Some(layer.clone()));
+        node
+    }
+
+    fn add_port(node: &LNodeRef, side: PortSide) -> LPortRef {
+        let port = LPort::new();
+        port.lock().set_side(side);
+        LPort::set_node(&port, Some(node.clone()));
+        port
+    }
+
+    fn connect(source: &LPortRef, target: &LPortRef) {
+        let edge = LEdge::new();
+        LEdge::set_source(&edge, Some(source.clone()));
+        LEdge::set_target(&edge, Some(target.clone()));
+    }
+
+    #[test]
+    fn distribute_ports_flat_handles_out_of_snapshot_neighbor_ports() {
+        // External ports outside any snapshot: id = -1 (u32::MAX) and id = 999 (>= n_ports).
+        let ext_graph = LGraph::new();
+        let ext_layer = Layer::new(&ext_graph);
+        let ext_node = add_node(&ext_graph, &ext_layer);
+        let ext_neg = add_port(&ext_node, PortSide::East);
+        ext_neg.lock().shape().graph_element().id = -1;
+        let ext_oob = add_port(&ext_node, PortSide::East);
+        ext_oob.lock().shape().graph_element().id = 999;
+
+        // Part 1: Inline fast path (!node_has_ns_ports && !layer_side_has_in_layer_edges && sorted).
+        {
+            let graph = LGraph::new();
+            let layer0 = Layer::new(&graph);
+            let layer1 = Layer::new(&graph);
+            {
+                let mut g = graph.lock();
+                g.layers_mut().push(layer0.clone());
+                g.layers_mut().push(layer1.clone());
+            }
+            layer0.lock().graph_element().id = 0;
+            layer1.lock().graph_element().id = 1;
+
+            let l0_top = add_node(&graph, &layer0);
+            let l0_bot = add_node(&graph, &layer0);
+            let l0_top_e = add_port(&l0_top, PortSide::East);
+            let l0_bot_e = add_port(&l0_bot, PortSide::East);
+
+            let n_inline = add_node(&graph, &layer1);
+            let n_inline_w0 = add_port(&n_inline, PortSide::West);
+            let n_inline_w1 = add_port(&n_inline, PortSide::West);
+
+            // Both outgoing and incoming out-of-snapshot neighbors on the inline fast path.
+            connect(&l0_bot_e, &n_inline_w0);
+            connect(&ext_neg, &n_inline_w0);
+            connect(&n_inline_w0, &ext_oob);
+            connect(&l0_top_e, &n_inline_w1);
+            connect(&n_inline_w1, &ext_neg);
+
+            let order = vec![vec![l0_top, l0_bot], vec![n_inline.clone()]];
+            let mut baseline_dist =
+                AbstractBarycenterPortDistributor::new(order.len(), PortRankStrategy::NodeRelative);
+            {
+                let mut inits: [&mut dyn IInitializable; 1] = [&mut baseline_dist];
+                init_initializables(&mut inits, &order);
+            }
+            let n_ports = baseline_dist.n_ports;
+            baseline_dist.distribute_ports_while_sweeping(&order, 1, true);
+            let expected: Vec<i32> = n_inline
+                .lock()
+                .ports()
+                .iter()
+                .map(|p| p.lock().shape().graph_element().id)
+                .collect();
+
+            *n_inline.lock().ports_mut() = vec![n_inline_w0.clone(), n_inline_w1.clone()];
+            let snap = Arc::new(CrossMinSnapshot::build(&order, n_ports));
+            let inline_flat = snap.node_flat_index(&n_inline);
+            assert!(!snap.node_has_ns_ports(inline_flat));
+            assert!(!snap.layer_side_has_in_layer_edges(1, PortSide::West));
+            assert!(snap.node_ports_sorted_by_side(inline_flat));
+
+            let mut snap_dist =
+                AbstractBarycenterPortDistributor::new(order.len(), PortRankStrategy::NodeRelative);
+            {
+                let mut inits: [&mut dyn IInitializable; 1] = [&mut snap_dist];
+                init_initializables(&mut inits, &order);
+            }
+            snap_dist.snapshot = Some(snap);
+            snap_dist.distribute_ports_while_sweeping(&order, 1, true);
+            let actual: Vec<i32> = n_inline
+                .lock()
+                .ports()
+                .iter()
+                .map(|p| p.lock().shape().graph_element().id)
+                .collect();
+            assert_eq!(actual, expected);
+        }
+
+        // Part 2: General distribute_ports_for_iter_flat paths (both port_has_in_layer_edge
+        // succ/pred loops and non-in-layer succ/pred loops).
+        {
+            let graph = LGraph::new();
+            let layer0 = Layer::new(&graph);
+            let layer1 = Layer::new(&graph);
+            {
+                let mut g = graph.lock();
+                g.layers_mut().push(layer0.clone());
+                g.layers_mut().push(layer1.clone());
+            }
+            layer0.lock().graph_element().id = 0;
+            layer1.lock().graph_element().id = 1;
+
+            let l0_top = add_node(&graph, &layer0);
+            let l0_top_e = add_port(&l0_top, PortSide::East);
+
+            let n_general = add_node(&graph, &layer1);
+            let n_general_n = add_port(&n_general, PortSide::North);
+            let n_general_w0 = add_port(&n_general, PortSide::West);
+            let n_general_w1 = add_port(&n_general, PortSide::West);
+            let n_general_w2 = add_port(&n_general, PortSide::West);
+
+            let n_peer = add_node(&graph, &layer1);
+            let n_peer_w0 = add_port(&n_peer, PortSide::West);
+            let n_peer_w1 = add_port(&n_peer, PortSide::West);
+
+            // w0: no in-layer edge, out-of-snapshot pred + succ -> non-in-layer general loop.
+            connect(&ext_neg, &n_general_w0);
+            connect(&n_general_w0, &ext_oob);
+            connect(&l0_top_e, &n_general_w0);
+
+            // w1: out-of-snapshot succ before in-layer succ -> port_has_in_layer_edge succ loop.
+            connect(&n_general_w1, &ext_oob);
+            connect(&n_general_w1, &n_peer_w0);
+
+            // w2: out-of-snapshot pred before in-layer pred -> port_has_in_layer_edge pred loop.
+            connect(&ext_neg, &n_general_w2);
+            connect(&n_peer_w1, &n_general_w2);
+
+            let order = vec![vec![l0_top], vec![n_general.clone(), n_peer]];
+            let mut baseline_dist =
+                AbstractBarycenterPortDistributor::new(order.len(), PortRankStrategy::NodeRelative);
+            {
+                let mut inits: [&mut dyn IInitializable; 1] = [&mut baseline_dist];
+                init_initializables(&mut inits, &order);
+            }
+            let n_ports = baseline_dist.n_ports;
+            baseline_dist.distribute_ports_while_sweeping(&order, 1, true);
+            let expected: Vec<i32> = n_general
+                .lock()
+                .ports()
+                .iter()
+                .map(|p| p.lock().shape().graph_element().id)
+                .collect();
+
+            *n_general.lock().ports_mut() = vec![
+                n_general_n.clone(),
+                n_general_w0.clone(),
+                n_general_w1.clone(),
+                n_general_w2.clone(),
+            ];
+            let snap = Arc::new(CrossMinSnapshot::build(&order, n_ports));
+            assert!(!snap.port_has_in_layer_edge(snap.port_id(&n_general_w0)));
+            assert!(snap.port_has_in_layer_edge(snap.port_id(&n_general_w1)));
+            assert!(snap.port_has_in_layer_edge(snap.port_id(&n_general_w2)));
+
+            let mut snap_dist =
+                AbstractBarycenterPortDistributor::new(order.len(), PortRankStrategy::NodeRelative);
+            {
+                let mut inits: [&mut dyn IInitializable; 1] = [&mut snap_dist];
+                init_initializables(&mut inits, &order);
+            }
+            snap_dist.snapshot = Some(snap);
+            snap_dist.distribute_ports_while_sweeping(&order, 1, true);
+            let actual: Vec<i32> = n_general
+                .lock()
+                .ports()
+                .iter()
+                .map(|p| p.lock().shape().graph_element().id)
+                .collect();
+            assert_eq!(actual, expected);
+        }
+    }
 }

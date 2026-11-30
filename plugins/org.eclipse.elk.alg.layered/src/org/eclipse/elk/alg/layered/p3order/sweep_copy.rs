@@ -92,6 +92,7 @@ impl SweepCopy {
         }
 
         if snapshot.deferred_port_sync() {
+            self.port_orders.clear();
             snapshot.copy_all_live_ports(&mut self.flat_live_ports);
             return;
         }
@@ -133,6 +134,7 @@ impl SweepCopy {
         }
 
         if !source.flat_live_ports.is_empty() {
+            self.port_orders.clear();
             self.flat_live_ports.clear();
             self.flat_live_ports.extend_from_slice(&source.flat_live_ports);
             return;
@@ -140,8 +142,9 @@ impl SweepCopy {
         self.flat_live_ports.clear();
 
         // Reuse all 3 levels of Vec allocations for port_orders — copy from source's saved snapshot
-        self.port_orders.resize_with(target_len, Vec::new);
-        self.port_orders.truncate(target_len);
+        let source_port_len = source.port_orders.len();
+        self.port_orders.resize_with(source_port_len, Vec::new);
+        self.port_orders.truncate(source_port_len);
         for (i, layer_ports) in source.port_orders.iter().enumerate() {
             let inner = &mut self.port_orders[i];
             inner.resize_with(layer_ports.len(), Vec::new);
@@ -224,6 +227,11 @@ impl SweepCopy {
                                 node_guard.ports_mut().push(port_ref.clone());
                             }
                         }
+                    }
+                    if !snapshot.node_ports_sorted_by_side(flat_idx)
+                        || !node_guard.are_port_sides_cached()
+                    {
+                        node_guard.cache_port_sides();
                     }
                     if set_port_constraints {
                         let constraints = node_guard
@@ -395,5 +403,156 @@ fn compare_ports(p1: &LPortRef, p2: &LPortRef, constraints: PortConstraints) -> 
             .partial_cmp(&pos1.y)
             .unwrap_or(std::cmp::Ordering::Equal),
         PortSide::Undefined => std::cmp::Ordering::Equal,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use org_eclipse_elk_core::org::eclipse::elk::core::alg::ILayoutPhase;
+    use org_eclipse_elk_core::org::eclipse::elk::core::options::edge_routing::EdgeRouting;
+    use org_eclipse_elk_core::org::eclipse::elk::core::util::{BasicProgressMonitor, Random};
+
+    use crate::org::eclipse::elk::alg::layered::graph::{LEdge, LNode, LPort, Layer};
+    use crate::org::eclipse::elk::alg::layered::p3order::{
+        CrossMinType, LayerSweepCrossingMinimizer,
+    };
+    use crate::org::eclipse::elk::alg::layered::plain_java_initialization::initialize_plain_java_layout;
+
+    fn add_layer(graph: &LGraphRef) -> LayerRef {
+        let layer = Layer::new(graph);
+        graph.lock().layers_mut().push(layer.clone());
+        layer
+    }
+
+    fn add_node(graph: &LGraphRef, layer: &LayerRef) -> LNodeRef {
+        let node = LNode::new(graph);
+        LNode::set_layer(&node, Some(layer.clone()));
+        node
+    }
+
+    fn add_port(node: &LNodeRef, side: PortSide) -> LPortRef {
+        let port = LPort::new();
+        port.lock().set_side(side);
+        LPort::set_node(&port, Some(node.clone()));
+        port
+    }
+
+    fn connect(source: &LPortRef, target: &LPortRef) {
+        let edge = LEdge::new();
+        LEdge::set_source(&edge, Some(source.clone()));
+        LEdge::set_target(&edge, Some(target.clone()));
+    }
+
+    #[test]
+    fn deferred_port_sync_refreshes_port_side_cache_for_unsorted_ports() {
+        initialize_plain_java_layout();
+        let graph = LGraph::new();
+        {
+            let mut g = graph.lock();
+            g.set_property(InternalProperties::RANDOM, Some(Random::new(0)));
+            g.set_property(LayeredOptions::EDGE_ROUTING, Some(EdgeRouting::Orthogonal));
+        }
+
+        let layer0 = add_layer(&graph);
+        let layer1 = add_layer(&graph);
+        let layer2 = add_layer(&graph);
+
+        let l0_top = add_node(&graph, &layer0);
+        let l0_bot = add_node(&graph, &layer0);
+        let l0_top_east = add_port(&l0_top, PortSide::East);
+        let l0_bot_east = add_port(&l0_bot, PortSide::East);
+
+        // Node enters P3 with side-unsorted ports: [West(p0), East(p1), West(p2)].
+        let mid = add_node(&graph, &layer1);
+        mid.lock().set_property(
+            LayeredOptions::PORT_CONSTRAINTS,
+            Some(PortConstraints::Free),
+        );
+        let p0 = add_port(&mid, PortSide::West);
+        let p1 = add_port(&mid, PortSide::East);
+        let p2 = add_port(&mid, PortSide::West);
+
+        let l2 = add_node(&graph, &layer2);
+        let l2_west = add_port(&l2, PortSide::West);
+
+        // Single-degree edges only, no N/S ports, no nested graph -> deferred_port_sync active.
+        connect(&l0_bot_east, &p0);
+        connect(&l0_top_east, &p2);
+        connect(&p1, &l2_west);
+
+        let mut minimizer = LayerSweepCrossingMinimizer::new(CrossMinType::Barycenter);
+        let mut monitor = BasicProgressMonitor::new();
+        minimizer.process(&mut graph.lock(), &mut monitor);
+
+        let mut mid_guard = mid.lock();
+        let actual_sides: Vec<PortSide> = mid_guard
+            .ports()
+            .iter()
+            .map(|p| p.lock().side())
+            .collect();
+        assert_eq!(
+            actual_sides,
+            vec![PortSide::East, PortSide::West, PortSide::West],
+            "P3 must sort mid's initially unsorted ports by side"
+        );
+        assert!(mid_guard.are_port_sides_cached());
+        let west_view = mid_guard.port_side_view(PortSide::West);
+        assert_eq!(
+            west_view.len(),
+            2,
+            "port_side_view(West) must not drop unsorted West port after deferred_port_sync"
+        );
+        assert!(west_view.iter().any(|p| Arc::ptr_eq(p, &p0)));
+        assert!(west_view.iter().any(|p| Arc::ptr_eq(p, &p2)));
+        let east_view = mid_guard.port_side_view(PortSide::East);
+        assert_eq!(east_view.len(), 1);
+        assert!(Arc::ptr_eq(&east_view[0], &p1));
+    }
+
+    #[test]
+    fn copy_from_clears_stale_port_orders_on_zero_port_deferred_snapshot() {
+        // 1. Populate SweepCopy from a non-deferred snapshot that has ports.
+        let graph_a = LGraph::new();
+        let layer_a = add_layer(&graph_a);
+        let node_a = add_node(&graph_a, &layer_a);
+        let p0 = add_port(&node_a, PortSide::West);
+        let p1 = add_port(&node_a, PortSide::East);
+        p0.lock().shape().graph_element().id = 0;
+        p1.lock().shape().graph_element().id = 1;
+        node_a.lock().shape().graph_element().id = 0;
+
+        let order_a = vec![vec![node_a.clone()]];
+        let snap_a = CrossMinSnapshot::build(&order_a, 2);
+        assert!(!snap_a.deferred_port_sync());
+
+        let mut sweep = SweepCopy::new(&order_a, &snap_a);
+        assert!(!sweep.port_orders.is_empty());
+
+        // 2. Reuse the same SweepCopy with a 0-port deferred snapshot.
+        let graph_b = LGraph::new();
+        let layer_b = add_layer(&graph_b);
+        let node_b = add_node(&graph_b, &layer_b);
+        node_b.lock().shape().graph_element().id = 0;
+        let order_b = vec![vec![node_b.clone()]];
+        let mut snap_b = CrossMinSnapshot::build(&order_b, 0);
+        snap_b.enable_deferred_port_sync();
+
+        sweep.copy_from(&order_b, &snap_b);
+        assert!(sweep.port_orders.is_empty());
+        assert!(sweep.flat_live_ports.is_empty());
+
+        // Verify applying to graph_b does not inject any stale ports even if snap has ports.
+        sweep.transfer_node_and_port_orders_to_graph(&graph_b, false, &snap_b);
+        assert!(node_b.lock().ports().is_empty());
+
+        // 3. Also verify copy_from_sweep from a 0-port deferred SweepCopy clears stale port_orders.
+        let mut sweep_from_non_deferred = SweepCopy::new(&order_a, &snap_a);
+        assert!(!sweep_from_non_deferred.port_orders.is_empty());
+        let zero_deferred_source = SweepCopy::new(&order_b, &snap_b);
+        sweep_from_non_deferred.copy_from_sweep(&zero_deferred_source);
+        assert!(sweep_from_non_deferred.port_orders.is_empty());
+        assert!(sweep_from_non_deferred.flat_live_ports.is_empty());
     }
 }

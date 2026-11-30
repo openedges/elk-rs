@@ -3,6 +3,21 @@
 - 본 문서는 기존 `AGENTS.md`의 `진행된 작업` 섹션을 분리 보관한 기록이다.
 - 신규 단계 완료 시 이 문서에 누적 기록하고, `AGENTS.md`의 핵심 스냅샷/우선순위를 동기화한다.
 
+## 0.12.3 배포 전 3라운드 스웜 릴리스 리뷰 및 잔여 이슈 해소 (0.12.3, 2026-11-30)
+
+- **3라운드 독립 스웜 리뷰 및 재검증 (`rust-reviewer`, `js-napi-reviewer`, `verifier`, `rust-fixer`, `js-docs-fixer`)**:
+  - **Rust 수정 (`rust-fixer`, Round 2 재리뷰 `CLEAN` — 잔여 이슈 0건)**:
+    - `sweep_copy.rs`: P3 `deferred_port_sync` 경로에서 포트 사이드 미정렬 노드의 `cache_port_sides()` 갱신을 보장하고, `copy_from`/`copy_from_sweep`에서 deferred 스냅샷 전환 시 잔존 `port_orders`를 초기화.
+    - `crossings_counter.rs` & `abstract_barycenter_port_distributor.rs`: `count_crossings_between_layers` 빈 레이어 조기 종료 조건을 `&&`로 수정하고 pure-bipartite fast path를 가드해 한쪽 레이어가 비어 있어도 East/West in-layer 교차를 정확히 계수; 일반 비-pure-bipartite 경로의 `port_positions`/`port_ranks` 조회를 `.get(...).copied().unwrap_or(...)` 경계 검사로 복원(fast path 오버헤드 0 유지).
+    - Rustdoc 경고 10건 전수 해소(`elk_graph_arena_sync.rs`, `arena.rs`, `arena_builder.rs`, `arena_sync.rs`, `perf_benchmark.rs` — `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` warning 0).
+    - 회귀 단위 테스트 6건 추가 → `cargo test --workspace` **1,167 passed / 0 failed / 2 ignored** (build/Clippy warning 0).
+  - **JS/TS/CI/Docs 수정 (`js-docs-fixer`, Round 3 재리뷰 `CLEAN` — 잔여 이슈 0건)**:
+    - **TypeScript 듀얼 CJS/ESM 선언 및 `package.json` `exports`**: `typings/elk-api.d.ts`의 `NonNullable<T['children']>[number]` `strictNullChecks` 수정·`ElkWorker`/`ElkBackend` 타입 보강, `typings/elk-api.d.{mts,cts}` 및 `typings/elk-worker.d.{ts,mts,cts}` 추가. `package.json` `exports["."]`와 `exports["./js/elk-worker.js"]`를 `browser`/`require`/`types`/`default` 구조로 정비(비브라우저 `./js/elk-worker.js` `types`는 CJS `{ Worker, default }` 런타임과 일치하도록 `./typings/elk-worker.d.cts` 지정, 레거시 `moduleResolution: "node"`용 `typesVersions` 추가).
+    - **브라우저 전용 `js/elk-worker.browser.js` 및 `js/elk-worker.js` 보강**: Node `require`/`process`/`Buffer` 참조 0건의 `js/elk-worker.browser.js`(지연 재시도 WASM 초기화, Web Worker + 브라우저 메인 스레드 `FakeWorker` 지원) 추가; `js/elk-worker.js` Web Worker 분기 지연 재시도 전환 및 `process`/`require` 미정의 가드·`FakeWorker._initPromise` 오류 복구 적용.
+    - **POSIX `build.sh` 및 JS API 견고화**: `plugins/org.eclipse.elk.js/build.sh`의 bash 전용 `&> /dev/null`을 POSIX `>/dev/null 2>&1`로 교체(`sh -n` 통과). `js/elk-api.js`에서 `layout(graph, null)` 비동기 정규화, `serializeLayoutOptions` 커스텀/프로토타입 `toJSON()` 및 `undefined` 처리, `PromisedWorker.postMessage` 동기 throw 시 리졸버 정리 반영; `js/index.js`·`js/index.browser.js` 덮어쓰기 전 불필요 `__esModule` 정의 제거.
+    - Vitest 회귀 테스트 7건 추가(`testEntryPoints.test.js`) → **15개 파일 64/64 통과**; `esbuild --bundle --platform=browser --format=esm --splitting` 0 error / 0 warning 검증.
+    - **CI 및 문서 정합성**: `.github/workflows/release.yml` `musl-tools` 설치 전 `sudo apt-get update` 추가, 5개 문서(`README.md`, `plugins/org.eclipse.elk.js/README.md`, `VERSIONING.md`, `CHANGELOG.md`, `tests/upgrade_0_12_2.md`)의 `Chrome 91+` → `Chrome 96+` 갱신, `tests/upgrade_0_12_2.md`·`.rules`의 recursive 60 ms 예산 요약(`box_sparse` 0.13 ms, `fixed_dense` 0.41 ms, 최대 4.51 ms) 및 테스트 수(`1,167` / `64`) 동기화, `CHANGELOG.md`·`tests/upgrade_0_12_2.md`에 지연 `LayoutArenaGuard` 첫 `with_layout_arena` 호출 시 `ElkGraph` `RefCell` borrow 주의사항 기록.
+
 ## 0.12.3 배포 전 전체 브랜치 코드리뷰·교차 타겟·패키징 검증 (0.12.3, 2026-11-30)
 
 - **전체 `main..HEAD` (155개 파일) 독립 릴리스 코드리뷰 (`Release Readiness Reviewer`) 및 수정 반영**:
