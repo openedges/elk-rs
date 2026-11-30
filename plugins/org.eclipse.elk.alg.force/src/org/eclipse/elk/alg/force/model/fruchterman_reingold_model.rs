@@ -540,11 +540,11 @@ fn process_repulsion_run_uniform(
     let mut i = 0usize;
     let mut coincident = false;
 
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     {
         use std::arch::aarch64::*;
         assert!(py.len() >= len && dx_out.len() >= len && dy_out.len() >= len);
-        // SAFETY: NEON is mandatory on all aarch64 targets; all pointer offsets are strictly
+        // SAFETY: `target_feature = "neon"` is statically checked; all pointer offsets are strictly
         // bounded by `i + 4 <= len` (or `i + 2 <= len`) with `px/py/dx_out/dy_out` all >= `len`.
         unsafe {
             let vvx = vdupq_n_f64(vx);
@@ -646,11 +646,11 @@ fn process_repulsion_run_uniform(
         }
     }
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
     {
         use std::arch::x86_64::*;
         assert!(py.len() >= len && dx_out.len() >= len && dy_out.len() >= len);
-        // SAFETY: SSE2 is mandatory on all x86_64 targets; pointer offsets bounded by `len`.
+        // SAFETY: `target_feature = "sse2"` is statically checked; pointer offsets bounded by `len`.
         unsafe {
             let vvx = _mm_set1_pd(vx);
             let vvy = _mm_set1_pd(vy);
@@ -807,8 +807,8 @@ fn process_repulsion_run_uniform(
     }
 
     #[cfg(not(any(
-        target_arch = "aarch64",
-        target_arch = "x86_64",
+        all(target_arch = "aarch64", target_feature = "neon"),
+        all(target_arch = "x86_64", target_feature = "sse2"),
         all(target_arch = "wasm32", target_feature = "simd128")
     )))]
     {
@@ -892,7 +892,7 @@ fn process_repulsion_run_general(
     let mut i = 0usize;
     let mut coincident = false;
 
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     {
         use std::arch::aarch64::*;
         assert!(
@@ -902,7 +902,7 @@ fn process_repulsion_run_general(
                 && dx_out.len() >= len
                 && dy_out.len() >= len
         );
-        // SAFETY: NEON is mandatory on aarch64; pointer offsets strictly bounded by `len`.
+        // SAFETY: `target_feature = "neon"` is statically checked; pointer offsets strictly bounded by `len`.
         unsafe {
             let vvx = vdupq_n_f64(vx);
             let vvy = vdupq_n_f64(vy);

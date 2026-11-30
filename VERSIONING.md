@@ -10,8 +10,8 @@ elk-rs is a Rust port of Java ELK (Eclipse Layout Kernel) and also provides an e
 - **Working tree**: all Rust crates and npm packages `0.12.3` (ELK `v0.12.1` + `v0.12.2` / `elkjs 0.12.2` port + optimizations); the JS test dependency is exact `elkjs@0.12.2`. See [port validation](tests/upgrade_0_12_2.md).
 - **Previous published package versions**: `0.12.0` (release workflow 39357332958, 2026-10-20), `0.12.1` (`v0.12.1`, 2026-10-23, [release validation](tests/release_0_12_1.md)), and `0.12.2` (`v0.12.2`, 2026-11-03, release workflow 41587772631, [release validation](tests/release_0_12_2.md)) — all on Java ELK `0.12.0`.
 - **Initial release tag**: [`v0.12.0`](https://github.com/openedges/elk-rs/releases/tag/v0.12.0), pointing to the original release commit `22fbee45`. The mistaken `v0.12.0+rs.7` tag was removed and the existing Release renamed, preserving all seven assets. A build-only revision of that same package version would be `v0.12.0+rs.1`; published package patches use `v0.12.1`, `v0.12.2`, `v0.12.3`, and so on.
-- **Verification**: warning-free build/Clippy, 1,158 Rust tests passed (0 failed, 2 ignored), 12/12 strict metadata/wiring parity (441 option pairs), 1,989/1,989 full model parity (0 drift), and strict full phase-step trace across all 1,998 inputs and 196,407 intermediate states (`status: pass`) against ELK `v0.12.2` with the three standard reference patches; see [port validation](tests/upgrade_0_12_2.md) and [phase report](tests/phase_trace_audit.md). Historical 0.12.0 results remain in the [upgrade report](tests/upgrade_0_12_0.md).
-- **Node.js runtime**: the 0.12.0 npm package requires Node.js 18+ (minimum 18.0.0 verified); development and release builds use pinned Node.js 24. Node.js 16 is unsupported because the standard WASM artifact requires reference types unavailable there without experimental flags.
+- **Verification**: warning-free build/Clippy, 1,161 Rust tests passed (0 failed, 2 ignored), 12/12 strict metadata/wiring parity (441 option pairs), 1,989/1,989 full model parity (0 drift), and strict full phase-step trace across all 1,998 inputs and 196,407 intermediate states (`status: pass`) against ELK `v0.12.2` with the three standard reference patches; see [port validation](tests/upgrade_0_12_2.md) and [phase report](tests/phase_trace_audit.md). Historical 0.12.0 results remain in the [upgrade report](tests/upgrade_0_12_0.md).
+- **Node.js & browser runtime**: the 0.12.3 npm package requires Node.js 18+ (minimum 18.0.0 / 18.15.0 verified) and modern browsers with WebAssembly reference types and 128-bit SIMD (Chrome 91+, Firefox 89+, Safari 16.4+); development and release builds use pinned Node.js 24. Node.js 16 is unsupported because the standard WASM artifact requires reference types unavailable there without experimental flags.
 - **License**: `EPL-2.0 OR GPL-3.0-or-later`, with the upstream conditional secondary-license notice preserved in `LICENSE` and `NOTICE`
 
 
@@ -206,8 +206,8 @@ org-eclipse-elk-alg-layered = { path = "../org.eclipse.elk.alg.layered" }   # pa
 
 | Submodule | Pin Target | Rationale |
 |-----------|------------|-----------|
-| `external/elk` | Release tag (currently `v0.12.0`) | Parity reference point, reproducibility |
-| `external/elkjs` | Release tag (currently `0.12.0`) | JS parity reference point |
+| `external/elk` | Release tag (currently `v0.12.2`) | Parity reference point, reproducibility |
+| `external/elkjs` | Release tag (currently `0.12.2`) | JS parity reference point |
 | `external/elk-models` | Parity-verified commit | Model corpus for parity testing |
 
 **Rules:**

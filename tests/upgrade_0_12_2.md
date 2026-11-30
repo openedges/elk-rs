@@ -51,9 +51,9 @@ Porting the upstream regression tests and profiling the synthetic suite exposed 
 
 ### elkjs 0.12.2 Compatibility
 
-- Exported `module.exports.default = FakeWorker` in `plugins/org.eclipse.elk.js/js/elk-worker.js` (matching `elkjs` PR `#378`).
+- Exported `module.exports.default = FakeWorker` (with `__esModule: true` interop) in `plugins/org.eclipse.elk.js/js/elk-worker.js` (matching `elkjs` PR `#378`) and exported `./js/elk-worker.js` and `exports["."].types` in `plugins/org.eclipse.elk.js/package.json`.
 - Updated `devDependencies.elkjs` to `"0.12.2"` (which also restores DisCo via `elkjs` PR `#379`, reducing `ELKJS_DRIFT` in JS parity from 20 to 3).
-- Added six regression tests in `plugins/org.eclipse.elk.js/test/testElk0122.test.js`.
+- Added seven regression tests in `plugins/org.eclipse.elk.js/test/testElk0122.test.js` (plus musl/exports/interop coverage in `testEntryPoints.test.js`).
 
 ## Performance Optimizations (100% API-Compatible & Parity-Preserving)
 
@@ -87,26 +87,27 @@ Nine hot-path areas were optimized across four passes (initial port pass + Phase
    - Enabled `RUSTFLAGS="-C target-feature=+simd128"` and `wasm-opt -O3 --enable-simd` for both browser ESM (`dist/wasm/`) and Node CJS (`dist/wasm-node/`) WASM bundles, documented in `plugins/org.eclipse.elk.js/README.md` (Chrome 91+, Firefox 89+, Safari 16.4+, Node 18+).
    - Optimized JS wrappers (`elk-api.js`, `index.js`, `load-wasm.js`, `index.browser.js`, `elk-worker.js`): empty `layoutOptions` fast path, zero-extra-microtask sync `JSON.parse` return (including post-init browser WASM), transparent `layout_json_bytes` dispatch, and fixed `index.js` to honor explicit `{ backend }`.
 
-## Correctness Verification (All Post-NAPI/WASM Pass)
+## Correctness Verification (Final Pre-Release Gate)
 
 | Gate | Result |
 |---|---|
 | `cargo build --workspace` | 0 errors, 0 warnings |
-| `cargo clippy --workspace --all-targets -- -D warnings` | 0 warnings |
-| `cargo build --workspace --release` | 0 errors, 0 warnings |
+| `cargo clippy --workspace --all-targets -- -D warnings` (`aarch64` & `x86_64-apple-darwin`) | 0 warnings on both targets |
+| `cargo build --workspace --release` + `x86_64-apple-darwin` NAPI `fat LTO` cross-build | 0 errors, 0 warnings |
 | `cargo check -p org-eclipse-elk-wasm --target wasm32-unknown-unknown` (plain & `+simd128`) | 0 warnings on both |
-| `cargo test --workspace` | **1,161 passed, 0 failed, 2 ignored** (includes `test_streaming_layout_json_matches_layout_value_byte_for_byte`, `test_overlap_removal_uses_nonzero_default_step`, `test_overlap_removal_unequal_node_sizes_no_overshoot`, `memory_lifecycle` 14/14, `memory_allocations` 1/1, doc-test 1/1) |
+| `cargo test --workspace` (`scripts/run_fast_checks.sh`) | **1,161 passed, 0 failed, 2 ignored** (includes `test_streaming_layout_json_matches_layout_value_byte_for_byte`, `test_overlap_removal_uses_nonzero_default_step`, `test_overlap_removal_unequal_node_sizes_no_overshoot`, `memory_lifecycle` 14/14, `memory_allocations` 1/1 including unwind path, doc-test 1/1) |
+| Full-corpus release `memory_allocations` (`ELK_MEMORY_MANIFEST`, all 1,998 models) | **1,998/1,998 passed** (1,997 normal + `588_hierarchicalLayoutNPE` expected exception; **0 retained bytes, 0 retained allocations**) |
 | Static metadata & phase wiring parity (strict, against ELK `v0.12.2` Tycho `src-gen`) | **12/12 `status: ok`** (441 option pairs across 21 algorithms; +2 from `RANDOM_SEED` on `sporeCompaction` and `sporeOverlap`; layered phase wiring re-verified `ok`) |
 | Full Model Parity (`MODEL_PARITY_STRICT=true`, ELK `v0.12.2` Java export + 3 reference patches) | **`total=1998, compared=1989, matches=1989, drift=0, skipped=9, errors=0, total_diffs=0`** |
 | Strict Full Phase-Step Trace (ELK `v0.12.2` + 3 reference patches, `verify_phase_corpus.py`) | **`expected_inputs=1998, successful_layouts=1997, expected_errors=1, verified_steps=196407, failed_models=0, status=pass`** |
-| Vitest (`plugins/org.eclipse.elk.js`, Node 24) | **56 passed, 0 failed** (15 test files, including explicit `backend` + multi-byte UTF-8 `layout_json_bytes` fast path and WASM fallback direct/fakeWorker/`worker_threads`) |
-| Node `v18.15.0` `simd128` + `layout_json_bytes` WASM compatibility check | **Passed** (direct, fakeWorker, and `worker_threads` produce identical outputs) |
+| Vitest (`plugins/org.eclipse.elk.js`, Node 24) | **57 passed, 0 failed** (15 test files, including explicit `backend` + multi-byte UTF-8 `layout_json_bytes`, `linux-x64-musl` mapping, `exports`/`__esModule` interop, and WASM fallback direct/fakeWorker/`worker_threads`) |
+| Packed npm tarball install smoke (`@openedges/elk-layout` + `darwin-arm64`, Node `v24.22.1` & `v18.15.0`) | **Passed on both Node 24 and Node 18.15.0** (NAPI + isolated WASM-only, direct/fakeWorker/`worker_threads`, CJS & ESM `@openedges/elk-layout` and `@openedges/elk-layout/js/elk-worker.js`) |
 | 3-way JS Parity — NAPI (`--require-java`, `elkjs 0.12.2` + Java `0.12.2`) | **`total=550, PASS=547, ELKJS_DRIFT=3, javaMatches=550/550, missingJava=0, failures=0`** |
 | 3-way JS Parity — Web WASM `simd128` (`--require-java`, `elkjs 0.12.2` + Java `0.12.2`) | **`total=550, PASS=547, ELKJS_DRIFT=3, javaMatches=550/550, missingJava=0, failures=0`** |
 | 3-way JS Parity — Node CJS WASM `simd128` (`--require-java`, `elkjs 0.12.2` + Java `0.12.2`) | **`total=550, PASS=547, ELKJS_DRIFT=3, javaMatches=550/550, missingJava=0, failures=0`** |
-| `publish_crates.py --dry-run --allow-dirty` | **18/18 crates passed** |
+| `publish_crates.py --dry-run --allow-dirty --expect-version 0.12.3` | **18/18 crates packaged & verified** |
 | `publish_npm.sh --dry-run --expect-version 0.12.3` | **7/7 packages passed** (`@openedges/elk-layout-darwin-arm64@0.12.3`: `3.3 MB` tarball / `7.2 MB` unpacked; `@openedges/elk-layout@0.12.3`: `3.5 MB` tarball with both `dist/wasm/` and `dist/wasm-node/`) |
-| Recursive 60 ms runtime budget (`check_recursive_parity_runtime_budget.sh`) | **8/8 scenarios passed** (`status: ok`, `violations: 0`, `box_sparse` `0.13 ms`, `fixed_dense` `0.41 ms`, max `4.51 ms`) |
+| Recursive 60 ms runtime budget (`check_recursive_parity_runtime_budget.sh`) | **8/8 scenarios passed** (`status: ok`, `violations: 0`, `box_sparse` `0.13 ms`, `fixed_dense` `0.39 ms`, max `1.20 ms`) |
 
 ## Performance Verification
 

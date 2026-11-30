@@ -3,10 +3,11 @@
 Pure Rust port of [Eclipse Layout Kernel (ELK)](https://www.eclipse.org/elk/), keeping Java-side feature/API/test parity while operating as a Rust workspace.
 
 Version **0.12.3** ports **Java ELK 0.12.1 + 0.12.2** and **elkjs 0.12.2** (pinned
-to `v0.12.2` / `0.12.2`), adds parity-preserving performance optimizations across
-layered crossing minimization, orthogonal edge routing, force/stress, and JSON
-layout transfer, and keeps all earlier `0.12.1`/`0.12.2` fixes (including compound
-content alignment under `INCLUDE_CHILDREN` ([#3](https://github.com/openedges/elk-rs/issues/3))).
+to `v0.12.2` / `0.12.2`), adds API-compatible performance optimizations across Rust
+core/layered/force/stress/radial/JSON streaming, NAPI (`mimalloc`, `fat LTO`), and WASM
+(`simd128`, bounded L2 free-list allocator, `layout_json_bytes`), and keeps all earlier
+`0.12.1`/`0.12.2` fixes (including compound content alignment under `INCLUDE_CHILDREN`
+([#3](https://github.com/openedges/elk-rs/issues/3))).
 See the [0.12.3 / ELK 0.12.2 port validation](tests/upgrade_0_12_2.md), the
 [0.12.2 validation report](tests/release_0_12_2.md), and the
 [versioning policy](VERSIONING.md).
@@ -19,7 +20,7 @@ elk-rs is published as `@openedges/elk-layout`, a drop-in replacement for [elkjs
 npm install @openedges/elk-layout
 ```
 
-Version 0.12.x requires Node.js 18 or later. On supported platforms, a native NAPI addon is automatically installed for best performance. Falls back to WASM on other platforms.
+Version 0.12.3 requires Node.js 18 or later and modern browsers with WebAssembly reference types and 128-bit SIMD (Chrome 91+, Firefox 89+, Safari 16.4+). On supported platforms, a native NAPI addon is automatically installed for best performance. Falls back to WASM on other platforms.
 
 | Platform | Package |
 |---|---|
@@ -88,7 +89,7 @@ Underneath, the ELK plugins are published one to one as `org-eclipse-elk-*` crat
 - Git with submodule support
 - [wasm-pack](https://rustwasm.github.io/wasm-pack/) (for WASM build)
 - [@napi-rs/cli](https://napi.rs/) (for native addon build)
-- Node.js 24 (`mise.toml`) for development and tests; the 0.12.0 JS package requires Node.js 18+
+- Node.js 24 (`mise.toml`) for development and tests; the 0.12.3 JS package requires Node.js 18+ (and browsers with WebAssembly reference types + `simd128`: Chrome 91+, Firefox 89+, Safari 16.4+)
 
 For full validation (model parity, phase traces), additional tools are required.
 See `TESTING.md` § 1 for the complete environment setup.
@@ -149,5 +150,5 @@ Generated reports are written under `tests/` (e.g., `tests/*_parity.md`, `tests/
 
 Eclipse Public License 2.0. This Source Code may also be made available under
 GPL-3.0-or-later when the conditions for secondary licensing in EPL-2.0 are
-satisfied, matching Java ELK 0.12.0 (`EPL-2.0 OR GPL-3.0-or-later`).
+satisfied, matching Java ELK 0.12.2 (`EPL-2.0 OR GPL-3.0-or-later`).
 See [LICENSE](LICENSE) and [NOTICE](NOTICE).

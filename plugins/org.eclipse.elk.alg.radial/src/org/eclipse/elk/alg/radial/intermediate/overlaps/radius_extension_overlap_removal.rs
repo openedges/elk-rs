@@ -286,7 +286,7 @@ impl IOverlapRemoval for RadiusExtensionOverlapRemoval {
         self.base.set_spacing(spacing);
 
         // Build successor cache once for the entire tree
-        let (successor_cache, _leaf_cache) = RadialUtil::build_tree_caches(&root);
+        let (successor_cache, _leaf_cache) = RadialUtil::build_tree_caches_fx(&root);
 
         // Pre-compute root center once
         let (root_cx, root_cy) = {

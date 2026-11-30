@@ -3,6 +3,28 @@
 - 본 문서는 기존 `AGENTS.md`의 `진행된 작업` 섹션을 분리 보관한 기록이다.
 - 신규 단계 완료 시 이 문서에 누적 기록하고, `AGENTS.md`의 핵심 스냅샷/우선순위를 동기화한다.
 
+## 0.12.3 배포 전 전체 브랜치 코드리뷰·교차 타겟·패키징 검증 (0.12.3, 2026-11-30)
+
+- **전체 `main..HEAD` (155개 파일) 독립 릴리스 코드리뷰 (`Release Readiness Reviewer`) 및 수정 반영**:
+  - **Critical 1건 — `org-eclipse-elk-alg-radial` 공개 API 호환성 복원**: `RadialUtil::build_tree_caches`와 `RadialUtil::get_next_level_nodes_cached`의 공개 시그니처가 `std::collections::HashMap`에서 `rustc_hash::FxHashMap`으로 변경되어 있던 문제를 확인. 두 공개 메서드는 `0.12.2`와 동일한 `std::collections::HashMap` 시그니처로 원복하고, 내부 크레이트 호출자(`eades_radial.rs`, `radius_extension_overlap_removal.rs`)는 제네릭 `build_caches_recursive<S: BuildHasher>`를 공유하는 `pub(crate) fn build_tree_caches_fx`로 연결해 성능 손실 0·공개 API 파괴 변경 0건을 달성.
+  - **Medium 4건**:
+    1. **Linux musl NAPI 로더 및 npm `"libc"` 필드 추가**: `js/index.js`와 `js/elk-worker.js`에 메모이즈된 `isMusl()`(`process.report.getReport().header.glibcVersionRuntime` 검사)를 추가해 Alpine/musl 환경에서 `@openedges/elk-layout-linux-x64-musl`을 정상 로드하도록 수정. `npm/linux-{x64-gnu,arm64-gnu}/package.json`에 `"libc": ["glibc"]`, `npm/linux-x64-musl/package.json`에 `"libc": ["musl"]`을 추가.
+    2. **`package.json` `"exports"` 및 `elk-worker.js` `__esModule` 보완**: `plugins/org.eclipse.elk.js/package.json`의 `"exports"`에 `"./js/elk-worker.js"`와 `"."`의 `"types": "./typings/elk-api.d.ts"`를 추가하고, `js/elk-worker.js`에 `Object.defineProperty(module.exports, '__esModule', { value: true })`를 정의해 패키지 스페시파이어(`@openedges/elk-layout/js/elk-worker.js`) CJS/ESM/TypeScript interop 지원(`testEntryPoints.test.js` 검증 추가).
+    3. **명시적 SIMD `target_feature` 정적 게이트 강화**: `fruchterman_reingold_model.rs`와 `stress_majorization.rs`의 `aarch64`/`x86_64` `unsafe` SIMD 블록에 `target_feature = "neon"` / `target_feature = "sse2"` 정적 조건을 추가해 커스텀 타겟(`-C target-feature=-neon/-sse2`)에서도 사운드니스를 보장.
+    4. **배포 README/문서 정합성 교정**: `plugins/org.eclipse.elk.js/README.md`(DisCo는 `elkjs 0.12.2`에서 복원됨, VertiFlex만 추가 역량), `crates/elk-layout/README.md`(`1,989/1,989` parity, `EPL-2.0 OR GPL-3.0-or-later` 라이선스, `mimalloc-alloc` 피처 범위), `README.md`/`VERSIONING.md`(Node 18+ 및 브라우저 WASM `simd128` 요구사항, `1,161` 테스트, 서브모듈 `v0.12.2`/`0.12.2`) 정비.
+  - **Low 3건**: `js/index.browser.js` WASM 초기화 일시 실패 시 `ready = undefined` 복구, `js/elk-api.js` `.catch(console.err)` 오타를 `.catch(console.error)`로 수정, `memory_allocations.rs`에서 `ELK_MEMORY_MANIFEST`의 예상 예외 모델(`588_hierarchicalLayoutNPE`) 및 `UnsupportedConfigurationException` 패닉 언와인드 경로의 잔존 할당 0건 검증 지원(임시 no-op panic hook으로 libtest 캡처 버퍼 재할당 간섭 차단).
+- **최종 배포 전 전체 검증 게이트 통과**:
+  - `cargo build --workspace` / `cargo build --workspace --release` / `cargo clippy --workspace --all-targets -- -D warnings` (`aarch64` 및 `x86_64-apple-darwin`) / `cargo check -p org-eclipse-elk-wasm --target wasm32-unknown-unknown` (기본 및 `+simd128`) / `x86_64-apple-darwin` NAPI `fat LTO` 크로스 빌드: 모두 error 0, warning 0.
+  - `scripts/run_fast_checks.sh`: **1,161 passed / 0 failed / 2 ignored**, Clippy warning 0.
+  - 전체 1,998모델 릴리스 메모리 회귀(`memory_allocations`): **1,998/1,998 전건 잔존 0바이트·0할당** (정상 1,997건 + `588_hierarchicalLayoutNPE` 예외 언와인드 + `UnsupportedConfigurationException` 언와인드).
+  - 정적 `layered_phase_wiring` strict parity `ok`; `bump_version.py --check` = `0.12.3`; `mise.toml` == `rust-toolchain.toml` (`Rust 1.97.1`, `Node 24`).
+  - Full Model Parity (`MODEL_PARITY_STRICT=true`, ELK `v0.12.2`): **`total=1998, compared=1989, matches=1989, drift=0, skipped=9, errors=0, total_diffs=0`**.
+  - Strict Full Phase-Step Trace (`verify_phase_corpus.py`): **`expected_inputs=1998, successful_layouts=1997, expected_errors=1, verified_steps=196407, failed_models=0, status=pass`**.
+  - Recursive 60 ms runtime budget: **8/8 통과 (`status: ok`, `violations: 0`, `box_sparse` 0.13 ms, 최대 1.20 ms)**.
+  - Vitest **15개 파일 57/57 통과**; 3-way JS parity (`--require-java`, `elkjs 0.12.2` + Java `0.12.2`) **NAPI · Web WASM · Node CJS WASM 각 550/550 Java 일치 (`PASS 547 + ELKJS_DRIFT 3`, failures 0)**.
+  - 실제 `npm pack` tarball 설치 스모크(`@openedges/elk-layout@0.12.3` 3.5 MB + `@openedges/elk-layout-darwin-arm64@0.12.3` 3.3 MB): **Node `v24.22.1` 및 `v18.15.0` 모두** NAPI + 격리 WASM, direct·fakeWorker·`worker_threads`, CJS/ESM `@openedges/elk-layout` 및 `@openedges/elk-layout/js/elk-worker.js` 통과.
+  - `publish_crates.py --dry-run --allow-dirty --expect-version 0.12.3` **18/18 통과**; `publish_npm.sh --dry-run --expect-version 0.12.3` **7/7 통과**.
+
 ## NAPI / WASM 전용 프로파일링·최적화 및 `0.12.2` vs `0.12.3` 정식 A/B 검증 (0.12.3, 2026-11-30)
 
 - **배경 및 병목 프로파일링**:

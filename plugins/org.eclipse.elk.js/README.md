@@ -88,7 +88,7 @@ Terminates the Web Worker (if one was created).
 - **No GWT overhead** — faster startup, smaller memory footprint
 - **Native Node.js addon** — optional NAPI binding for maximum performance
 - **Same API** — elkjs-compatible `layout()`, `knownLayoutAlgorithms()`, etc.
-- **ELK 0.12.2 compatibility** — common algorithms follow Java ELK 0.12.2. VertiFlex and DisCo remain available as additional Java capabilities; elkjs 0.12.2 does not register these algorithms.
+- **ELK 0.12.2 compatibility** — common algorithms follow Java ELK 0.12.2 (including DisCo, restored in elkjs 0.12.2). VertiFlex remains available as an additional Java capability beyond elkjs 0.12.2.
 
 ## Supported Algorithms
 

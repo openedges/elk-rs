@@ -73,7 +73,7 @@ class ELK {
       algorithms: algorithms
     })
       .then((r) => this.initialized = true)
-      .catch(console.err);
+      .catch(console.error);
   }
 
   layout(graph, {

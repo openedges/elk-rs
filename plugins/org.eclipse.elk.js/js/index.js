@@ -9,13 +9,34 @@
  */
 var ELK = require('./elk-api.js');
 
+var _isMuslCached = null;
+
+function isMusl() {
+  if (_isMuslCached !== null) {
+    return _isMuslCached;
+  }
+  try {
+    var report = process.report && process.report.getReport && process.report.getReport();
+    if (report && report.header) {
+      _isMuslCached = !report.header.glibcVersionRuntime;
+      return _isMuslCached;
+    }
+  } catch (e) {
+    // Fall back to glibc when runtime report is unavailable
+  }
+  _isMuslCached = false;
+  return _isMuslCached;
+}
+
 function platformTriple() {
   var platform = process.platform;
   var arch = process.arch;
+  if (platform === 'linux' && arch === 'x64') {
+    return isMusl() ? 'linux-x64-musl' : 'linux-x64-gnu';
+  }
   var tripleMap = {
     'darwin-arm64': 'darwin-arm64',
     'darwin-x64': 'darwin-x64',
-    'linux-x64': 'linux-x64-gnu',
     'linux-arm64': 'linux-arm64-gnu',
     'win32-x64': 'win32-x64-msvc',
   };

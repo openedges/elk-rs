@@ -352,10 +352,10 @@ impl StressMajorization {
             let py_i = pos_y[i];
             let mut j = i + 1;
 
-            #[cfg(target_arch = "aarch64")]
+            #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
             {
                 use std::arch::aarch64::*;
-                // SAFETY: NEON is mandatory on aarch64; all pointer accesses are < n.
+                // SAFETY: `target_feature = "neon"` is statically checked; all pointer accesses are < n.
                 unsafe {
                     let vpx = vdupq_n_f64(px_i);
                     let vpy = vdupq_n_f64(py_i);
@@ -395,10 +395,10 @@ impl StressMajorization {
                 }
             }
 
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
             {
                 use std::arch::x86_64::*;
-                // SAFETY: SSE2 is mandatory on x86_64; all pointer accesses are < n.
+                // SAFETY: `target_feature = "sse2"` is statically checked; all pointer accesses are < n.
                 unsafe {
                     let vpx = _mm_set1_pd(px_i);
                     let vpy = _mm_set1_pd(py_i);
@@ -539,11 +539,11 @@ impl StressMajorization {
                     let len = px.len();
                     let mut j = 0;
 
-                    #[cfg(target_arch = "aarch64")]
+                    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
                     {
                         use std::arch::aarch64::*;
                         assert!(py.len() >= len && w.len() >= len && apsp.len() >= len);
-                        // SAFETY: NEON is mandatory on aarch64; all pointer accesses < len.
+                        // SAFETY: `target_feature = "neon"` is statically checked; all pointer accesses < len.
                         unsafe {
                             let vux = vdupq_n_f64(ux);
                             let vuy = vdupq_n_f64(uy);
@@ -665,11 +665,11 @@ impl StressMajorization {
                         }
                     }
 
-                    #[cfg(target_arch = "x86_64")]
+                    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
                     {
                         use std::arch::x86_64::*;
                         assert!(py.len() >= len && w.len() >= len && apsp.len() >= len);
-                        // SAFETY: SSE2 is mandatory on x86_64; all pointer accesses < len.
+                        // SAFETY: `target_feature = "sse2"` is statically checked; all pointer accesses < len.
                         unsafe {
                             let vux = _mm_set1_pd(ux);
                             let vuy = _mm_set1_pd(uy);

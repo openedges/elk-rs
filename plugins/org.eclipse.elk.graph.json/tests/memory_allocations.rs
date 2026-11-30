@@ -86,17 +86,48 @@ fn check_reused_layered_engine(graph: &str) {
 }
 
 fn check_layout_allocations(graph: &str, iterations: usize) {
+    check_layout_allocations_expect(graph, iterations, true);
+}
+
+fn check_layout_allocations_expect(graph: &str, iterations: usize, expect_ok: bool) {
+    // Suppress default panic output during expected-error unwind checks so libtest's
+    // output capture buffer does not grow via realloc while measuring LIVE_BYTES.
+    let saved_hook = if !expect_ok {
+        let prev = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+        Some(prev)
+    } else {
+        None
+    };
+    let run = || {
+        let result = layout_api::layout_json(graph, "{}");
+        if expect_ok {
+            drop(result.unwrap());
+        } else {
+            drop(result.unwrap_err());
+        }
+    };
     for _ in 0..10 {
-        drop(layout_api::layout_json(graph, "{}").unwrap());
+        run();
     }
+    let mut failure = None;
     for _ in 0..3 {
         let bytes = LIVE_BYTES.load(Ordering::Relaxed);
         let allocations = LIVE_ALLOCS.load(Ordering::Relaxed);
         for _ in 0..iterations {
-            drop(layout_api::layout_json(graph, "{}").unwrap());
+            run();
         }
         let remaining_bytes = LIVE_BYTES.load(Ordering::Relaxed) - bytes;
         let remaining_allocations = LIVE_ALLOCS.load(Ordering::Relaxed) - allocations;
+        if (remaining_bytes, remaining_allocations) != (0, 0) {
+            failure = Some((remaining_bytes, remaining_allocations));
+            break;
+        }
+    }
+    if let Some(prev) = saved_hook {
+        std::panic::set_hook(prev);
+    }
+    if let Some((remaining_bytes, remaining_allocations)) = failure {
         assert_eq!((remaining_bytes, remaining_allocations), (0, 0), "{graph}");
     }
 }
@@ -113,10 +144,13 @@ fn repeated_layouts_release_all_request_allocations() {
         let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let manifest = std::fs::read_to_string(workspace.join(path)).unwrap();
         for row in manifest.lines().skip(1) {
-            let input = row.split('\t').nth(1).expect("input_json column");
+            let mut cols = row.split('\t');
+            let _model = cols.next();
+            let input = cols.next().expect("input_json column");
+            let expect_ok = cols.next().is_none_or(|layout_col| !layout_col.is_empty());
             let graph = std::fs::read_to_string(workspace.join(input))
                 .unwrap_or_else(|error| panic!("cannot read {input}: {error}"));
-            check_layout_allocations(&graph, 2);
+            check_layout_allocations_expect(&graph, 2, expect_ok);
         }
     }
     for algorithm in [
@@ -191,4 +225,21 @@ fn check_structured_graphs() {
             .collect();
         check_repeated_layout(&json!({"id":"root", "layoutOptions":{"elk.algorithm":algorithm}, "children":children, "edges":edges}).to_string());
     }
+    // Verify the panic-unwind error path (UnsupportedConfigurationException) releases all allocations.
+    let invalid_nested = json!({
+        "id": "root",
+        "layoutOptions": {
+            "elk.algorithm": "layered",
+            "elk.hierarchyHandling": "INCLUDE_CHILDREN"
+        },
+        "children": [{
+            "id": "p",
+            "width": 30,
+            "height": 30,
+            "layoutOptions": { "elk.layered.cycleBreaking.strategy": "MODEL_ORDER" },
+            "children": [{ "id": "n0", "width": 30, "height": 30 }]
+        }]
+    })
+    .to_string();
+    check_layout_allocations_expect(&invalid_nested, 20, false);
 }

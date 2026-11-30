@@ -114,7 +114,7 @@ impl EadesRadial {
         optimizer: Option<&dyn IEvaluation>,
     ) {
         // Pre-compute successor and leaf count caches (one traversal for the entire tree)
-        let (successor_cache, leaf_cache) = RadialUtil::build_tree_caches(root);
+        let (successor_cache, leaf_cache) = RadialUtil::build_tree_caches_fx(root);
 
         // Build SoA for size data
         let soa = RadialSoA::build(root, &successor_cache, &leaf_cache);

@@ -3,6 +3,7 @@
   "version": "0.12.3",
   "os": ["linux"],
   "cpu": ["arm64"],
+  "libc": ["glibc"],
   "main": "elk-layout.linux-arm64-gnu.node",
   "files": ["elk-layout.linux-arm64-gnu.node", "LICENSE", "NOTICE"],
   "description": "elk-layout (elk-rs) native binding for Linux ARM64 (Graviton/RPi)",

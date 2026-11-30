@@ -8,9 +8,11 @@
   "types": "typings/elk-api.d.ts",
   "exports": {
     ".": {
+      "types": "./typings/elk-api.d.ts",
       "browser": "./js/index.browser.js",
       "default": "./js/index.js"
     },
+    "./js/elk-worker.js": "./js/elk-worker.js",
     "./package.json": "./package.json"
   },
   "files": [

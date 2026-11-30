@@ -53,16 +53,19 @@ differently; callers requiring the old text boundary can keep `layout_json`.
 | `elk_layout::conn_gmf` | `org-eclipse-elk-conn-gmf` | `org.eclipse.elk.conn.gmf` |
 
 All crates share one version and pin each other exactly, so a project never mixes two
-elk-rs versions. Enable the `mimalloc-alloc` feature to use mimalloc as the global allocator.
+elk-rs versions. Downstream Rust binaries that want mimalloc as their global allocator can
+add `mimalloc` and declare `#[global_allocator]` in their binary crate (the `mimalloc-alloc`
+feature on this crate is used by the workspace benchmark binary).
 
 ## Parity with ELK
 
-The port is verified against ELK Java on the full `elk-models` corpus: final layouts match
-on 1,988/1,989 comparable models and the 50+ intermediate layered processor states match on
-1,997/1,997 models. The same engine ships as the `@openedges/elk-layout` npm package (WASM
-and native Node.js addon). See the repository for the parity reports, benchmarks and
-versioning policy.
+The port is verified against ELK Java 0.12.2 on the full `elk-models` corpus: final layouts
+match on 1,989/1,989 comparable models (0 drift) and the 50+ intermediate layered processor
+states match across all 1,998 inputs (196,407 intermediate states). The same engine ships as
+the `@openedges/elk-layout` npm package (WASM and native Node.js addon). See the repository
+for the parity reports, benchmarks and versioning policy.
 
 ## License
 
-EPL-2.0, like ELK itself.
+Eclipse Public License 2.0 (`EPL-2.0 OR GPL-3.0-or-later`), with the upstream conditional
+GPL-3.0-or-later secondary-license notice matching Java ELK 0.12.2.

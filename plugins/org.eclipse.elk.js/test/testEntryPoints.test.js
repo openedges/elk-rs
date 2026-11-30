@@ -76,18 +76,32 @@ describe('Entry point', () => {
     const indexSrc = require('fs').readFileSync(
       path.join(__dirname, '../js/index.js'), 'utf8'
     );
+    const workerSrc = require('fs').readFileSync(
+      path.join(__dirname, '../js/elk-worker.js'), 'utf8'
+    );
 
     it('should define triples for all supported platforms', () => {
       const triples = [
         'darwin-arm64',
         'darwin-x64',
         'linux-x64-gnu',
+        'linux-x64-musl',
         'linux-arm64-gnu',
         'win32-x64-msvc',
       ];
       for (const triple of triples) {
         expect(indexSrc).toContain("'" + triple + "'");
+        expect(workerSrc).toContain("'" + triple + "'");
       }
+    });
+
+    it('should export elk-worker.js in package.json and set __esModule interop', () => {
+      const pkg = require('../package.json');
+      expect(pkg.exports['.'].types).toBe('./typings/elk-api.d.ts');
+      expect(pkg.exports['./js/elk-worker.js']).toBe('./js/elk-worker.js');
+      const workerMod = require('../js/elk-worker.js');
+      expect(workerMod.__esModule).toBe(true);
+      expect(workerMod.default).toBe(workerMod.Worker);
     });
 
     it('should try platform package before local .node and WASM', () => {

@@ -45,6 +45,9 @@ class ELKBrowser extends ELK {
             }
             resolvedWasm = wasm;
             return wasm;
+          }).catch(function(err) {
+            ready = undefined;
+            throw err;
           });
         }
         return ready;
