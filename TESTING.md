@@ -214,7 +214,11 @@ Both retained bytes and allocation counts must remain exactly unchanged.
 Reusable engines may hold bounded processor caches; dropping the engine must
 release them. The optional corpus check warms each model ten times and measures
 three batches of two JSON requests. Manifest and input paths can be absolute or
-workspace-relative, matching the parity scripts.
+workspace-relative, matching the parity scripts. The corpus check honors explicit
+Java layout status. For legacy rows with an empty layout path and for two-column
+model/input manifests, it uses `tests/phase_trace_expected_errors.json` to identify
+expected errors. The eight label fixtures omitted from the original Java layout
+export must succeed, and ticket 588 must return an error.
 
 All allocation checks deliberately share **one test** in a separate executable:
 do not add parallel tests to `memory_allocations.rs`, since unrelated allocations

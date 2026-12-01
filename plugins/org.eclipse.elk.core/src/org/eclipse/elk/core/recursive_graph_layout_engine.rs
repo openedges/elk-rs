@@ -562,24 +562,47 @@ impl RecursiveGraphLayoutEngine {
         topdown_monitor.done();
     }
 
-    fn count_nodes_recursively(layout_node: &ElkNodeRef, count_ancestors: bool) -> usize {
-        let children: Vec<ElkNodeRef> = {
-            let mut node_mut = layout_node.borrow_mut();
-            node_mut.children().iter().cloned().collect()
+    fn count_layout_graph<const COUNT_ANCESTORS: bool>(
+        layout_node: &ElkNodeRef,
+        _estimate_parallel_work: bool,
+    ) -> (usize, usize) {
+        // A root plane runs after its descendants. Estimate only the work in
+        // compound subtrees that the scheduler could run in parallel.
+        let estimate_subtree = cfg!(not(target_arch = "wasm32"))
+            && _estimate_parallel_work
+            && !COUNT_ANCESTORS;
+        let (children, mut subtree_elements) = {
+            let mut node = layout_node.borrow_mut();
+            let elements = if estimate_subtree {
+                1 + node.ports().len() + node.contained_edges().len()
+            } else {
+                0
+            };
+            let children = node.children().iter().cloned().collect::<Vec<_>>();
+            (children, elements)
         };
 
         let mut count = children.len();
         for child in &children {
             let has_children = {
                 let mut child_mut = child.borrow_mut();
-                !child_mut.children().is_empty()
+                let has_children = child_mut.is_hierarchical();
+                if !has_children && estimate_subtree {
+                    subtree_elements += 1
+                        + child_mut.ports().len()
+                        + child_mut.contained_edges().len();
+                }
+                has_children
             };
             if has_children {
-                count += Self::count_nodes_recursively(child, false);
+                let (child_count, child_elements) =
+                    Self::count_layout_graph::<false>(child, _estimate_parallel_work);
+                count += child_count;
+                subtree_elements += child_elements;
             }
         }
 
-        if count_ancestors {
+        if COUNT_ANCESTORS {
             let mut parent = layout_node.borrow().parent();
             while let Some(parent_node) = parent {
                 let parent_children_count = {
@@ -591,7 +614,7 @@ impl RecursiveGraphLayoutEngine {
             }
         }
 
-        count
+        (count, subtree_elements)
     }
 
     fn count_nodes_with_hierarchy(parent_node: &ElkNodeRef) -> usize {
@@ -769,7 +792,8 @@ impl RecursiveGraphLayoutEngine {
         _allow_parallel: bool,
     ) -> PrivateGraphLayout {
         LayoutMetaDataService::get_instance();
-        let node_count = Self::count_nodes_recursively(layout_graph, true);
+        let (node_count, _parallel_work) =
+            Self::count_layout_graph::<true>(layout_graph, _allow_parallel);
         progress_monitor.begin("Recursive Graph Layout", node_count as f32);
 
         let mut deprecated_replacer = DeprecatedLayoutOptionReplacer::new();
@@ -820,8 +844,11 @@ impl RecursiveGraphLayoutEngine {
         let _arena =
             crate::org::eclipse::elk::core::layout_arena_context::LayoutArenaGuard::new(layout_graph);
 
+        // Retain the node threshold for sparse graphs. A smaller graph may
+        // have comparable work in its compound subtrees when ports and
+        // contained edges are included.
         #[cfg(not(target_arch = "wasm32"))]
-        if _allow_parallel && node_count >= 128
+        if _allow_parallel && (node_count >= 128 || _parallel_work >= 256)
             && layout_graph.borrow_mut().children().iter().any(|child| child.borrow().is_hierarchical())
             && !ElkTrace::global().any_enabled()
             && !crate::org::eclipse::elk::core::util::random_trace_enabled()

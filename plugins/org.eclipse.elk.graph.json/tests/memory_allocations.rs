@@ -86,31 +86,32 @@ fn check_reused_layered_engine(graph: &str) {
 }
 
 fn check_layout_allocations(graph: &str, iterations: usize) {
-    check_layout_allocations_expect(graph, iterations, true);
+    check_layout_allocations_expect(graph, iterations, true, graph);
 }
 
-fn check_layout_allocations_expect(graph: &str, iterations: usize, expect_ok: bool) {
-    // Suppress default panic output during expected-error unwind checks so libtest's
-    // output capture buffer does not grow via realloc while measuring LIVE_BYTES.
-    let saved_hook = if !expect_ok {
-        let prev = std::panic::take_hook();
-        std::panic::set_hook(Box::new(|_| {}));
-        Some(prev)
-    } else {
-        None
-    };
+fn check_layout_allocations_expect(graph: &str, iterations: usize, expect_ok: bool, model: &str) {
     let run = || {
-        let result = layout_api::layout_json(graph, "{}");
-        if expect_ok {
-            drop(result.unwrap());
+        let layout = || layout_api::layout_json(graph, "{}");
+        let result = if expect_ok {
+            layout()
         } else {
-            drop(result.unwrap_err());
+            // libtest's captured panic output would grow its buffer during the
+            // allocation measurement. Restore the hook before checking the outcome.
+            let saved = std::panic::take_hook();
+            std::panic::set_hook(Box::new(|_| {}));
+            let outcome = std::panic::catch_unwind(layout);
+            std::panic::set_hook(saved);
+            outcome.unwrap_or_else(|_| panic!("{model}: unexpected panic outside the layout API"))
+        };
+        match (expect_ok, result) {
+            (true, Err(error)) => panic!("{model}: expected layout success, got {error}"),
+            (false, Ok(_)) => panic!("{model}: expected a layout error, got success"),
+            _ => {}
         }
     };
     for _ in 0..10 {
         run();
     }
-    let mut failure = None;
     for _ in 0..3 {
         let bytes = LIVE_BYTES.load(Ordering::Relaxed);
         let allocations = LIVE_ALLOCS.load(Ordering::Relaxed);
@@ -119,16 +120,7 @@ fn check_layout_allocations_expect(graph: &str, iterations: usize, expect_ok: bo
         }
         let remaining_bytes = LIVE_BYTES.load(Ordering::Relaxed) - bytes;
         let remaining_allocations = LIVE_ALLOCS.load(Ordering::Relaxed) - allocations;
-        if (remaining_bytes, remaining_allocations) != (0, 0) {
-            failure = Some((remaining_bytes, remaining_allocations));
-            break;
-        }
-    }
-    if let Some(prev) = saved_hook {
-        std::panic::set_hook(prev);
-    }
-    if let Some((remaining_bytes, remaining_allocations)) = failure {
-        assert_eq!((remaining_bytes, remaining_allocations), (0, 0), "{graph}");
+        assert_eq!((remaining_bytes, remaining_allocations), (0, 0), "{model}");
     }
 }
 
@@ -143,14 +135,38 @@ fn repeated_layouts_release_all_request_allocations() {
         // Cargo runs this test with the package directory as its working directory.
         let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let manifest = std::fs::read_to_string(workspace.join(path)).unwrap();
-        for row in manifest.lines().skip(1) {
-            let mut cols = row.split('\t');
-            let _model = cols.next();
-            let input = cols.next().expect("input_json column");
-            let expect_ok = cols.next().is_none_or(|layout_col| !layout_col.is_empty());
+        let mut rows = manifest.lines();
+        let header: Vec<_> = rows.next().expect("manifest header").split('\t').collect();
+        let index = |name| header.iter().position(|&field| field == name);
+        let status_col = index("java_status").or_else(|| index("status"));
+        let layout_col = index("java_layout_json");
+        let known_errors: std::collections::BTreeMap<String, serde_json::Value> =
+            serde_json::from_slice(
+                &std::fs::read(workspace.join("tests/phase_trace_expected_errors.json")).unwrap(),
+            )
+            .unwrap();
+        for row in rows {
+            let cols: Vec<_> = row.split('\t').collect();
+            let model = cols[0];
+            let input = cols
+                .get(1)
+                .unwrap_or_else(|| panic!("{model}: missing input_json"));
+            let status = status_col.map(|i| {
+                *cols
+                    .get(i)
+                    .unwrap_or_else(|| panic!("{model}: missing status"))
+            });
+            let expect_ok = match status {
+                Some("error") => false,
+                // In the legacy export, "ok" with an empty layout means Java
+                // provided the input but did not record a layout outcome.
+                Some("ok") if layout_col.is_none_or(|i| !cols[i].is_empty()) => true,
+                Some("ok") | None => !known_errors.contains_key(model),
+                Some(other) => panic!("{model}: unsupported manifest status {other:?}"),
+            };
             let graph = std::fs::read_to_string(workspace.join(input))
-                .unwrap_or_else(|error| panic!("cannot read {input}: {error}"));
-            check_layout_allocations_expect(&graph, 2, expect_ok);
+                .unwrap_or_else(|error| panic!("{model}: cannot read {input}: {error}"));
+            check_layout_allocations_expect(&graph, 2, expect_ok, model);
         }
     }
     for algorithm in [
@@ -241,5 +257,5 @@ fn check_structured_graphs() {
         }]
     })
     .to_string();
-    check_layout_allocations_expect(&invalid_nested, 20, false);
+    check_layout_allocations_expect(&invalid_nested, 20, false, "invalid nested graph");
 }

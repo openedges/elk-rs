@@ -654,12 +654,16 @@ mod tests {
     static HIERARCHY_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn sibling_graph() -> Value {
+        sibling_graph_with_size(36)
+    }
+
+    fn sibling_graph_with_size(nodes_per_branch: usize) -> Value {
         let mut branches = Vec::new();
         for i in 0..4 {
-            let children: Vec<_> = (0..36).map(|j|
+            let children: Vec<_> = (0..nodes_per_branch).map(|j|
                 json!({"id": format!("n{i}-{j}"), "width": 24, "height": 15})
             ).collect();
-            let mut edges: Vec<_> = (1..36).map(|j| json!({
+            let mut edges: Vec<_> = (1..nodes_per_branch).map(|j| json!({
                 "id": format!("e{i}-{j}"), "sources": [format!("n{i}-{}", j-1)],
                 "targets": [format!("n{i}-{j}")]
             })).collect();
@@ -703,6 +707,37 @@ mod tests {
         let expected = eager_layout(graph.clone(), options).unwrap();
         assert_eq!(layout_value(graph.clone(), options).unwrap(), expected);
         assert_eq!(layout_json(&graph.to_string(), options).unwrap(), expected.to_string());
+    }
+
+    #[test]
+    fn port_heavy_siblings_can_use_workers_below_the_node_threshold() {
+        let _exclusive = HIERARCHY_TEST.lock().unwrap();
+        let mut graph = sibling_graph_with_size(22);
+        assert_eq!(private_graph_outcome(&graph), PrivateGraphLayout::Sequential);
+
+        for branch in graph["children"].as_array_mut().unwrap() {
+            for node in branch["children"].as_array_mut().unwrap() {
+                let id = node["id"].as_str().unwrap();
+                node["ports"] = json!([
+                    {"id": format!("{id}.in"), "width": 4, "height": 6},
+                    {"id": format!("{id}.out"), "width": 4, "height": 6},
+                ]);
+            }
+        }
+        let expected_path = if hierarchy_workers_available() {
+            PrivateGraphLayout::Parallel
+        } else {
+            PrivateGraphLayout::Sequential
+        };
+        assert_eq!(private_graph_outcome(&graph), expected_path);
+        let expected = eager_layout(graph.clone(), "{}").unwrap();
+        assert_eq!(
+            layout_json(&graph.to_string(), "{}").unwrap(),
+            expected.to_string()
+        );
+
+        graph["children"][0]["layoutOptions"] = json!({"elk.scaleFactor":2});
+        assert_eq!(private_graph_outcome(&graph), PrivateGraphLayout::Sequential);
     }
 
     #[test]
