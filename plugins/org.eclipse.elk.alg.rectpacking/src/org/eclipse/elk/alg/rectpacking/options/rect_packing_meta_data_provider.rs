@@ -63,6 +63,10 @@ fn register_options(registry: &mut dyn LayoutMetaDataRegistry) {
         LayoutOptionVisibility::Visible,
         Some("widthApproximation"),
         None,
+        Some(&[
+            ("GREEDY", WidthApproximationStrategy::Greedy),
+            ("TARGET_WIDTH", WidthApproximationStrategy::TargetWidth),
+        ]),
     );
     register_option(
         registry,
@@ -73,6 +77,7 @@ fn register_options(registry: &mut dyn LayoutMetaDataRegistry) {
         &TARGET_PARENTS,
         LayoutOptionVisibility::Visible,
         Some("widthApproximation"),
+        None,
         None,
     );
     register_option(
@@ -85,6 +90,11 @@ fn register_options(registry: &mut dyn LayoutMetaDataRegistry) {
         LayoutOptionVisibility::Visible,
         Some("widthApproximation"),
         None,
+        Some(&[
+            ("ASPECT_RATIO_DRIVEN", OptimizationGoal::AspectRatioDriven),
+            ("MAX_SCALE_DRIVEN", OptimizationGoal::MaxScaleDriven),
+            ("AREA_DRIVEN", OptimizationGoal::AreaDriven),
+        ]),
     );
     register_option(
         registry,
@@ -95,6 +105,7 @@ fn register_options(registry: &mut dyn LayoutMetaDataRegistry) {
         &TARGET_PARENTS,
         LayoutOptionVisibility::Visible,
         Some("widthApproximation"),
+        None,
         None,
     );
 
@@ -108,6 +119,11 @@ fn register_options(registry: &mut dyn LayoutMetaDataRegistry) {
         LayoutOptionVisibility::Visible,
         Some("packing"),
         None,
+        Some(&[
+            ("COMPACTION", PackingStrategy::Compaction),
+            ("SIMPLE", PackingStrategy::Simple),
+            ("NONE", PackingStrategy::None),
+        ]),
     );
     register_option(
         registry,
@@ -118,6 +134,7 @@ fn register_options(registry: &mut dyn LayoutMetaDataRegistry) {
         &TARGET_PARENTS,
         LayoutOptionVisibility::Visible,
         Some("packing.compaction"),
+        None,
         None,
     );
     register_option(
@@ -130,6 +147,7 @@ fn register_options(registry: &mut dyn LayoutMetaDataRegistry) {
         LayoutOptionVisibility::Visible,
         Some("packing.compaction"),
         Some(Arc::new(1_i32)),
+        None,
     );
 
     register_option(
@@ -142,6 +160,17 @@ fn register_options(registry: &mut dyn LayoutMetaDataRegistry) {
         LayoutOptionVisibility::Visible,
         Some("whiteSpaceElimination"),
         None,
+        Some(&[
+            (
+                "EQUAL_BETWEEN_STRUCTURES",
+                WhiteSpaceEliminationStrategy::EqualBetweenStructures,
+            ),
+            (
+                "TO_ASPECT_RATIO",
+                WhiteSpaceEliminationStrategy::ToAspectRatio,
+            ),
+            ("NONE", WhiteSpaceEliminationStrategy::None),
+        ]),
     );
 
     register_option(
@@ -152,6 +181,7 @@ fn register_options(registry: &mut dyn LayoutMetaDataRegistry) {
         "Check whether regions are stackable to use box layout.",
         &TARGET_PARENTS,
         LayoutOptionVisibility::Advanced,
+        None,
         None,
         None,
     );
@@ -165,6 +195,7 @@ fn register_options(registry: &mut dyn LayoutMetaDataRegistry) {
         LayoutOptionVisibility::Visible,
         None,
         Some(Arc::new(-1_i32)),
+        None,
     );
     register_option(
         registry,
@@ -176,6 +207,7 @@ fn register_options(registry: &mut dyn LayoutMetaDataRegistry) {
         LayoutOptionVisibility::Advanced,
         None,
         Some(Arc::new(-1_i32)),
+        None,
     );
     register_option(
         registry,
@@ -187,6 +219,7 @@ fn register_options(registry: &mut dyn LayoutMetaDataRegistry) {
         LayoutOptionVisibility::Visible,
         None,
         None,
+        None,
     );
     register_option(
         registry,
@@ -196,6 +229,7 @@ fn register_options(registry: &mut dyn LayoutMetaDataRegistry) {
         "Sort nodes by height before layout.",
         &TARGET_PARENTS,
         LayoutOptionVisibility::Visible,
+        None,
         None,
         None,
     );
@@ -282,6 +316,7 @@ fn register_option<T: Clone + Send + Sync + 'static>(
     visibility: LayoutOptionVisibility,
     group: Option<&'static str>,
     lower_bound: Option<Arc<dyn Any + Send + Sync>>,
+    enum_choices: Option<&'static [(&'static str, T)]>,
 ) {
     let default_value = property_default_any(property);
     let mut builder = LayoutOptionData::builder()
@@ -298,6 +333,20 @@ fn register_option<T: Clone + Send + Sync + 'static>(
     }
     if lower_bound.is_some() {
         builder = builder.lower_bound(lower_bound);
+    }
+    if let Some(choices) = enum_choices {
+        builder = builder
+            .choices(choices.iter().map(|(name, _)| (*name).into()).collect())
+            .parser(Arc::new(move |value| {
+                let choice = if let Ok(ordinal) = value.parse::<i32>() {
+                    usize::try_from(ordinal)
+                        .ok()
+                        .and_then(|ordinal| choices.get(ordinal))
+                } else {
+                    choices.iter().find(|(name, _)| *name == value)
+                };
+                choice.map(|(_, variant)| Arc::new(variant.clone()) as Arc<dyn Any + Send + Sync>)
+            }));
     }
     registry.register_option(builder.create());
 }

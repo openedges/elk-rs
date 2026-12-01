@@ -162,7 +162,7 @@ impl Block {
         if self.max_height <= height {
             return self.min_width;
         }
-        if self.place_rects_in_width_height(self.min_width, height, false) {
+        if self.fits_in(self.min_width, height) {
             return self.min_width;
         }
 
@@ -171,7 +171,7 @@ impl Block {
         let mut viable_width = self.width;
         let mut new_width = (upper_bound - lower_bound) / 2.0 + lower_bound;
         while lower_bound + 1.0 < upper_bound {
-            if self.place_rects_in_width_height(new_width, height, false) {
+            if self.fits_in(new_width, height) {
                 viable_width = new_width;
                 upper_bound = new_width;
             } else {
@@ -183,12 +183,10 @@ impl Block {
     }
 
     pub fn height_for_target_width(&self, width: f64) -> f64 {
-        let mut temp = self.clone();
-        let bounds = temp.place_rects_in_internal(width, false);
-        bounds.height
+        self.layout_rects::<false>(width).0.height
     }
 
-    fn place_rects_in_internal(&mut self, width: f64, place_rects: bool) -> ElkRectangle {
+    fn layout_rects<const PLACE_RECTS: bool>(&self, width: f64) -> (ElkRectangle, Vec<BlockRow>) {
         let mut current_x = 0.0;
         let mut current_y = self.y;
         let mut current_width: f64 = 0.0;
@@ -196,15 +194,18 @@ impl Block {
         let mut max_height_in_row: f64 = 0.0;
         let mut width_in_row: f64 = 0.0;
         let mut row = 0usize;
-        let mut rows = if place_rects {
+        let mut rows = if PLACE_RECTS {
             vec![BlockRow::new(self.x, self.y, self.node_node_spacing)]
         } else {
             Vec::new()
         };
         let mut index = 0usize;
         for rect in &self.children {
-            let rect_width = rect.borrow_mut().connectable().shape().width();
-            let rect_height = rect.borrow_mut().connectable().shape().height();
+            let (rect_width, rect_height) = {
+                let mut rect = rect.borrow_mut();
+                let shape = rect.connectable().shape();
+                (shape.width(), shape.height())
+            };
             if current_x
                 + rect_width
                 + if index > 0 {
@@ -221,7 +222,7 @@ impl Block {
                 current_height += max_height_in_row + self.node_node_spacing;
                 max_height_in_row = 0.0;
                 width_in_row = 0.0;
-                if place_rects {
+                if PLACE_RECTS {
                     row += 1;
                     rows.push(BlockRow::new(self.x, current_y, self.node_node_spacing));
                 }
@@ -234,7 +235,7 @@ impl Block {
                     0.0
                 };
             max_height_in_row = max_height_in_row.max(rect_height);
-            if place_rects {
+            if PLACE_RECTS {
                 if let Some(current_row) = rows.get_mut(row) {
                     current_row.add_rectangle(rect);
                 }
@@ -249,33 +250,35 @@ impl Block {
         }
         current_width = current_width.max(width_in_row);
         current_height += max_height_in_row;
-        if place_rects {
-            self.rows = rows;
-            self.width = current_width;
-            self.height = current_height;
-            self.notify_parent();
-        }
-        ElkRectangle::with_values(self.x, self.y, current_width, current_height)
+        (
+            ElkRectangle::with_values(self.x, self.y, current_width, current_height),
+            rows,
+        )
     }
 
-    fn place_rects_in_width_height(&self, width: f64, height: f64, place_rects: bool) -> bool {
-        if place_rects {
-            return false;
-        }
-        let mut temp = self.clone();
-        let bounds = temp.place_rects_in_internal(width, false);
+    fn fits_in(&self, width: f64, height: f64) -> bool {
+        let (bounds, _) = self.layout_rects::<false>(width);
         bounds.width <= width && bounds.height <= height
     }
 
+    fn place_rects_in_internal(&mut self, width: f64) -> ElkRectangle {
+        let (bounds, rows) = self.layout_rects::<true>(width);
+        self.rows = rows;
+        self.width = bounds.width;
+        self.height = bounds.height;
+        self.notify_parent();
+        bounds
+    }
+
     pub fn place_rects_in_width_height_public(&mut self, width: f64, height: f64) -> bool {
-        let bounds = self.place_rects_in_internal(width, true);
+        let bounds = self.place_rects_in_internal(width);
         bounds.width <= width && bounds.height <= height
     }
 
     pub fn place_rects_in(&mut self, width: f64) -> bool {
         let old_width = self.width;
         let old_height = self.height;
-        let bounds = self.place_rects_in_internal(width, true);
+        let bounds = self.place_rects_in_internal(width);
         bounds.width != old_width || bounds.height != old_height
     }
 

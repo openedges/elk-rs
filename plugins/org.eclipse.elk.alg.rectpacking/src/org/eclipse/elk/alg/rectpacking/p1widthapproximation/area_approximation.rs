@@ -5,11 +5,9 @@ use org_eclipse_elk_core::org::eclipse::elk::core::math::ElkPadding;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef;
 
 use crate::org::eclipse::elk::alg::rectpacking::options::OptimizationGoal;
+use crate::org::eclipse::elk::alg::rectpacking::p1widthapproximation::best_candidate_filter::FilterMetric;
 use crate::org::eclipse::elk::alg::rectpacking::p1widthapproximation::calculations::{
     Calculations, PlacedRects,
-};
-use crate::org::eclipse::elk::alg::rectpacking::p1widthapproximation::{
-    AreaFilter, AspectRatioFilter, BestCandidateFilter, ScaleMeasureFilter,
 };
 use crate::org::eclipse::elk::alg::rectpacking::util::{DrawingData, DrawingDataDescriptor};
 
@@ -51,11 +49,13 @@ impl AreaApproximation {
         let mut last_placed = first_rect;
         let (mut last_x, mut last_y) = (0.0, 0.0);
         let (mut last_width, mut last_height) = (initial_width, initial_height);
-        let mut current_values = DrawingData::new(
+        let mut current_values = DrawingData::unscored(
             self.aspect_ratio,
             initial_width,
             initial_height,
             DrawingDataDescriptor::WholeDrawing,
+            0.0,
+            0.0,
         );
 
         for (index, to_place) in rectangles.iter().enumerate().skip(1) {
@@ -92,7 +92,7 @@ impl AreaApproximation {
                     ),
                 )
             };
-            let opt1 = DrawingData::with_coordinates(
+            let opt1 = DrawingData::unscored(
                 self.aspect_ratio,
                 Calculations::width_lpr_or_lpb(drawing_width, lpr_x, rect_width),
                 Calculations::height_lpr_or_lpb(drawing_height, lpr_y, rect_height),
@@ -100,7 +100,7 @@ impl AreaApproximation {
                 lpr_x,
                 lpr_y,
             );
-            let opt2 = DrawingData::with_coordinates(
+            let opt2 = DrawingData::unscored(
                 self.aspect_ratio,
                 Calculations::width_lpr_or_lpb(drawing_width, lpb_x, rect_width),
                 Calculations::height_lpr_or_lpb(drawing_height, lpb_y, rect_height),
@@ -109,7 +109,7 @@ impl AreaApproximation {
                 lpb_y,
             );
             let wdr_x = drawing_width + node_node_spacing;
-            let opt3 = DrawingData::with_coordinates(
+            let opt3 = DrawingData::unscored(
                 self.aspect_ratio,
                 wdr_x + rect_width,
                 drawing_height.max(rect_height),
@@ -118,7 +118,7 @@ impl AreaApproximation {
                 0.0,
             );
             let wdb_y = drawing_height + node_node_spacing;
-            let opt4 = DrawingData::with_coordinates(
+            let opt4 = DrawingData::unscored(
                 self.aspect_ratio,
                 drawing_width.max(rect_width),
                 wdb_y + rect_height,
@@ -128,7 +128,7 @@ impl AreaApproximation {
             );
 
             let mut best_opt =
-                self.find_best_candidate(opt1, opt2, opt3, opt4, to_place, last_placed, padding);
+                self.find_best_candidate([opt1, opt2, opt3, opt4], to_place, last_placed, padding);
 
             last_x = best_opt.next_x_coordinate();
             last_y = best_opt.next_y_coordinate();
@@ -154,55 +154,59 @@ impl AreaApproximation {
             last_placed = to_place;
         }
 
-        current_values
+        current_values.with_metrics()
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn find_best_candidate(
         &self,
-        opt1: DrawingData,
-        opt2: DrawingData,
-        opt3: DrawingData,
-        opt4: DrawingData,
+        candidates: [DrawingData; 4],
         to_place: &ElkNodeRef,
         last_placed: &ElkNodeRef,
         padding: &ElkPadding,
     ) -> DrawingData {
-        let mut candidates = vec![opt1, opt2, opt3, opt4];
-        let filters: Vec<Box<dyn BestCandidateFilter>> = match self.goal {
-            OptimizationGoal::MaxScaleDriven => vec![
-                Box::new(ScaleMeasureFilter),
-                Box::new(AreaFilter),
-                Box::new(AspectRatioFilter),
-            ],
-            OptimizationGoal::AspectRatioDriven => vec![
-                Box::new(AspectRatioFilter),
-                Box::new(AreaFilter),
-                Box::new(ScaleMeasureFilter),
-            ],
-            OptimizationGoal::AreaDriven => vec![
-                Box::new(AreaFilter),
-                Box::new(ScaleMeasureFilter),
-                Box::new(AspectRatioFilter),
-            ],
+        use FilterMetric::{Area, AspectRatioDeviation, ScaleMeasure};
+        let filters = match self.goal {
+            OptimizationGoal::MaxScaleDriven => [ScaleMeasure, Area, AspectRatioDeviation],
+            OptimizationGoal::AspectRatioDriven => [AspectRatioDeviation, Area, ScaleMeasure],
+            OptimizationGoal::AreaDriven => [Area, ScaleMeasure, AspectRatioDeviation],
         };
 
+        let mut remaining = [0, 1, 2, 3];
+        let mut count = remaining.len();
         for filter in filters {
-            if candidates.len() > 1 {
-                candidates = filter.filter_list(candidates, self.aspect_ratio, padding);
+            if count <= 1 {
+                break;
             }
+            let mut best = f64::INFINITY;
+            let mut kept = 0;
+            // Retain equal scores in their original order. NaN matches
+            // neither comparison, including when every candidate is NaN.
+            for index in 0..count {
+                let candidate = remaining[index];
+                let score = filter.score(&candidates[candidate], self.aspect_ratio, padding);
+                if score < best {
+                    best = score;
+                    kept = 0;
+                }
+                if score == best {
+                    remaining[kept] = candidate;
+                    kept += 1;
+                }
+            }
+            count = kept;
         }
 
-        if candidates.len() == 1 {
-            return candidates.pop().expect("candidate exists");
+        match &remaining[..count] {
+            [] => panic!("candidate exists"),
+            [index] => candidates[*index].clone(),
+            // The original tie-breaker only compares the first two survivors.
+            [first, second, ..] => self.check_special_cases(
+                &candidates[*first],
+                &candidates[*second],
+                last_placed,
+                to_place,
+            ),
         }
-        // Two or more options have the same value for every benchmark. These special cases are caught in the following.
-        // If more than two options remain, for example for a rectangle without a size and no spacing between the
-        // nodes, the first two are compared.
-        if candidates.len() >= 2 {
-            return self.check_special_cases(&candidates[0], &candidates[1], last_placed, to_place);
-        }
-        candidates.into_iter().next().expect("candidate exists")
     }
 
     fn check_special_cases(

@@ -39,7 +39,28 @@ impl DrawingData {
         next_x_coordinate: f64,
         next_y_coordinate: f64,
     ) -> Self {
-        let mut data = DrawingData {
+        Self::unscored(
+            desired_aspect_ratio,
+            drawing_width,
+            drawing_height,
+            placement_option,
+            next_x_coordinate,
+            next_y_coordinate,
+        )
+        .with_metrics()
+    }
+
+    /// Geometry for an internal placement candidate. Compute the metrics
+    /// before returning the selected drawing.
+    pub(crate) fn unscored(
+        desired_aspect_ratio: f64,
+        drawing_width: f64,
+        drawing_height: f64,
+        placement_option: DrawingDataDescriptor,
+        next_x_coordinate: f64,
+        next_y_coordinate: f64,
+    ) -> Self {
+        Self {
             scale_measure: 0.0,
             drawing_width,
             drawing_height,
@@ -49,9 +70,12 @@ impl DrawingData {
             placement_option,
             next_x_coordinate,
             next_y_coordinate,
-        };
-        data.calc_area_aspect_ratio_scale_measure();
-        data
+        }
+    }
+
+    pub(crate) fn with_metrics(mut self) -> Self {
+        self.calc_area_aspect_ratio_scale_measure();
+        self
     }
 
     fn calc_area_aspect_ratio_scale_measure(&mut self) {
