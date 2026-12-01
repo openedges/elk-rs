@@ -20,6 +20,16 @@ use crate::org::eclipse::elk::core::unsupported_configuration::UnsupportedConfig
 use crate::org::eclipse::elk::core::util::{ElkUtil, IElkProgressMonitor};
 use crate::org::eclipse::elk::core::validation::{GraphValidator, LayoutOptionValidator};
 
+/// Outcome of laying out an owned graph without progress or test callbacks.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PrivateGraphLayout {
+    Sequential,
+    Parallel,
+    /// Discard the partially processed graph and run a fresh copy through
+    /// `IGraphLayoutEngine::layout` for depth-first exception ordering.
+    RetrySequentially,
+}
+
 #[derive(Clone, Default)]
 pub struct RecursiveGraphLayoutEngine;
 
@@ -35,7 +45,7 @@ impl RecursiveGraphLayoutEngine {
         progress_monitor: &mut dyn IElkProgressMonitor,
     ) {
         let controller = Some(test_controller as *mut TestController);
-        self.layout_internal(layout_graph, controller, progress_monitor);
+        self.layout_internal(layout_graph, controller, progress_monitor, false);
     }
 
     fn layout_recursively(
@@ -743,12 +753,21 @@ impl RecursiveGraphLayoutEngine {
         }
     }
 
+    /// Lay out a freshly imported private graph without callbacks. On a worker
+    /// failure the caller must discard this graph and replay a fresh import in
+    /// recursive order to preserve exception ordering.
+    pub fn layout_private_graph(&mut self, graph: &ElkNodeRef) -> PrivateGraphLayout {
+        let mut monitor = crate::org::eclipse::elk::core::util::BasicProgressMonitor::new();
+        self.layout_internal(graph, None, &mut monitor, true)
+    }
+
     fn layout_internal(
         &mut self,
         layout_graph: &ElkNodeRef,
         test_controller: Option<*mut TestController>,
         progress_monitor: &mut dyn IElkProgressMonitor,
-    ) {
+        _allow_parallel: bool,
+    ) -> PrivateGraphLayout {
         LayoutMetaDataService::get_instance();
         let node_count = Self::count_nodes_recursively(layout_graph, true);
         progress_monitor.begin("Recursive Graph Layout", node_count as f32);
@@ -801,9 +820,38 @@ impl RecursiveGraphLayoutEngine {
         let _arena =
             crate::org::eclipse::elk::core::layout_arena_context::LayoutArenaGuard::new(layout_graph);
 
+        #[cfg(not(target_arch = "wasm32"))]
+        if _allow_parallel && node_count >= 128
+            && layout_graph.borrow_mut().children().iter().any(|child| child.borrow().is_hierarchical())
+            && !ElkTrace::global().any_enabled()
+            && !crate::org::eclipse::elk::core::util::random_trace_enabled()
+            && std::env::var_os("ELK_TRACE_DIR").is_none()
+        {
+            let service = LayoutMetaDataService::get_instance();
+            // A native caller may install a stateful property proxy. Inspect
+            // only a resolved value so probing cannot invoke that proxy before
+            // the normal depth-first traversal reaches it.
+            let callback = with_node_properties_mut(layout_graph, |properties| {
+                use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::PropertyValue;
+                let PropertyValue::Resolved(value) = properties.get_all_properties()
+                    .get(CoreOptions::RESOLVED_ALGORITHM.id())? else { return None };
+                service.private_layout_for(value.downcast_ref::<LayoutAlgorithmData>()?)
+            });
+            if let Some(layout) = callback {
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| layout(layout_graph))) {
+                    Ok(true) => {
+                        progress_monitor.done();
+                        return PrivateGraphLayout::Parallel;
+                    }
+                    Ok(false) => {}
+                    Err(_) => return PrivateGraphLayout::RetrySequentially,
+                }
+            }
+        }
         self.layout_recursively(layout_graph, test_controller, progress_monitor);
 
         progress_monitor.done();
+        PrivateGraphLayout::Sequential
     }
 }
 
@@ -813,7 +861,7 @@ impl IGraphLayoutEngine for RecursiveGraphLayoutEngine {
         layout_graph: &ElkNodeRef,
         progress_monitor: &mut dyn IElkProgressMonitor,
     ) {
-        self.layout_internal(layout_graph, None, progress_monitor);
+        self.layout_internal(layout_graph, None, progress_monitor, false);
     }
 }
 

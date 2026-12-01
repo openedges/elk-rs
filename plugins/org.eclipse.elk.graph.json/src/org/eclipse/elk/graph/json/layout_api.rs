@@ -19,9 +19,8 @@ use org_eclipse_elk_alg_force::org::eclipse::elk::alg::force::options::force_met
 use org_eclipse_elk_alg_force::org::eclipse::elk::alg::force::options::stress_meta_data_provider::StressMetaDataProvider;
 use org_eclipse_elk_alg_force::org::eclipse::elk::alg::force::stress::stress_layout_provider::StressLayoutProvider;
 use org_eclipse_elk_alg_layered::org::eclipse::elk::alg::layered::elk_layered::ElkLayered;
-use org_eclipse_elk_alg_layered::org::eclipse::elk::alg::layered::layered_layout_provider::LayeredLayoutProvider;
 use org_eclipse_elk_alg_layered::org::eclipse::elk::alg::layered::options::LayeredMetaDataProvider;
-use org_eclipse_elk_alg_layered::org::eclipse::elk::alg::layered::plain_java_initialization::initialize_plain_java_layout;
+use org_eclipse_elk_alg_layered::org::eclipse::elk::alg::layered::plain_java_initialization::{initialize_plain_java_layout, install_layered_provider};
 use org_eclipse_elk_alg_mrtree::org::eclipse::elk::alg::mrtree::options::mrtree_meta_data_provider::MrTreeMetaDataProvider;
 use org_eclipse_elk_alg_mrtree::org::eclipse::elk::alg::mrtree::tree_layout_provider::TreeLayoutProvider;
 use org_eclipse_elk_alg_radial::org::eclipse::elk::alg::radial::options::radial_meta_data_provider::RadialMetaDataProvider;
@@ -36,7 +35,9 @@ use org_eclipse_elk_alg_vertiflex::org::eclipse::elk::alg::vertiflex::vertiflex_
 use org_eclipse_elk_core::org::eclipse::elk::core::abstract_layout_provider::AbstractLayoutProvider;
 use org_eclipse_elk_core::org::eclipse::elk::core::data::LayoutMetaDataService;
 use org_eclipse_elk_core::org::eclipse::elk::core::graph_layout_engine::IGraphLayoutEngine;
-use org_eclipse_elk_core::org::eclipse::elk::core::recursive_graph_layout_engine::RecursiveGraphLayoutEngine;
+use org_eclipse_elk_core::org::eclipse::elk::core::recursive_graph_layout_engine::{
+    PrivateGraphLayout, RecursiveGraphLayoutEngine,
+};
 use org_eclipse_elk_core::org::eclipse::elk::core::util::{
     AlgorithmFactory, BasicProgressMonitor, InstancePool,
 };
@@ -69,10 +70,7 @@ pub fn ensure_initialized() {
         service.register_layout_meta_data_provider(&StressMetaDataProvider);
         service.register_layout_meta_data_provider(&VertiFlexMetaDataProvider);
 
-        service.override_algorithm_provider_pool(
-            "org.eclipse.elk.layered",
-            provider_pool(|| Box::new(LayeredLayoutProvider::new())),
-        );
+        install_layered_provider(service);
         service.override_algorithm_provider_pool(
             "org.eclipse.elk.disco",
             provider_pool(|| Box::new(DisCoLayoutProvider::new())),
@@ -410,6 +408,31 @@ fn reference_apply_global_options_recursive(element: &mut Value, global_opts: &M
     }
 }
 
+fn layout_imported_graph(
+    shared: &Rc<RefCell<Value>>,
+    defaults: &Rc<GlobalOptions>,
+) -> Result<(JsonImporter, org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef), String> {
+    let import = || {
+        let mut importer = JsonImporter::new();
+        let root = importer
+            .transform_shared_with_defaults(shared.clone(), defaults.clone())
+            .map_err(|err| err.to_string())?;
+        importer.release_import_scratch();
+        Ok::<_, String>((importer, root))
+    };
+    let (importer, root) = import()?;
+    let mut engine = RecursiveGraphLayoutEngine::new();
+    ElkLayered::reset_trace_step_counter();
+    if engine.layout_private_graph(&root) != PrivateGraphLayout::RetrySequentially {
+        return Ok((importer, root));
+    }
+    // Restore depth-first exception order when multiple branches are invalid.
+    drop((importer, root));
+    let (importer, root) = import()?;
+    engine.layout(&root, &mut BasicProgressMonitor::new());
+    Ok((importer, root))
+}
+
 /// Run ELK layout on a JSON graph, returning the laid-out graph as JSON.
 ///
 /// - `graph_json`: ELK graph in JSON format (same as elkjs input)
@@ -423,17 +446,7 @@ pub fn layout_json(graph_json: &str, options_json: &str) -> Result<String, Strin
             .map_err(|err| format!("Failed to parse graph JSON: {err}"))?;
         let defaults = Rc::new(GlobalOptions::parse(options_json)?);
         let shared = Rc::new(RefCell::new(input_value));
-        let mut importer = JsonImporter::new();
-        let root = importer
-            .transform_shared_with_defaults(shared.clone(), defaults.clone())
-            .map_err(|err| format!("{err}"))?;
-        importer.release_import_scratch();
-
-        ElkLayered::reset_trace_step_counter();
-
-        let mut engine = RecursiveGraphLayoutEngine::new();
-        let mut monitor = BasicProgressMonitor::new();
-        engine.layout(&root, &mut monitor);
+        let (mut importer, root) = layout_imported_graph(&shared, &defaults)?;
 
         if defaults.is_empty() {
             if let Some(serialized) = importer
@@ -464,17 +477,7 @@ pub fn layout_value(input_value: Value, options_json: &str) -> Result<Value, Str
     catch_layout(|| {
         let defaults = Rc::new(GlobalOptions::parse(options_json)?);
         let shared = Rc::new(RefCell::new(input_value));
-        let mut importer = JsonImporter::new();
-        let root = importer
-            .transform_shared_with_defaults(shared.clone(), defaults.clone())
-            .map_err(|err| format!("{err}"))?;
-        importer.release_import_scratch();
-
-        ElkLayered::reset_trace_step_counter();
-
-        let mut engine = RecursiveGraphLayoutEngine::new();
-        let mut monitor = BasicProgressMonitor::new();
-        engine.layout(&root, &mut monitor);
+        let (mut importer, root) = layout_imported_graph(&shared, &defaults)?;
 
         // Transfer reads some raw option spellings as well as preserving the
         // complete input JSON. Restore exactly the old merged representation,
@@ -645,6 +648,144 @@ pub fn known_layout_categories() -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // These tests assert which execution path a single isolated invocation took.
+    // Other simultaneous callers may legitimately exhaust its helper budget.
+    static HIERARCHY_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn sibling_graph() -> Value {
+        let mut branches = Vec::new();
+        for i in 0..4 {
+            let children: Vec<_> = (0..36).map(|j|
+                json!({"id": format!("n{i}-{j}"), "width": 24, "height": 15})
+            ).collect();
+            let mut edges: Vec<_> = (1..36).map(|j| json!({
+                "id": format!("e{i}-{j}"), "sources": [format!("n{i}-{}", j-1)],
+                "targets": [format!("n{i}-{j}")]
+            })).collect();
+            edges.push(json!({"id":format!("in{i}"),"sources":[format!("p{i}")],
+                "targets":[format!("n{i}-0")]}));
+            branches.push(json!({"id":format!("b{i}"), "children":children,"edges":edges,
+                "ports":[{"id":format!("p{i}"),"width":4,"height":6}]}));
+        }
+        json!({"id":"root", "children":branches,
+            "edges":[{"id":"external","sources":["p0"],"targets":["p1"]}]})
+    }
+
+    fn private_graph_outcome(input: &Value) -> PrivateGraphLayout {
+        ensure_initialized();
+        let mut importer = JsonImporter::new();
+        let root = importer.transform(input.clone()).unwrap();
+        RecursiveGraphLayoutEngine::new().layout_private_graph(&root)
+    }
+
+    fn hierarchy_workers_available() -> bool {
+        !cfg!(target_arch = "wasm32")
+            && std::thread::available_parallelism().map_or(1, usize::from) > 1
+            && !std::env::vars_os().any(|(name, _)| {
+                let name = name.to_string_lossy();
+                name.starts_with("ELK_TRACE") || name.starts_with("ELK_DEBUG")
+                    || name == "ELK_RANDOM_TRACE" || name == "CROSSMIN_RANDOM_TRACE"
+            })
+    }
+
+    #[test]
+    fn independent_siblings_match_recursive_layout_and_keep_global_options() {
+        let _exclusive = HIERARCHY_TEST.lock().unwrap();
+        let graph = sibling_graph();
+        let expected_path = if hierarchy_workers_available() {
+            PrivateGraphLayout::Parallel
+        } else {
+            PrivateGraphLayout::Sequential
+        };
+        assert_eq!(private_graph_outcome(&graph), expected_path);
+        let options = r#"{"elk.direction":"DOWN","elk.spacing.nodeNode":25}"#;
+        let expected = eager_layout(graph.clone(), options).unwrap();
+        assert_eq!(layout_value(graph.clone(), options).unwrap(), expected);
+        assert_eq!(layout_json(&graph.to_string(), options).unwrap(), expected.to_string());
+    }
+
+    #[test]
+    fn probing_a_private_graph_does_not_resolve_native_root_proxies() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use org_eclipse_elk_core::org::eclipse::elk::core::data::LayoutAlgorithmData;
+        use org_eclipse_elk_core::org::eclipse::elk::core::options::CoreOptions;
+        use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::IPropertyValueProxy;
+
+        struct ResolvedAlgorithmProxy(LayoutAlgorithmData, Arc<AtomicUsize>);
+        impl IPropertyValueProxy for ResolvedAlgorithmProxy {
+            fn resolve_value(&self, _: &str) -> Option<Arc<dyn Any + Send + Sync>> {
+                self.1.fetch_add(1, Ordering::Relaxed);
+                Some(Arc::new(self.0.clone()))
+            }
+        }
+
+        ensure_initialized();
+        let algorithm = LayoutMetaDataService::get_instance()
+            .get_algorithm_data("org.eclipse.elk.layered").unwrap();
+        let count = |private| {
+            let root = JsonImporter::new().transform(sibling_graph()).unwrap();
+            let calls = Arc::new(AtomicUsize::new(0));
+            let proxy = Arc::new(ResolvedAlgorithmProxy(algorithm.clone(), calls.clone()));
+            {
+                let mut node = root.borrow_mut();
+                let props = node.connectable().shape().graph_element().properties_mut();
+                // The normal option validator eagerly resolves every proxy. Leave
+                // this one live until the depth-first algorithm lookup.
+                props.set_property(CoreOptions::VALIDATE_OPTIONS, Some(false));
+                props.set_property_proxy(CoreOptions::RESOLVED_ALGORITHM.id(), proxy);
+            }
+            let mut engine = RecursiveGraphLayoutEngine::new();
+            if private {
+                assert_eq!(engine.layout_private_graph(&root), PrivateGraphLayout::Sequential);
+            } else {
+                engine.layout(&root, &mut BasicProgressMonitor::new());
+            }
+            calls.load(Ordering::Relaxed)
+        };
+        let recursive_calls = count(false);
+        assert!(recursive_calls > 0);
+        assert_eq!(count(true), recursive_calls);
+    }
+
+    #[test]
+    fn private_hierarchy_failure_replays_the_first_depth_first_error() {
+        let _exclusive = HIERARCHY_TEST.lock().unwrap();
+        let mut graph = sibling_graph();
+        for branch in [0, 2] {
+            graph["children"][branch]["edges"][0]["sources"] = json!([format!("b{branch}")]);
+        }
+        // The heavier third branch becomes ready first in the parallel queue.
+        for j in 0..40 {
+            graph["children"][2]["children"].as_array_mut().unwrap()
+                .push(json!({"id":format!("extra{j}"), "width":10, "height":15}));
+        }
+        if hierarchy_workers_available() {
+            assert_eq!(private_graph_outcome(&graph), PrivateGraphLayout::RetrySequentially);
+        }
+        let expected = eager_layout(graph.clone(), "{}").unwrap_err();
+        assert!(expected.contains("source of edge e0-1"));
+        assert_eq!(layout_value(graph.clone(), "{}").unwrap_err(), expected);
+        assert_eq!(layout_json(&graph.to_string(), "{}").unwrap_err(), expected);
+    }
+
+    #[test]
+    fn hierarchy_and_algorithm_boundaries_keep_recursive_semantics() {
+        let _exclusive = HIERARCHY_TEST.lock().unwrap();
+        for options in [
+            json!({"elk.hierarchyHandling":"INCLUDE_CHILDREN"}),
+            json!({"elk.algorithm":"box"}),
+            json!({"elk.scaleFactor":2}),
+        ] {
+            let mut graph = sibling_graph();
+            graph["children"][1]["layoutOptions"] = options;
+            assert_eq!(private_graph_outcome(&graph), PrivateGraphLayout::Sequential);
+            assert_eq!(layout_value(graph.clone(), "{}"), eager_layout(graph, "{}"));
+        }
+        let mut graph = sibling_graph();
+        graph["edges"][0]["targets"] = json!(["n2-12"]);
+        assert_eq!(layout_value(graph.clone(), "{}"), eager_layout(graph, "{}"));
+    }
 
     #[test]
     fn shared_defaults_and_owned_values_preserve_every_registered_provider() {

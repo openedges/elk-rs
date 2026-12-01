@@ -45,12 +45,15 @@ type LayoutProviderPool = Arc<
     >,
 >;
 
+type PrivateLayout = fn(&org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef) -> bool;
+
 pub struct LayoutMetaDataService {
     storage: Mutex<LayoutMetaDataStorage>,
 }
 
 struct LayoutMetaDataStorage {
     algorithms: HashMap<String, LayoutAlgorithmData>,
+    private_layouts: HashMap<String, PrivateLayout>,
     options: HashMap<String, LayoutOptionData>,
     legacy_options: HashMap<String, LayoutOptionData>,
     categories: HashMap<String, LayoutCategoryData>,
@@ -62,6 +65,7 @@ impl LayoutMetaDataStorage {
     fn new() -> Self {
         LayoutMetaDataStorage {
             algorithms: HashMap::new(),
+            private_layouts: HashMap::new(),
             options: HashMap::new(),
             legacy_options: HashMap::new(),
             categories: HashMap::new(),
@@ -112,15 +116,44 @@ impl LayoutMetaDataService {
     }
 
     pub fn override_algorithm_provider_pool(&self, algorithm_id: &str, pool: LayoutProviderPool) {
-        let mut storage = self.storage.lock();        if let Some(algorithm_data) = storage.algorithms.get_mut(algorithm_id) {
-            algorithm_data.set_provider_pool(Some(pool));
+        self.set_provider_pool(algorithm_id, pool, None);
+    }
+
+    /// Install an optional private-graph fast path with the provider pool it
+    /// implements. The callback returns false before any mutation when the graph
+    /// requires recursive layout. A subsequent override disables it atomically.
+    pub fn override_algorithm_provider_pool_with_private_layout(
+        &self, algorithm_id: &str, pool: LayoutProviderPool, layout: PrivateLayout,
+    ) {
+        self.set_provider_pool(algorithm_id, pool, Some(layout));
+    }
+
+    fn set_provider_pool(&self, algorithm_id: &str, pool: LayoutProviderPool, layout: Option<PrivateLayout>) {
+        let mut storage = self.storage.lock();
+        if let Some(algorithm) = storage.algorithms.get_mut(algorithm_id) {
+            algorithm.set_provider_pool(Some(pool));
+            if let Some(layout) = layout {
+                storage.private_layouts.insert(algorithm_id.to_owned(), layout);
+            } else {
+                storage.private_layouts.remove(algorithm_id);
+            }
+            storage.algorithm_suffix_map.clear();
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn private_layout_for(&self, resolved: &LayoutAlgorithmData) -> Option<PrivateLayout> {
+        let storage = self.storage.lock();
+        let layout = *storage.private_layouts.get(resolved.id())?;
+        let pool = storage.algorithms.get(resolved.id())?.provider_pool()?;
+        Arc::ptr_eq(&pool, &resolved.provider_pool()?).then_some(layout)
+    }
+
     fn register_layout_algorithm(&self, algorithm: LayoutAlgorithmData) {
-        let mut storage = self.storage.lock();        storage
-            .algorithms
-            .insert(algorithm.id().to_string(), algorithm);
+        let mut storage = self.storage.lock();
+        storage.private_layouts.remove(algorithm.id());
+        storage.algorithm_suffix_map.clear();
+        storage.algorithms.insert(algorithm.id().to_string(), algorithm);
     }
 
     fn register_layout_option(&self, option: LayoutOptionData) {
@@ -662,4 +695,32 @@ fn id_matches_suffix(id: &str, suffix: &str) -> bool {
         .get(id.len().saturating_sub(suffix.len() + 1))
         .map(|value| *value == b'.')
         .unwrap_or(false)
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod private_layout_tests {
+    use super::*;
+
+    fn unused_pool() -> LayoutProviderPool {
+        Arc::new(InstancePool::with_limit(
+            Box::new(AlgorithmFactory::new(|| panic!("speculative provider fetch"))),
+            0,
+        ))
+    }
+
+    #[test]
+    fn overriding_a_provider_invalidates_private_layout_and_cached_suffix() {
+        let service = LayoutMetaDataService { storage: Mutex::new(LayoutMetaDataStorage::new()) };
+        service.register_layout_algorithm(LayoutAlgorithmData::new("test.layered"));
+        service.override_algorithm_provider_pool_with_private_layout("test.layered", unused_pool(), |_| true);
+        let original = service.get_algorithm_data_by_suffix("layered").unwrap();
+        assert!(service.private_layout_for(&original).is_some());
+
+        let custom = unused_pool();
+        service.override_algorithm_provider_pool("test.layered", custom.clone());
+        let current = service.get_algorithm_data_by_suffix("layered").unwrap();
+        assert!(Arc::ptr_eq(&current.provider_pool().unwrap(), &custom));
+        assert!(service.private_layout_for(&original).is_none());
+        assert!(service.private_layout_for(&current).is_none());
+    }
 }

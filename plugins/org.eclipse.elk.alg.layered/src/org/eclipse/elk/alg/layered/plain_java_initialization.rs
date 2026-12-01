@@ -12,8 +12,18 @@ pub fn initialize_plain_java_layout() {
     INIT.get_or_init(|| {
         let service = LayoutMetaDataService::get_instance();
         service.register_layout_meta_data_provider(&LayeredMetaDataProvider);
-        let layered_factory = AlgorithmFactory::new(|| Box::new(LayeredLayoutProvider::new()));
-        let layered_pool = InstancePool::new(Box::new(layered_factory));
-        service.override_algorithm_provider_pool("org.eclipse.elk.layered", Arc::new(layered_pool));
+        install_layered_provider(service);
     });
+}
+
+/// Register the layered engine together with its native hierarchy implementation.
+pub fn install_layered_provider(service: &LayoutMetaDataService) {
+    let factory = AlgorithmFactory::new(|| Box::new(LayeredLayoutProvider::new()));
+    let pool = Arc::new(InstancePool::new(Box::new(factory)));
+    #[cfg(not(target_arch = "wasm32"))]
+    service.override_algorithm_provider_pool_with_private_layout(
+        "org.eclipse.elk.layered", pool, super::independent_hierarchy::try_layout,
+    );
+    #[cfg(target_arch = "wasm32")]
+    service.override_algorithm_provider_pool("org.eclipse.elk.layered", pool);
 }

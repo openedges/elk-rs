@@ -86,7 +86,7 @@ static RANDOM_TRACE: std::sync::LazyLock<bool> =
     std::sync::LazyLock::new(|| std::env::var_os("ELK_RANDOM_TRACE").is_some());
 
 #[inline]
-fn random_trace_enabled() -> bool {
+pub(crate) fn random_trace_enabled() -> bool {
     *RANDOM_TRACE
 }
 

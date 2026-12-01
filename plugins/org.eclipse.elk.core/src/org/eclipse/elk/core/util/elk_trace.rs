@@ -22,6 +22,11 @@ macro_rules! define_trace {
         }
 
         impl ElkTrace {
+            #[cfg(not(target_arch = "wasm32"))]
+            pub(crate) fn any_enabled(&self) -> bool {
+                false $( || self.$bool_field )* $( || self.$str_field.is_some() )*
+            }
+
             fn from_env() -> Self {
                 ElkTrace {
                     $( $bool_field: std::env::var_os($bool_env).is_some(), )*

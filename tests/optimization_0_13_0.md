@@ -54,3 +54,9 @@ target/release/perf_benchmark --engine rust_api --mode models --manifest "$MANIF
 Model parity는 원본 Java export에서 비교 가능한 1,989개의 전체 JSON을 절대오차 `1e-6`로 확인한다. 건너뛴 9개는 Java 레이아웃 파일이 없는 레이블 배치 예제 8개와 ticket 588이다. Strict phase는 고정 시드 1과 보정 패치 3개를 적용한 Java 0.12.2 기준을 사용한다. 레이블 예제 8개를 포함한 1,997개의 최종 출력과 196,407개 중간 상태를 검증하며, ticket 588은 양쪽의 예외 클래스 `UnsupportedGraphException`을 확인한다. 실행 절차는 [strict phase 검증](phase_trace_audit.md)에 있다.
 
 각 단계의 release 바이너리로 전체 코퍼스를 다시 처리했다. 기준 실행에는 프로젝트의 strict 비교기를 사용한다. 단계별 최종 JSON과 trace 파일 이름·내용 전부가 기준 실행과 바이트 단위로 같으면 그 비교 결과를 재사용한다. 달라진 파일이 있는 모델은 공식 비교기를 직접 실행한다. 각 단계의 runner SHA-256, 비교 방식별 모델 수와 검증 결과는 [단계별 검증 CSV](optimization_0_13_0/gates.csv)에 기록한다.
+
+## 독립 계층 병렬 레이아웃
+
+네이티브 JSON API에서 독립 하위 그래프의 선행 작업이 끝나면 해당 부모 레이아웃을 시작한다. 원본 ElkGraph와 결과 전송은 호출 스레드가 담당한다. 사용자 콜백·프로퍼티 프록시·다른 레이아웃 제공자·트레이스·WASM은 기존 경로를 따른다. 생성 모델 40개 및 실제 모델 1,447개의 전체 출력이 기준과 일치했다.
+
+동일 모델의 세 라운드 중앙값은 Trilateration 39.57 → 17.28 ms (-56.3%), PrintingPress-Validation 26.73 → 12.32 ms (-53.9%), PrintingPress ELKT 27.80 → 12.72 ms (-54.2%), EPlusSimulation 31.11 → 14.66 ms (-52.9%)였다. 같은 측정에서 Lean 최대 8스레드는 각각 20.07, 14.91, 14.54, 18.99 ms였다.

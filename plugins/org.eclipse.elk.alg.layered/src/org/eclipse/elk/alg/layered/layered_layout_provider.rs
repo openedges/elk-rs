@@ -39,7 +39,7 @@ impl Default for LayeredLayoutProvider {
     }
 }
 
-fn apply_layered_algorithm_defaults(graph: &ElkNodeRef) {
+pub(super) fn apply_layered_algorithm_defaults(graph: &ElkNodeRef) {
     let mut graph_mut = graph.borrow_mut();
     let props = graph_mut
         .connectable()
