@@ -297,9 +297,9 @@ impl InsideNodeLabelGrid {
             let effective_placement = if label.has_property(CoreOptions::NODE_LABELS_PLACEMENT) {
                 label
                     .get_property(CoreOptions::NODE_LABELS_PLACEMENT)
-                    .unwrap_or_else(|| default_node_label_placement.clone())
+                    .unwrap_or(default_node_label_placement)
             } else {
-                default_node_label_placement.clone()
+                default_node_label_placement
             };
 
             if let Some((row, col)) = inside_cell_for_placement(&effective_placement) {
@@ -1422,9 +1422,9 @@ impl NodeLabelAndSizeCalculator {
             let effective_placement = if label.has_property(CoreOptions::NODE_LABELS_PLACEMENT) {
                 label
                     .get_property(CoreOptions::NODE_LABELS_PLACEMENT)
-                    .unwrap_or_else(|| default_label_placement.clone())
+                    .unwrap_or(default_label_placement)
             } else {
-                default_label_placement.clone()
+                default_label_placement
             };
             if trace_labels {
                 let pos = label.get_position();
@@ -1623,9 +1623,9 @@ impl NodeLabelAndSizeCalculator {
                 let placement = if label.has_property(CoreOptions::NODE_LABELS_PLACEMENT) {
                     label
                         .get_property(CoreOptions::NODE_LABELS_PLACEMENT)
-                        .unwrap_or_else(|| default_label_placement.clone())
+                        .unwrap_or(default_label_placement)
                 } else {
-                    default_label_placement.clone()
+                    default_label_placement
                 };
                 eprintln!(
                     "TRACE label(after): text='{}' placement={:?} pos=({}, {}) size=({}, {}) node_size=({}, {})",

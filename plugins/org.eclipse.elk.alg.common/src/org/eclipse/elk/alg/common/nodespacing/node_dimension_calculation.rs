@@ -1761,9 +1761,9 @@ impl NodeDimensionCalculation {
             let placement = if label.has_property(CoreOptions::NODE_LABELS_PLACEMENT) {
                 label
                     .get_property(CoreOptions::NODE_LABELS_PLACEMENT)
-                    .unwrap_or_else(|| node_placement.clone())
+                    .unwrap_or(node_placement)
             } else {
-                node_placement.clone()
+                node_placement
             };
             if !placement.contains(&NodeLabelPlacement::Inside) {
                 continue;
@@ -1877,9 +1877,9 @@ impl NodeDimensionCalculation {
             let placement = if label.has_property(CoreOptions::NODE_LABELS_PLACEMENT) {
                 label
                     .get_property(CoreOptions::NODE_LABELS_PLACEMENT)
-                    .unwrap_or_else(|| node_placement.clone())
+                    .unwrap_or(node_placement)
             } else {
-                node_placement.clone()
+                node_placement
             };
             if !placement.contains(&NodeLabelPlacement::Inside) {
                 continue;

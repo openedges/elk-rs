@@ -27,13 +27,13 @@ impl LayoutOptionValidator {
     fn check_property(
         &mut self,
         option_data: &LayoutOptionData,
-        value: &ArcAny,
+        value: &dyn Any,
         element: &ElkGraphElementRef,
     ) {
-        if !is_valid_type(option_data, value.as_ref()) {
+        if !is_valid_type(option_data, value) {
             let message = format!(
                 "The assigned value {} of the option '{}' does not match the type {}.",
-                format_any(value.as_ref()),
+                format_any(value),
                 option_label(option_data),
                 option_type_name(option_data.option_type()),
             );
@@ -46,11 +46,11 @@ impl LayoutOptionValidator {
         }
 
         if let Some(bound) = option_data.lower_bound() {
-            if let Some(ordering) = compare_lower_bound(bound.as_ref(), value.as_ref()) {
+            if let Some(ordering) = compare_lower_bound(bound.as_ref(), value) {
                 if ordering == Ordering::Greater {
                     let message = format!(
                         "The assigned value {} of the option '{}' is less than the lower bound {}.",
-                        format_any(value.as_ref()),
+                        format_any(value),
                         option_label(option_data),
                         format_any(bound.as_ref()),
                     );
@@ -65,11 +65,11 @@ impl LayoutOptionValidator {
         }
 
         if let Some(bound) = option_data.upper_bound() {
-            if let Some(ordering) = compare_upper_bound(bound.as_ref(), value.as_ref()) {
+            if let Some(ordering) = compare_upper_bound(bound.as_ref(), value) {
                 if ordering == Ordering::Less {
                     let message = format!(
                         "The assigned value {} of the option '{}' is greater than the upper bound {}.",
-                        format_any(value.as_ref()),
+                        format_any(value),
                         option_label(option_data),
                         format_any(bound.as_ref()),
                     );
@@ -96,53 +96,49 @@ impl IGraphElementVisitor for LayoutOptionValidator {
             if properties.is_empty() {
                 return;
             }
-            let has_proxy = properties
-                .get_all_properties()
-                .values()
-                .any(|v| matches!(v, PropertyValue::Proxy(_)));
+            let has_proxy = properties.iter().any(|(_, v)| v.is_proxy());
             if !has_proxy {
                 let service = LayoutMetaDataService::get_instance();
-                for (property_id, value) in properties.get_all_properties() {
-                    let PropertyValue::Resolved(value) = value else {
+                for (property_id, value) in properties.iter() {
+                    let Some(value_any) = value.as_resolved_any() else {
                         continue;
                     };
                     let Some(option_data) = service.get_option_data(property_id.as_str()) else {
                         continue;
                     };
-                    self.check_property(&option_data, value, element);
+                    self.check_property(&option_data, value_any, element);
                 }
                 return;
             }
 
             let entries: Vec<_> = properties
-                .get_all_properties()
                 .iter()
                 .map(|(key, value)| (key.clone(), value.clone()))
                 .collect();
 
             for (property_id, value) in entries {
-                let resolved = match value {
-                    PropertyValue::Resolved(value) => Some(value),
-                    PropertyValue::Proxy(proxy) => {
-                        let resolved = proxy.resolve_value(property_id.as_str());
-                        if let Some(value) = &resolved {
-                            properties.set_property_any(property_id.clone(), Some(value.clone()));
-                        }
-                        resolved
-                    }
-                };
-
-                let Some(value) = resolved else {
-                    continue;
-                };
-
                 let option_data =
                     LayoutMetaDataService::get_instance().get_option_data(property_id.as_str());
-                let Some(option_data) = option_data else {
-                    continue;
-                };
-
-                self.check_property(&option_data, &value, element);
+                match value {
+                    PropertyValue::Proxy(proxy) => {
+                        let Some(resolved) = proxy.resolve_value(property_id.as_str()) else {
+                            continue;
+                        };
+                        if let Some(option_data) = option_data {
+                            properties.set_property_any_id(property_id, Some(resolved.clone()));
+                            self.check_property(&option_data, resolved.as_ref(), element);
+                        } else {
+                            properties.set_property_any_id(property_id, Some(resolved));
+                        }
+                    }
+                    other => {
+                        if let (Some(option_data), Some(value_any)) =
+                            (option_data, other.as_resolved_any())
+                        {
+                            self.check_property(&option_data, value_any, element);
+                        }
+                    }
+                }
             }
         });
     }
@@ -151,8 +147,6 @@ impl IGraphElementVisitor for LayoutOptionValidator {
         Some(&self.issues)
     }
 }
-
-type ArcAny = std::sync::Arc<dyn Any + Send + Sync>;
 
 fn is_valid_type(option_data: &LayoutOptionData, value: &dyn Any) -> bool {
     match option_data.option_type() {

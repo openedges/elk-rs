@@ -159,6 +159,11 @@ impl EnumSetType for IntermediateProcessorStrategy {
         ];
         &VARIANTS
     }
+
+    #[inline]
+    fn variant_index(self) -> usize {
+        self as usize
+    }
 }
 
 impl ILayoutProcessorFactory<LGraph> for IntermediateProcessorStrategy {

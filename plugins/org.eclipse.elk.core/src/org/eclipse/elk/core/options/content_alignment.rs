@@ -40,4 +40,9 @@ impl EnumSetType for ContentAlignment {
         ];
         &VARIANTS
     }
+
+    #[inline]
+    fn variant_index(self) -> usize {
+        self as usize
+    }
 }

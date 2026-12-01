@@ -17,9 +17,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::data::LayoutAlgorithmData;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::{CoreOptions, HierarchyHandling};
 use org_eclipse_elk_core::org::eclipse::elk::core::util::InstancePool;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::{ElkUtil, IGraphElementVisitor};
-use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::{
-    MapPropertyHolder, PropertyValue,
-};
+use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::MapPropertyHolder;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ElkGraphUtil;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::{ElkGraphElementRef, ElkNodeRef};
 
@@ -351,10 +349,7 @@ struct Independent {
 
 impl Independent {
     fn same_layered_provider(&self, props: &MapPropertyHolder) -> bool {
-        let Some(PropertyValue::Resolved(value)) = props
-            .get_all_properties()
-            .get(CoreOptions::RESOLVED_ALGORITHM.id())
-        else {
+        let Some(value) = props.get_value(CoreOptions::RESOLVED_ALGORITHM.id()) else {
             return false;
         };
         value
@@ -371,8 +366,8 @@ impl Independent {
         if props.is_empty() {
             return true;
         }
-        props.get_all_properties().iter().all(|(id, value)| {
-            matches!(value, PropertyValue::Resolved(_))
+        props.iter().all(|(id, value)| {
+            value.is_resolved()
                 && matches!(
                     id.as_str(),
                     "org.eclipse.elk.algorithm"

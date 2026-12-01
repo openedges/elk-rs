@@ -410,7 +410,7 @@ impl JsonImporter {
                 let w = shape.width();
                 let h = shape.height();
                 let props = shape.graph_element().properties();
-                let coord_override = !props.get_all_properties().is_empty()
+                let coord_override = !props.is_empty()
                     && (resolve_property_optional(props, CoreOptions::JSON_SHAPE_COORDS).is_some()
                         || resolve_property_optional(props, CoreOptions::JSON_EDGE_COORDS)
                             .is_some());
@@ -492,7 +492,7 @@ impl JsonImporter {
                 let coord_override = {
                     let mut l = label.borrow_mut();
                     let props = l.shape().graph_element().properties();
-                    !props.get_all_properties().is_empty()
+                    !props.is_empty()
                         && (resolve_property_optional(props, CoreOptions::JSON_SHAPE_COORDS)
                             .is_some()
                             || resolve_property_optional(props, CoreOptions::JSON_EDGE_COORDS)
@@ -515,7 +515,7 @@ impl JsonImporter {
                     let mut p = port.borrow_mut();
                     let shape = p.connectable().shape();
                     let props = shape.graph_element().properties();
-                    let ov = !props.get_all_properties().is_empty()
+                    let ov = !props.is_empty()
                         && (resolve_property_optional(props, CoreOptions::JSON_SHAPE_COORDS)
                             .is_some()
                             || resolve_property_optional(props, CoreOptions::JSON_EDGE_COORDS)
@@ -542,7 +542,7 @@ impl JsonImporter {
                     let ov = {
                         let mut l = label.borrow_mut();
                         let props = l.shape().graph_element().properties();
-                        !props.get_all_properties().is_empty()
+                        !props.is_empty()
                             && (resolve_property_optional(props, CoreOptions::JSON_SHAPE_COORDS)
                                 .is_some()
                                 || resolve_property_optional(props, CoreOptions::JSON_EDGE_COORDS)
@@ -579,7 +579,7 @@ impl JsonImporter {
                     let has_container = e.containing_node().is_some();
                     let has_sections = !e.sections().is_empty();
                     let props = e.element().properties();
-                    let (ov, has_jps) = if props.get_all_properties().is_empty() {
+                    let (ov, has_jps) = if props.is_empty() {
                         (false, false)
                     } else {
                         let ov = resolve_property_optional(props, CoreOptions::JSON_SHAPE_COORDS)
@@ -629,7 +629,7 @@ impl JsonImporter {
                     let ov = {
                         let mut l = label.borrow_mut();
                         let props = l.shape().graph_element().properties();
-                        !props.get_all_properties().is_empty()
+                        !props.is_empty()
                             && (resolve_property_optional(props, CoreOptions::JSON_SHAPE_COORDS)
                                 .is_some()
                                 || resolve_property_optional(props, CoreOptions::JSON_EDGE_COORDS)
@@ -931,7 +931,7 @@ impl JsonImporter {
                 }
             };
             let props = e.element().properties();
-            let jps = if !props.get_all_properties().is_empty()
+            let jps = if !props.is_empty()
                 && props.has_property(CoreOptions::JUNCTION_POINTS)
             {
                 props.get_property(CoreOptions::JUNCTION_POINTS)
@@ -2070,7 +2070,7 @@ impl JsonImporter {
             let w = shape.width();
             let h = shape.height();
             let props = shape.graph_element().properties();
-            let (s_opt, e_opt) = if props.get_all_properties().is_empty() {
+            let (s_opt, e_opt) = if props.is_empty() {
                 (None, None)
             } else {
                 (
@@ -2320,7 +2320,7 @@ impl JsonImporter {
             let shape = port_mut.connectable().shape();
             let (x, y, w, h) = (shape.x(), shape.y(), shape.width(), shape.height());
             let props = shape.graph_element().properties();
-            let (s_opt, e_opt) = if props.get_all_properties().is_empty() {
+            let (s_opt, e_opt) = if props.is_empty() {
                 (None, None)
             } else {
                 (
@@ -2432,7 +2432,7 @@ impl JsonImporter {
                 false
             };
             let props = edge_mut.element().properties();
-            let (jps, yo, s_opt, e_opt) = if props.get_all_properties().is_empty() {
+            let (jps, yo, s_opt, e_opt) = if props.is_empty() {
                 (None, false, None, None)
             } else {
                 let jps = if props.has_property(CoreOptions::JUNCTION_POINTS) {
@@ -2686,7 +2686,7 @@ impl JsonImporter {
             let shape = label_mut.shape();
             let (x, y, w, h) = (shape.x(), shape.y(), shape.width(), shape.height());
             let props = shape.graph_element().properties();
-            let (s_opt, e_opt) = if props.get_all_properties().is_empty() {
+            let (s_opt, e_opt) = if props.is_empty() {
                 (None, None)
             } else {
                 (
@@ -2996,7 +2996,7 @@ impl JsonImporter {
             let mut edge_mut = edge.borrow_mut();
             let cn = edge_mut.containing_node();
             let props = edge_mut.element().properties();
-            let yo = if props.get_all_properties().is_empty() {
+            let yo = if props.is_empty() {
                 false
             } else {
                 props
@@ -3523,13 +3523,10 @@ pub(crate) fn resolve_property_optional<T: Clone + Send + Sync + 'static>(
     props: &MapPropertyHolder,
     property: &Property<T>,
 ) -> Option<T> {
-    props
-        .get_all_properties()
-        .get(property.id())
-        .and_then(|value| match value {
-            PropertyValue::Resolved(value) => value.downcast_ref::<T>().cloned(),
-            PropertyValue::Proxy(proxy) => resolve_proxy::<T>(proxy.as_ref(), property.id()),
-        })
+    props.get_value(property.id()).and_then(|value| match value {
+        PropertyValue::Proxy(proxy) => resolve_proxy::<T>(proxy.as_ref(), property.id()),
+        other => other.downcast_ref::<T>().cloned(),
+    })
 }
 
 fn resolve_proxy<T: Clone + Send + Sync + 'static>(
@@ -3914,7 +3911,7 @@ mod metadata_cache_tests {
         let mut invalid = MapPropertyHolder::default();
         importer.set_option(&mut invalid, "elk.spacing.nodeNode", "invalid");
         importer.set_option(&mut invalid, "unknown.option", "ignored");
-        assert!(invalid.get_all_properties().is_empty());
+        assert!(invalid.is_empty());
         assert_eq!(importer.option_data.borrow().len(), 2); // Misses are local too.
         assert!(importer.option_data.borrow()["elk.spacing.nodeNode"].scalars["invalid"].is_none());
         // Custom parsers, even for ordinary enums, do not share parsed objects.

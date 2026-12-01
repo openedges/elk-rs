@@ -175,8 +175,10 @@ impl LayoutConfigurator {
     }
 
     fn apply_properties(&self, element: &ElkGraphElementRef, properties: &MapPropertyHolder) {
+        if properties.is_empty() {
+            return;
+        }
         let entries: Vec<_> = properties
-            .get_all_properties()
             .iter()
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
@@ -190,14 +192,9 @@ impl LayoutConfigurator {
                 continue;
             }
 
-            let cloned = clone_property_value(&value);
-            with_element_properties_mut(element, |holder| match cloned {
-                PropertyValue::Resolved(value) => {
-                    holder.set_property_any(property_id.clone(), Some(value));
-                }
-                PropertyValue::Proxy(proxy) => {
-                    holder.set_property_proxy(property_id.clone(), proxy);
-                }
+            let cloned = clone_property_value(value);
+            with_element_properties_mut(element, |holder| {
+                holder.set_property_value(property_id, cloned);
             });
         }
     }
@@ -308,16 +305,16 @@ fn element_has_property(element: &ElkGraphElementRef, property_id: &str) -> bool
     with_element_properties_mut(element, |holder| holder.has_property_id(property_id))
 }
 
-fn clone_property_value(value: &PropertyValue) -> PropertyValue {
+fn clone_property_value(value: PropertyValue) -> PropertyValue {
     match value {
         PropertyValue::Resolved(value) => {
             if let Some(cloned) = ElkReflect::clone_any(value.as_ref()) {
                 PropertyValue::Resolved(Arc::from(cloned))
             } else {
-                PropertyValue::Resolved(value.clone())
+                PropertyValue::Resolved(value)
             }
         }
-        PropertyValue::Proxy(proxy) => PropertyValue::Proxy(proxy.clone()),
+        other => other,
     }
 }
 

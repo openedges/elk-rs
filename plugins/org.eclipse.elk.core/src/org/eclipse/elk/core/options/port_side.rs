@@ -80,6 +80,11 @@ impl EnumSetType for PortSide {
         ];
         &VARIANTS
     }
+
+    #[inline]
+    fn variant_index(self) -> usize {
+        self as usize
+    }
 }
 
 pub static SIDES_NONE: LazyLock<EnumSet<PortSide>> = LazyLock::new(EnumSet::none_of);

@@ -56,7 +56,7 @@ impl NodeLabelCellCreator {
                     .get_property(CoreOptions::NODE_LABELS_PLACEMENT)
                     .unwrap_or_default()
             } else {
-                node_context.node_label_placement.clone()
+                node_context.node_label_placement
             };
         let label_location = NodeLabelLocation::from_node_label_placement(&label_placement);
 

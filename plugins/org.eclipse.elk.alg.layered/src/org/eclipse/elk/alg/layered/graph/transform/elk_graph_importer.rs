@@ -546,9 +546,8 @@ impl<'a> ElkGraphImporter<'a> {
                         .borrow_mut()
                         .element()
                         .properties_mut()
-                        .get_all_properties()
-                        .keys()
-                        .cloned()
+                        .iter()
+                        .map(|(k, _)| k.as_str())
                         .collect::<Vec<_>>()
                         .join(",");
                     eprintln!(
@@ -937,7 +936,7 @@ impl<'a> ElkGraphImporter<'a> {
                 .get_property(InternalProperties::GRAPH_PROPERTIES)
                 .unwrap_or_else(EnumSet::none_of)
         };
-        let mut graph_properties = initial_graph_properties.clone();
+        let mut graph_properties = initial_graph_properties;
         self.node_map.insert(origin_id, lnode.clone());
 
         if port_constraints != PortConstraints::Free {

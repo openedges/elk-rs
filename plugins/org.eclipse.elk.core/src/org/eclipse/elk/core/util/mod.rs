@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 use std::hash::Hash;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -329,62 +329,171 @@ impl<T: Eq + Hash + Clone> std::iter::FromIterator<T> for LinkedHashSet<T> {
 
 pub trait EnumSetType: Copy + Ord + 'static {
     fn variants() -> &'static [Self];
+
+    #[inline]
+    fn variant_index(self) -> usize {
+        for (idx, variant) in Self::variants().iter().enumerate() {
+            if *variant == self {
+                return idx;
+            }
+        }
+        panic!("EnumSetType variant missing from variants()")
+    }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Compact `u64` bitmask set for `EnumSetType` enums (`<= 64` variants, `Copy`, zero heap allocation).
+///
+/// Iteration yields variants in `T::variants()` order (matching `Ord` order for all ELK enums).
 pub struct EnumSet<T: EnumSetType> {
-    inner: BTreeSet<T>,
+    bits: u64,
+    _marker: std::marker::PhantomData<T>,
+}
+
+impl<T: EnumSetType> Copy for EnumSet<T> {}
+
+impl<T: EnumSetType> Clone for EnumSet<T> {
+    #[inline]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T: EnumSetType> PartialEq for EnumSet<T> {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.bits == other.bits
+    }
+}
+
+impl<T: EnumSetType> Eq for EnumSet<T> {}
+
+impl<T: EnumSetType> Hash for EnumSet<T> {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.bits.hash(state);
+    }
+}
+
+impl<T: EnumSetType + std::fmt::Debug> std::fmt::Debug for EnumSet<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_set().entries(self.iter()).finish()
+    }
+}
+
+pub struct EnumSetIter<T: EnumSetType> {
+    bits: u64,
+    _marker: std::marker::PhantomData<T>,
+}
+
+impl<T: EnumSetType> Iterator for EnumSetIter<T> {
+    type Item = &'static T;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.bits == 0 {
+            return None;
+        }
+        let idx = self.bits.trailing_zeros() as usize;
+        self.bits &= self.bits - 1;
+        Some(&T::variants()[idx])
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let len = self.bits.count_ones() as usize;
+        (len, Some(len))
+    }
+}
+
+impl<T: EnumSetType> ExactSizeIterator for EnumSetIter<T> {
+    #[inline]
+    fn len(&self) -> usize {
+        self.bits.count_ones() as usize
+    }
 }
 
 impl<T: EnumSetType> EnumSet<T> {
-    pub fn none_of() -> Self {
+    #[inline]
+    fn bit_mask(value: T) -> u64 {
+        let idx = value.variant_index();
+        assert!(
+            idx < 64 && idx < T::variants().len(),
+            "EnumSet variant index out of bounds"
+        );
+        1u64 << idx
+    }
+
+    #[inline]
+    pub const fn none_of() -> Self {
         EnumSet {
-            inner: BTreeSet::new(),
+            bits: 0,
+            _marker: std::marker::PhantomData,
         }
     }
 
+    #[inline]
     pub fn all_of() -> Self {
-        let mut set = BTreeSet::new();
-        for value in T::variants() {
-            set.insert(*value);
+        let count = T::variants().len();
+        assert!(count <= 64, "EnumSet supports at most 64 variants");
+        let bits = if count == 64 {
+            u64::MAX
+        } else {
+            (1u64 << count) - 1
+        };
+        EnumSet {
+            bits,
+            _marker: std::marker::PhantomData,
         }
-        EnumSet { inner: set }
     }
 
+    #[inline]
     pub fn of(values: &[T]) -> Self {
-        let mut set = BTreeSet::new();
+        let mut bits = 0u64;
         for value in values {
-            set.insert(*value);
+            bits |= Self::bit_mask(*value);
         }
-        EnumSet { inner: set }
+        EnumSet {
+            bits,
+            _marker: std::marker::PhantomData,
+        }
     }
 
+    #[inline]
     pub fn insert(&mut self, value: T) {
-        self.inner.insert(value);
+        self.bits |= Self::bit_mask(value);
     }
 
+    #[inline]
     pub fn remove(&mut self, value: &T) {
-        self.inner.remove(value);
+        self.bits &= !Self::bit_mask(*value);
     }
 
+    #[inline]
     pub fn contains(&self, value: &T) -> bool {
-        self.inner.contains(value)
+        (self.bits & Self::bit_mask(*value)) != 0
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = &T> {
-        self.inner.iter()
+    #[inline]
+    pub fn iter(&self) -> EnumSetIter<T> {
+        EnumSetIter {
+            bits: self.bits,
+            _marker: std::marker::PhantomData,
+        }
     }
 
+    #[inline]
     pub fn len(&self) -> usize {
-        self.inner.len()
+        self.bits.count_ones() as usize
     }
 
+    #[inline]
     pub fn is_empty(&self) -> bool {
-        self.inner.is_empty()
+        self.bits == 0
     }
 }
 
 impl<T: EnumSetType> Default for EnumSet<T> {
+    #[inline]
     fn default() -> Self {
         Self::none_of()
     }
@@ -508,7 +617,6 @@ impl std::fmt::Display for IndividualSpacings {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let serialized = self
             .holder
-            .get_all_properties()
             .iter()
             .filter_map(|(id, value)| {
                 property_value_to_string(id.as_str(), value).map(|serialized| format!("{id}:{serialized}"))
@@ -525,15 +633,18 @@ fn property_value_to_string(
 ) -> Option<String> {
     use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::PropertyValue;
 
-    match value {
-        PropertyValue::Resolved(value) => any_value_to_string(value),
-        PropertyValue::Proxy(proxy) => proxy
+    if let Some(any) = value.as_resolved_any() {
+        any_value_to_string(any)
+    } else if let PropertyValue::Proxy(proxy) = value {
+        proxy
             .resolve_value(property_id)
-            .and_then(|resolved| any_value_to_string(&resolved)),
+            .and_then(|resolved| any_value_to_string(resolved.as_ref()))
+    } else {
+        None
     }
 }
 
-fn any_value_to_string(value: &std::sync::Arc<dyn std::any::Any + Send + Sync>) -> Option<String> {
+fn any_value_to_string(value: &dyn std::any::Any) -> Option<String> {
     if let Some(value) = value.downcast_ref::<f64>() {
         return Some(value.to_string());
     }
@@ -587,4 +698,49 @@ fn with_node_properties_mut<R>(
         .graph_element()
         .properties_mut();
     f(props)
+}
+
+#[cfg(test)]
+mod enum_set_tests {
+    use super::*;
+    use crate::org::eclipse::elk::core::options::{
+        ContentAlignment, NodeLabelPlacement, PortLabelPlacement, PortSide, SizeConstraint,
+        SizeOptions,
+    };
+
+    fn assert_enum_set_invariants<T: EnumSetType + std::fmt::Debug>() {
+        assert_eq!(std::mem::size_of::<EnumSet<T>>(), std::mem::size_of::<u64>());
+        let variants = T::variants();
+        assert!(variants.len() <= 64);
+        for (i, v) in variants.iter().enumerate() {
+            assert_eq!(v.variant_index(), i);
+            if i > 0 {
+                assert!(variants[i - 1] < *v);
+            }
+        }
+        let all = EnumSet::<T>::all_of();
+        assert_eq!(all.len(), variants.len());
+        let collected: Vec<T> = all.iter().copied().collect();
+        assert_eq!(collected.as_slice(), variants);
+
+        let mut set = EnumSet::<T>::none_of();
+        assert!(set.is_empty());
+        for v in variants.iter().rev() {
+            set.insert(*v);
+        }
+        assert_eq!(set, all);
+        set.remove(&variants[0]);
+        assert!(!set.contains(&variants[0]));
+        assert_eq!(set.len(), variants.len() - 1);
+    }
+
+    #[test]
+    fn bitset_enum_set_preserves_ord_iteration_and_copy_semantics() {
+        assert_enum_set_invariants::<PortSide>();
+        assert_enum_set_invariants::<ContentAlignment>();
+        assert_enum_set_invariants::<SizeOptions>();
+        assert_enum_set_invariants::<SizeConstraint>();
+        assert_enum_set_invariants::<NodeLabelPlacement>();
+        assert_enum_set_invariants::<PortLabelPlacement>();
+    }
 }

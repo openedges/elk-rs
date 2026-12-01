@@ -169,6 +169,11 @@ impl EnumSetType for NodeLabelPlacement {
         ];
         &VARIANTS
     }
+
+    #[inline]
+    fn variant_index(self) -> usize {
+        self as usize
+    }
 }
 
 fn count_members(set: &EnumSet<NodeLabelPlacement>, candidates: &[NodeLabelPlacement]) -> usize {

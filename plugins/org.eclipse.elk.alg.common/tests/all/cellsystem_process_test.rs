@@ -107,7 +107,7 @@ fn cellsystem_multi_label_same_location_not_overwritten() {
         .shape()
         .graph_element()
         .properties_mut()
-        .set_property(CoreOptions::NODE_LABELS_PLACEMENT, Some(placement.clone()));
+        .set_property(CoreOptions::NODE_LABELS_PLACEMENT, Some(placement));
 
     let label1 = ElkGraphUtil::create_label_with_text(
         "Second Label",

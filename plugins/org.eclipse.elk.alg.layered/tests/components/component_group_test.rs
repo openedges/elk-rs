@@ -14,90 +14,90 @@ use org_eclipse_elk_core::org::eclipse::elk::core::util::EnumSet;
 #[test]
 fn test_valid_constraints() {
     let mut group = ComponentGroup::new();
-    assert!(group.add(generate_graph((*SIDES_NORTH).clone())));
-    assert!(group.add(generate_graph((*SIDES_NORTH).clone())));
-    assert!(group.add(generate_graph((*SIDES_SOUTH).clone())));
-    assert!(group.add(generate_graph((*SIDES_SOUTH).clone())));
-    assert!(group.add(generate_graph((*SIDES_WEST).clone())));
-    assert!(group.add(generate_graph((*SIDES_WEST).clone())));
-    assert!(group.add(generate_graph((*SIDES_EAST).clone())));
-    assert!(group.add(generate_graph((*SIDES_EAST).clone())));
-    assert!(group.add(generate_graph((*SIDES_NONE).clone())));
-    assert!(group.add(generate_graph((*SIDES_NONE).clone())));
+    assert!(group.add(generate_graph(*SIDES_NORTH)));
+    assert!(group.add(generate_graph(*SIDES_NORTH)));
+    assert!(group.add(generate_graph(*SIDES_SOUTH)));
+    assert!(group.add(generate_graph(*SIDES_SOUTH)));
+    assert!(group.add(generate_graph(*SIDES_WEST)));
+    assert!(group.add(generate_graph(*SIDES_WEST)));
+    assert!(group.add(generate_graph(*SIDES_EAST)));
+    assert!(group.add(generate_graph(*SIDES_EAST)));
+    assert!(group.add(generate_graph(*SIDES_NONE)));
+    assert!(group.add(generate_graph(*SIDES_NONE)));
 
     group = ComponentGroup::new();
-    assert!(group.add(generate_graph((*SIDES_EAST_WEST).clone())));
-    assert!(group.add(generate_graph((*SIDES_EAST_WEST).clone())));
-    assert!(group.add(generate_graph((*SIDES_WEST).clone())));
-    assert!(group.add(generate_graph((*SIDES_WEST).clone())));
-    assert!(group.add(generate_graph((*SIDES_EAST).clone())));
-    assert!(group.add(generate_graph((*SIDES_EAST).clone())));
-    assert!(group.add(generate_graph((*SIDES_NONE).clone())));
-    assert!(group.add(generate_graph((*SIDES_NONE).clone())));
+    assert!(group.add(generate_graph(*SIDES_EAST_WEST)));
+    assert!(group.add(generate_graph(*SIDES_EAST_WEST)));
+    assert!(group.add(generate_graph(*SIDES_WEST)));
+    assert!(group.add(generate_graph(*SIDES_WEST)));
+    assert!(group.add(generate_graph(*SIDES_EAST)));
+    assert!(group.add(generate_graph(*SIDES_EAST)));
+    assert!(group.add(generate_graph(*SIDES_NONE)));
+    assert!(group.add(generate_graph(*SIDES_NONE)));
 
     group = ComponentGroup::new();
-    assert!(group.add(generate_graph((*SIDES_NORTH_SOUTH).clone())));
-    assert!(group.add(generate_graph((*SIDES_NORTH_SOUTH).clone())));
-    assert!(group.add(generate_graph((*SIDES_NORTH).clone())));
-    assert!(group.add(generate_graph((*SIDES_NORTH).clone())));
-    assert!(group.add(generate_graph((*SIDES_SOUTH).clone())));
-    assert!(group.add(generate_graph((*SIDES_SOUTH).clone())));
-    assert!(group.add(generate_graph((*SIDES_NONE).clone())));
-    assert!(group.add(generate_graph((*SIDES_NONE).clone())));
+    assert!(group.add(generate_graph(*SIDES_NORTH_SOUTH)));
+    assert!(group.add(generate_graph(*SIDES_NORTH_SOUTH)));
+    assert!(group.add(generate_graph(*SIDES_NORTH)));
+    assert!(group.add(generate_graph(*SIDES_NORTH)));
+    assert!(group.add(generate_graph(*SIDES_SOUTH)));
+    assert!(group.add(generate_graph(*SIDES_SOUTH)));
+    assert!(group.add(generate_graph(*SIDES_NONE)));
+    assert!(group.add(generate_graph(*SIDES_NONE)));
 
     group = ComponentGroup::new();
-    assert!(group.add(generate_graph((*SIDES_NORTH_EAST_SOUTH_WEST).clone())));
-    assert!(group.add(generate_graph((*SIDES_NORTH_WEST).clone())));
-    assert!(group.add(generate_graph((*SIDES_NORTH_EAST).clone())));
-    assert!(group.add(generate_graph((*SIDES_SOUTH_WEST).clone())));
-    assert!(group.add(generate_graph((*SIDES_EAST_SOUTH).clone())));
+    assert!(group.add(generate_graph(*SIDES_NORTH_EAST_SOUTH_WEST)));
+    assert!(group.add(generate_graph(*SIDES_NORTH_WEST)));
+    assert!(group.add(generate_graph(*SIDES_NORTH_EAST)));
+    assert!(group.add(generate_graph(*SIDES_SOUTH_WEST)));
+    assert!(group.add(generate_graph(*SIDES_EAST_SOUTH)));
 }
 
 #[test]
 fn test_invalid_constraints() {
     let mut group = ComponentGroup::new();
-    assert!(group.add(generate_graph((*SIDES_EAST_WEST).clone())));
-    assert!(!group.add(generate_graph((*SIDES_NORTH_SOUTH).clone())));
-    assert!(!group.add(generate_graph((*SIDES_NORTH_SOUTH_WEST).clone())));
-    assert!(!group.add(generate_graph((*SIDES_NORTH_EAST_SOUTH).clone())));
+    assert!(group.add(generate_graph(*SIDES_EAST_WEST)));
+    assert!(!group.add(generate_graph(*SIDES_NORTH_SOUTH)));
+    assert!(!group.add(generate_graph(*SIDES_NORTH_SOUTH_WEST)));
+    assert!(!group.add(generate_graph(*SIDES_NORTH_EAST_SOUTH)));
 
     group = ComponentGroup::new();
-    assert!(group.add(generate_graph((*SIDES_NORTH_SOUTH).clone())));
-    assert!(!group.add(generate_graph((*SIDES_EAST_WEST).clone())));
-    assert!(!group.add(generate_graph((*SIDES_NORTH_EAST_WEST).clone())));
-    assert!(!group.add(generate_graph((*SIDES_EAST_SOUTH_WEST).clone())));
+    assert!(group.add(generate_graph(*SIDES_NORTH_SOUTH)));
+    assert!(!group.add(generate_graph(*SIDES_EAST_WEST)));
+    assert!(!group.add(generate_graph(*SIDES_NORTH_EAST_WEST)));
+    assert!(!group.add(generate_graph(*SIDES_EAST_SOUTH_WEST)));
 
     group = ComponentGroup::new();
-    assert!(group.add(generate_graph((*SIDES_NORTH_WEST).clone())));
-    assert!(group.add(generate_graph((*SIDES_NORTH_EAST).clone())));
-    assert!(group.add(generate_graph((*SIDES_SOUTH_WEST).clone())));
-    assert!(group.add(generate_graph((*SIDES_EAST_SOUTH).clone())));
-    assert!(!group.add(generate_graph((*SIDES_NORTH_EAST_SOUTH).clone())));
-    assert!(!group.add(generate_graph((*SIDES_NORTH_EAST_WEST).clone())));
-    assert!(!group.add(generate_graph((*SIDES_EAST_SOUTH_WEST).clone())));
-    assert!(!group.add(generate_graph((*SIDES_NORTH_SOUTH_WEST).clone())));
+    assert!(group.add(generate_graph(*SIDES_NORTH_WEST)));
+    assert!(group.add(generate_graph(*SIDES_NORTH_EAST)));
+    assert!(group.add(generate_graph(*SIDES_SOUTH_WEST)));
+    assert!(group.add(generate_graph(*SIDES_EAST_SOUTH)));
+    assert!(!group.add(generate_graph(*SIDES_NORTH_EAST_SOUTH)));
+    assert!(!group.add(generate_graph(*SIDES_NORTH_EAST_WEST)));
+    assert!(!group.add(generate_graph(*SIDES_EAST_SOUTH_WEST)));
+    assert!(!group.add(generate_graph(*SIDES_NORTH_SOUTH_WEST)));
 
     group = ComponentGroup::new();
-    assert!(group.add(generate_graph((*SIDES_NORTH_EAST_SOUTH_WEST).clone())));
-    assert!(!group.add(generate_graph((*SIDES_NONE).clone())));
-    assert!(!group.add(generate_graph((*SIDES_NORTH_SOUTH).clone())));
-    assert!(!group.add(generate_graph((*SIDES_EAST_WEST).clone())));
-    assert!(!group.add(generate_graph((*SIDES_NORTH_EAST_SOUTH).clone())));
-    assert!(!group.add(generate_graph((*SIDES_NORTH_EAST_WEST).clone())));
-    assert!(!group.add(generate_graph((*SIDES_EAST_SOUTH_WEST).clone())));
-    assert!(!group.add(generate_graph((*SIDES_NORTH_SOUTH_WEST).clone())));
-    assert!(!group.add(generate_graph((*SIDES_NORTH_EAST_SOUTH_WEST).clone())));
+    assert!(group.add(generate_graph(*SIDES_NORTH_EAST_SOUTH_WEST)));
+    assert!(!group.add(generate_graph(*SIDES_NONE)));
+    assert!(!group.add(generate_graph(*SIDES_NORTH_SOUTH)));
+    assert!(!group.add(generate_graph(*SIDES_EAST_WEST)));
+    assert!(!group.add(generate_graph(*SIDES_NORTH_EAST_SOUTH)));
+    assert!(!group.add(generate_graph(*SIDES_NORTH_EAST_WEST)));
+    assert!(!group.add(generate_graph(*SIDES_EAST_SOUTH_WEST)));
+    assert!(!group.add(generate_graph(*SIDES_NORTH_SOUTH_WEST)));
+    assert!(!group.add(generate_graph(*SIDES_NORTH_EAST_SOUTH_WEST)));
 }
 
 #[test]
 fn test_model_order_constraints() {
     let mut group = ModelOrderComponentGroup::new();
-    assert!(group.add(generate_graph((*SIDES_NONE).clone())));
-    assert!(!group.add(generate_graph((*SIDES_NORTH).clone())));
+    assert!(group.add(generate_graph(*SIDES_NONE)));
+    assert!(!group.add(generate_graph(*SIDES_NORTH)));
 
     group = ModelOrderComponentGroup::new();
-    assert!(group.add(generate_graph((*SIDES_EAST).clone())));
-    assert!(!group.add(generate_graph((*SIDES_EAST_WEST).clone())));
+    assert!(group.add(generate_graph(*SIDES_EAST)));
+    assert!(!group.add(generate_graph(*SIDES_EAST_WEST)));
 }
 
 fn generate_graph(connections: EnumSet<PortSide>) -> LGraphRef {

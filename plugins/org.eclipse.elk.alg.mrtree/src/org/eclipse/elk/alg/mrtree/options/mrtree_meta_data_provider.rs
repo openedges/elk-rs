@@ -252,7 +252,7 @@ fn init_reflect() {
     INIT.get_or_init(|| {
         ElkReflect::register(
             Some(EnumSet::<GraphProperties>::none_of),
-            Some(|v: &EnumSet<GraphProperties>| v.clone()),
+            Some(|v: &EnumSet<GraphProperties>| *v),
         );
         ElkReflect::register(
             Some(|| OrderWeighting::ModelOrder),

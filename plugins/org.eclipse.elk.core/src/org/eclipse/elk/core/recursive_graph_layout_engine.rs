@@ -885,9 +885,7 @@ impl RecursiveGraphLayoutEngine {
             // only a resolved value so probing cannot invoke that proxy before
             // the normal depth-first traversal reaches it.
             let callback = with_node_properties_mut(layout_graph, |properties| {
-                use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::PropertyValue;
-                let PropertyValue::Resolved(value) = properties.get_all_properties()
-                    .get(CoreOptions::RESOLVED_ALGORITHM.id())? else { return None };
+                let value = properties.get_value(CoreOptions::RESOLVED_ALGORITHM.id())?;
                 service.private_layout_for(value.downcast_ref::<LayoutAlgorithmData>()?)
             });
             if let Some(layout) = callback {

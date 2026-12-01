@@ -5,6 +5,14 @@
 
 ## 0.13.0 성능 최적화 (2026-12-01)
 
+### Track B Phase 6. `MapPropertyHolder` 소형 인라인·언박싱 및 `EnumSet` 비트셋 전환 (`0.13.0`, 2026-12-02)
+
+- 워크스페이스·npm 버전을 `scripts/bump_version.py 0.13.0`으로 `0.13.0`에 일괄 승격했다(공개 JSON API · `elk-layout` facade · `@openedges/elk-layout` npm 100% 호환 유지).
+- **`MapPropertyHolder` / `PropertyId` / `PropertyValue` (`org.eclipse.elk.graph/properties/mod.rs`)**: `PropertyId`를 `NonNull<u8>` + MSB 소유 태그 16B(64-bit)/8B(`wasm32`) 구조와 길이·포인터 우선 `fast_eq_str`로 경량화하고, `PropertyValue`에 `Bool`/`Int`/`Usize`/`Float` 직접 언박싱과 `UnsafeCell<[MaybeUninit<u8>; 16]>` 기반 `InlineCopyValue`(`!needs_drop`, 무소멸)·`InlineValue`(`needs_drop`) 인라인 저장소를 도입했다. `MapPropertyHolder`를 `Empty`/`One`/`Small(Vec, <= 8)`/`Map(Box<FxHashMap>)` 4단계 컨테이너로 전환하고 워크스페이스 7개 호출부를 무할당 `iter()`/`get_value()`/`set_property_value()` API로 마이그레이션했다.
+- **`EnumSet<T>` `u64` 비트셋 (`org.eclipse.elk.core/util/mod.rs` 외 9개 열거형)**: 기존 `BTreeSet<T>` 힙 할당을 8B `Copy` `u64` 비트마스크(`Ord` 순회 보존, `assert!` 범위 검사)와 핫 열거형 9종 O(1) `variant_index`로 교체하고, 워크스페이스 `EnumSet` 불필요 `.clone()` 호출 및 `mrtree::components_processor` 단위 테스트 메타데이터 초기화를 정비했다.
+- Mac mini `Macmini9,1` (Apple M1, 8 GB RAM, macOS 27.2, Rust 1.97.1, `mimalloc-alloc`) 교대 A/B (`faa78830` → Phase 6): 실제 모델 1,447개 총합 **`1,477.088 → 1,431.196 ms` (-3.11%, 1.032×, `1,121/1,447` 개선)**; 26 합성 `mrtree_medium/large/xlarge` -10.1~10.7%, `stress_large` -5.60%, `layered_small` -3.58%, `hierarchy_nested` -3.04%, `layered_large` -1.31%(5/5 승), `force_xlarge` -1.23%.
+- 검증: build/Clippy(`-D warnings`)/WASM(기본·`+simd128`) 경고 0건, `cargo test --workspace` **1,214 passed / 0 failed / 2 ignored** (단위 테스트 7건 추가), Model parity **1,989/1,989** (`drift=0`, `skipped=9`, `errors=0`), Strict phase-step trace **1,997 정상(`byte_certified=1,996` + `directly_compared=1`) + 1 예상 예외 · 196,407단계 일치** (`failed_models=0`), 전체 1,998모델 릴리스 `memory_allocations` 잔존 0B·0건(86.14s), 독립 코드리뷰(`pro`) CLEAN.
+
 ### Track A Phase 5. 독립 계층 영구 워커 풀 및 안전 옵션 허용 목록 확장 (2026-12-02)
 
 - **영구 워커 풀 (`org.eclipse.elk.alg.layered/independent_hierarchy.rs`)**: 호출당 `thread::Builder::spawn_scoped` 스레드 생성·종료를 `OnceLock<PersistentPool>`(최대 `min(available_parallelism, 8) - 1`개 `"elk-hier-worker"`)로 교체했다. 세션별 `SessionQueue`/`SessionDone`/`SessionGuard`(4단계 결정적 종료 대기)와 `WorkerExitGuard`(`impl Drop`)로 정상 완료·예외 언와인드 모두 호출 반환 전 `ElkLayered`·`LGraphRef`·`Session`을 전량 해제(잔존 0B)하며, `collect()`는 자식 재귀 전 `node_mut` 대여를 선해제한다.

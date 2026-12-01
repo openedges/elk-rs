@@ -34,4 +34,9 @@ impl EnumSetType for SizeOptions {
         ];
         &VARIANTS
     }
+
+    #[inline]
+    fn variant_index(self) -> usize {
+        self as usize
+    }
 }

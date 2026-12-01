@@ -400,6 +400,7 @@ mod tests {
 
     #[test]
     fn split_preserves_components_and_edges_with_duplicate_node_ids() {
+        org_eclipse_elk_core::org::eclipse::elk::core::data::LayoutMetaDataService::get_instance();
         let graph = TGraph::new();
         let a = TNode::new(0, Some(graph.clone()));
         let b = TNode::new(0, Some(graph.clone()));

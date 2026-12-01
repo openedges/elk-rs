@@ -20,4 +20,9 @@ impl EnumSetType for LayeredPhases {
         ];
         &VARIANTS
     }
+
+    #[inline]
+    fn variant_index(self) -> usize {
+        self as usize
+    }
 }

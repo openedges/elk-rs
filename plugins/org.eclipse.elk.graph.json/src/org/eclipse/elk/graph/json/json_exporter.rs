@@ -335,12 +335,12 @@ impl JsonExporter {
     }
 
     fn transform_properties(&self, holder: &MapPropertyHolder, parent: &mut Map<String, Value>) {
-        if holder.get_all_properties().is_empty() {
+        if holder.is_empty() {
             return;
         }
 
         let mut json_props = Map::new();
-        for (key, value) in holder.get_all_properties() {
+        for (key, value) in holder.iter() {
             if key == CoreOptions::SPACING_INDIVIDUAL.id() {
                 continue;
             }
@@ -370,11 +370,11 @@ impl JsonExporter {
         let Some(individual) = get_property_value(holder, CoreOptions::SPACING_INDIVIDUAL) else {
             return;
         };
-        if individual.properties().get_all_properties().is_empty() {
+        if individual.properties().is_empty() {
             return;
         }
         let mut json_props = Map::new();
-        for (key, value) in individual.properties().get_all_properties() {
+        for (key, value) in individual.properties().iter() {
             if self.omit_unknown_layout_options && !is_known_option(key.as_str()) {
                 continue;
             }
@@ -670,26 +670,28 @@ fn get_property_value<T: Clone + Send + Sync + 'static>(
     property: &Property<T>,
 ) -> Option<T> {
     holder
-        .get_all_properties()
-        .get(property.id())
+        .get_value(property.id())
         .and_then(|value| match value {
-            PropertyValue::Resolved(value) => value.downcast_ref::<T>().cloned(),
             PropertyValue::Proxy(proxy) => proxy
                 .resolve_value(property.id())
                 .and_then(|resolved| resolved.downcast_ref::<T>().cloned()),
+            other => other.downcast_ref::<T>().cloned(),
         })
 }
 
 fn property_value_to_string(property_id: &str, value: &PropertyValue) -> Option<String> {
-    match value {
-        PropertyValue::Resolved(value) => any_value_to_string(value),
-        PropertyValue::Proxy(proxy) => proxy
+    if let Some(any) = value.as_resolved_any() {
+        any_value_to_string(any)
+    } else if let PropertyValue::Proxy(proxy) = value {
+        proxy
             .resolve_value(property_id)
-            .and_then(|resolved| any_value_to_string(&resolved)),
+            .and_then(|resolved| any_value_to_string(resolved.as_ref()))
+    } else {
+        None
     }
 }
 
-fn any_value_to_string(value: &std::sync::Arc<dyn std::any::Any + Send + Sync>) -> Option<String> {
+fn any_value_to_string(value: &dyn std::any::Any) -> Option<String> {
     if let Some(value) = value.downcast_ref::<f64>() {
         return Some(value.to_string());
     }

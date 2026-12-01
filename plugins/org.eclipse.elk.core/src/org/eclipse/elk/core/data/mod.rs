@@ -388,23 +388,23 @@ impl LayoutMetaDataService {
         );
         ElkReflect::register(
             Some(EnumSet::<SizeConstraint>::none_of),
-            Some(|v: &EnumSet<SizeConstraint>| v.clone()),
+            Some(|v: &EnumSet<SizeConstraint>| *v),
         );
         ElkReflect::register(
             Some(EnumSet::<ContentAlignment>::none_of),
-            Some(|v: &EnumSet<ContentAlignment>| v.clone()),
+            Some(|v: &EnumSet<ContentAlignment>| *v),
         );
         ElkReflect::register(
             Some(EnumSet::<SizeOptions>::none_of),
-            Some(|v: &EnumSet<SizeOptions>| v.clone()),
+            Some(|v: &EnumSet<SizeOptions>| *v),
         );
         ElkReflect::register(
             Some(EnumSet::<NodeLabelPlacement>::none_of),
-            Some(|v: &EnumSet<NodeLabelPlacement>| v.clone()),
+            Some(|v: &EnumSet<NodeLabelPlacement>| *v),
         );
         ElkReflect::register(
             Some(EnumSet::<PortLabelPlacement>::none_of),
-            Some(|v: &EnumSet<PortLabelPlacement>| v.clone()),
+            Some(|v: &EnumSet<PortLabelPlacement>| *v),
         );
     }
 

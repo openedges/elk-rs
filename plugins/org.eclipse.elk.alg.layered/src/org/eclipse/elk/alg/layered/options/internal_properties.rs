@@ -111,7 +111,7 @@ pub static GRAPH_PROPERTIES_PROPERTY: LazyLock<Property<EnumSet<GraphProperties>
     LazyLock::new(|| {
         ElkReflect::register(
             Some(EnumSet::<GraphProperties>::none_of),
-            Some(|v: &EnumSet<GraphProperties>| v.clone()),
+            Some(|v: &EnumSet<GraphProperties>| *v),
         );
         Property::with_default("graphProperties", EnumSet::none_of())
     });

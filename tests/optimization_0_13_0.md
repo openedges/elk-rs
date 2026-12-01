@@ -218,3 +218,17 @@ Apple M1용 NAPI와 Web·Node CJS WASM에서 각각 Java 기준 550/550개가 �
     - `TREX`: `8.987 → 4.250 ms` (**-52.71%**, 3/3)
     - `Controller.json` (기존 병렬 모델): `5.592 → 2.483 ms` (**-55.60%**)
 - **검증**: `cargo build --workspace` / `cargo clippy --workspace --all-targets -- -D warnings` / `wasm32-unknown-unknown` 경고 0건; `cargo test --workspace` **1,207 passed / 0 failed / 2 ignored** (단위 테스트 2건 추가); Model parity **1,989/1,989** (`drift=0`, `skipped=9`, `errors=0`, `total_diffs=0`); Strict phase-step trace **1,997 정상(`byte_certified=1,996` + `directly_compared=1`) + 1 예상 예외, 196,407단계 일치** (`failed_models=0`); 전체 1,998모델 릴리스 `memory_allocations` 잔존 0B·0건(93.54s); 2라운드 독립 코드리뷰(`pro`) CLEAN.
+
+## Track B Phase 6: `MapPropertyHolder` 소형 인라인·언박싱 및 `EnumSet` 비트셋 전환 (`0.13.0`, 2026-12-02)
+
+- **버전 승격**: `scripts/bump_version.py 0.13.0`으로 워크스페이스·npm 전체를 `0.13.0`으로 일괄 승격(`--check = 0.13.0`). 공개 JSON API · `elk-layout` facade · `@openedges/elk-layout` npm API 100% 호환 유지.
+- **측정 환경**: Mac mini `Macmini9,1`, Apple M1 (4P+4E), RAM 8 GB, macOS 27.2 (`26B123`), Rust 1.97.1 (`release`, `--features mimalloc-alloc`), 실제 모델 1,447개(3라운드 교대 A/B) 및 26 합성 시나리오(5라운드 교대 A/B). Phase 5(`faa78830`) 대비 측정.
+- **주요 변경**:
+  - **경량 `PropertyId` (16B on 64-bit / 8B on `wasm32`, `org.eclipse.elk.graph/properties/mod.rs`)**: `NonNull<u8>` + MSB 소유 태그 `len_and_tag`로 정적 `&'static str` 키를 0-할당 복사하고, 길이 우선 → 포인터 동등성 우선 `fast_eq_str`로 1~2사이클 비교를 구현했다.
+  - **`PropertyValue` 언박싱 + 16B `UnsafeCell` 인라인 저장소**: 빈출 원시 타입(`Bool`, `Int`, `Usize`, `Float`)을 vtable·`Drop`·`Arc` 없이 직접 저장하고, `!needs_drop` 16B/8B 정렬 타입(모든 ELK 열거형, `EnumSet<T>`, `KVector`)은 무소멸 `InlineCopyValue`, `needs_drop` 16B/8B 정렬 타입(`Origin`, `Arc<Mutex<...>>`, `wasm32` `String`/`Vec`)은 `InlineValue`(`UnsafeCell<[MaybeUninit<u8>; 16]>`로 `!Freeze` 내부 가변성 건전성 보장)에 인라인 저장해 `Arc::new` 할당을 제거했다.
+  - **`MapPropertyHolder` 4단계 컨테이너 (`Empty` / `One` / `Small(Vec, <= 8)` / `Map(Box<FxHashMap>)`)**: 0~1개 속성 요소의 힙 할당을 완전 제거하고 2~8개 속성은 캐시 친화적 선형 탐색으로 처리하며, `get_all_properties()` 대신 무할당 `iter()` / `get_value()` / `set_property_value()` / `set_property_any_id()` API로 워크스페이스 7개 호출부를 전환했다.
+  - **`EnumSet<T>` `u64` 비트셋 전환 (`org.eclipse.elk.core/util/mod.rs` 및 핫 열거형 9종)**: 기존 `BTreeSet<T>` 힙 할당을 8B `Copy` `u64` 비트마스크 + `cttz`/`blsr` `O(popcount)` 이터레이터로 교체하고(`Ord` 순회 순서 100% 보존, `assert!(idx < 64 && idx < variants.len())`), 핫 열거형 9종에 O(1) `variant_index` 오버라이드를 추가했다.
+- **교대 A/B 결과 (`faa78830` → Phase 6)**:
+  - **실제 모델 1,447개 (3라운드 교대, `rust_api`)**: 총합 `1,477.088 → 1,431.196 ms` (**-3.11%**, **1.032×**, **`1,121/1,447` 개선**) (`InverseKinematics.json` -12.63%, `EPlusSimulation` -14.20%, `Trilateration` -13.54%, `CoSimulation` -13.58%, `OptimizationAdvisor` -16.16%).
+  - **26 합성 시나리오 (5라운드 교대, `rust_native`)**: `mrtree_medium` **-10.71%**, `mrtree_large` **-10.72%**, `mrtree_xlarge` **-10.11%** (`1.089 ms`), `stress_large` **-5.60%**, `layered_small` **-3.58%**, `hierarchy_nested` **-3.04%**, `crossmin_layer_sweep` **-2.13%**, `force_large` **-1.99%**, `layered_large` **-1.31%** (5/5 승), `force_xlarge` **-1.23%**.
+- **검증**: `cargo build --workspace` / `cargo clippy --workspace --all-targets -- -D warnings` / WASM(기본·`+simd128`) 경고 0건; `cargo test --workspace` **1,214 passed / 0 failed / 2 ignored** (단위 테스트 7건 추가); Model parity **1,989/1,989** (`drift=0`, `skipped=9`, `errors=0`, `total_diffs=0`); Strict phase-step trace **1,997 정상(`byte_certified=1,996` + `directly_compared=1`) + 1 예상 예외, 196,407단계 일치** (`failed_models=0`); 전체 1,998모델 릴리스 `memory_allocations` 잔존 0B·0건(86.14s); 독립 코드리뷰(`pro`) 3회전 CLEAN.
