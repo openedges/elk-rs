@@ -11,20 +11,19 @@ use crate::org::eclipse::elk::alg::layered::options::LayeredOptions;
 /// Container for spacing values configured in core or layered options.
 #[derive(Clone)]
 pub struct Spacings {
-    node_type_spacing_options_horizontal: Vec<Vec<Option<&'static Property<f64>>>>,
-    node_type_spacing_options_vertical: Vec<Vec<Option<&'static Property<f64>>>>,
-    graph_property_values: FxHashMap<usize, f64>,
+    node_type_spacing_options_horizontal: [[Option<&'static Property<f64>>; NodeType::COUNT]; NodeType::COUNT],
+    node_type_spacing_options_vertical: [[Option<&'static Property<f64>>; NodeType::COUNT]; NodeType::COUNT],
+    horizontal_values: [[Option<f64>; NodeType::COUNT]; NodeType::COUNT],
+    vertical_values: [[Option<f64>; NodeType::COUNT]; NodeType::COUNT],
 }
 
 impl Spacings {
     pub fn new(graph: &LGraphRef) -> Self {
         let mut spacings = Spacings {
-            node_type_spacing_options_horizontal: vec![
-                vec![None; NodeType::COUNT];
-                NodeType::COUNT
-            ],
-            node_type_spacing_options_vertical: vec![vec![None; NodeType::COUNT]; NodeType::COUNT],
-            graph_property_values: FxHashMap::default(),
+            node_type_spacing_options_horizontal: [[None; NodeType::COUNT]; NodeType::COUNT],
+            node_type_spacing_options_vertical: [[None; NodeType::COUNT]; NodeType::COUNT],
+            horizontal_values: [[None; NodeType::COUNT]; NodeType::COUNT],
+            vertical_values: [[None; NodeType::COUNT]; NodeType::COUNT],
         };
         spacings.precalculate_node_type_spacings();
         spacings.cache_graph_values(graph);
@@ -183,117 +182,158 @@ impl Spacings {
     }
 
     pub fn get_horizontal_spacing(&self, n1: &LNodeRef, n2: &LNodeRef) -> f64 {
-        self.get_local_spacing(n1, n2, &self.node_type_spacing_options_horizontal)
+        self.get_local_spacing(
+            n1,
+            n2,
+            &self.node_type_spacing_options_horizontal,
+            &self.horizontal_values,
+        )
     }
 
     pub fn get_vertical_spacing(&self, n1: &LNodeRef, n2: &LNodeRef) -> f64 {
-        self.get_local_spacing(n1, n2, &self.node_type_spacing_options_vertical)
+        self.get_local_spacing(
+            n1,
+            n2,
+            &self.node_type_spacing_options_vertical,
+            &self.vertical_values,
+        )
     }
 
+    #[inline]
     pub fn get_horizontal_spacing_for_types(&self, nt1: NodeType, nt2: NodeType) -> f64 {
-        self.get_local_spacing_for_types(nt1, nt2, &self.node_type_spacing_options_horizontal)
+        self.horizontal_values[nt1.ordinal()][nt2.ordinal()]
+            .unwrap_or_else(|| panic_any(UnspecifiedSpacingException::new(None)))
     }
 
+    #[inline]
     pub fn get_vertical_spacing_for_types(&self, nt1: NodeType, nt2: NodeType) -> f64 {
-        self.get_local_spacing_for_types(nt1, nt2, &self.node_type_spacing_options_vertical)
+        self.vertical_values[nt1.ordinal()][nt2.ordinal()]
+            .unwrap_or_else(|| panic_any(UnspecifiedSpacingException::new(None)))
+    }
+
+    #[inline]
+    pub(crate) fn get_vertical_spacing_fast(
+        &self,
+        t1: NodeType,
+        has_ind1: bool,
+        n1: &LNodeRef,
+        t2: NodeType,
+        has_ind2: bool,
+        n2: &LNodeRef,
+    ) -> f64 {
+        let i1 = t1.ordinal();
+        let i2 = t2.ordinal();
+        if !has_ind1 && !has_ind2 {
+            return self.vertical_values[i1][i2]
+                .unwrap_or_else(|| panic_any(UnspecifiedSpacingException::new(None)));
+        }
+        let layout_option = self.node_type_spacing_options_vertical[i1][i2]
+            .unwrap_or_else(|| panic_any(UnspecifiedSpacingException::new(None)));
+        let base = self.vertical_values[i1][i2]
+            .unwrap_or_else(|| panic_any(UnspecifiedSpacingException::new(None)));
+        let s1 = if has_ind1 {
+            self.get_individual_only_f64(n1, layout_option).unwrap_or(base)
+        } else {
+            base
+        };
+        let s2 = if has_ind2 {
+            self.get_individual_only_f64(n2, layout_option).unwrap_or(base)
+        } else {
+            base
+        };
+        s1.max(s2)
     }
 
     fn get_local_spacing(
         &self,
         n1: &LNodeRef,
         n2: &LNodeRef,
-        mapping: &[Vec<Option<&'static Property<f64>>>],
+        mapping: &[[Option<&'static Property<f64>>; NodeType::COUNT]; NodeType::COUNT],
+        cached: &[[Option<f64>; NodeType::COUNT]; NodeType::COUNT],
     ) -> f64 {
-        let t1 = n1
-            .lock().node_type();
-        let t2 = n2
-            .lock().node_type();
-        let layout_option = mapping[t1.ordinal()][t2.ordinal()]
+        let (t1, has_ind1) = {
+            let mut g = n1.lock();
+            let t = g.node_type();
+            let hi = g
+                .shape()
+                .graph_element()
+                .properties()
+                .has_property(CoreOptions::SPACING_INDIVIDUAL);
+            (t, hi)
+        };
+        let (t2, has_ind2) = {
+            let mut g = n2.lock();
+            let t = g.node_type();
+            let hi = g
+                .shape()
+                .graph_element()
+                .properties()
+                .has_property(CoreOptions::SPACING_INDIVIDUAL);
+            (t, hi)
+        };
+        let i1 = t1.ordinal();
+        let i2 = t2.ordinal();
+        let base = cached[i1][i2]
             .unwrap_or_else(|| panic_any(UnspecifiedSpacingException::new(None)));
-        let s1 = self.get_individual_or_default_f64(n1, layout_option);
-        let s2 = self.get_individual_or_default_f64(n2, layout_option);
+        if !has_ind1 && !has_ind2 {
+            return base;
+        }
+        let layout_option = mapping[i1][i2]
+            .unwrap_or_else(|| panic_any(UnspecifiedSpacingException::new(None)));
+        let s1 = if has_ind1 {
+            self.get_individual_only_f64(n1, layout_option).unwrap_or(base)
+        } else {
+            base
+        };
+        let s2 = if has_ind2 {
+            self.get_individual_only_f64(n2, layout_option).unwrap_or(base)
+        } else {
+            base
+        };
         s1.max(s2)
-    }
-
-    fn get_local_spacing_for_types(
-        &self,
-        nt1: NodeType,
-        nt2: NodeType,
-        mapping: &[Vec<Option<&'static Property<f64>>>],
-    ) -> f64 {
-        let layout_option = mapping[nt1.ordinal()][nt2.ordinal()]
-            .unwrap_or_else(|| panic_any(UnspecifiedSpacingException::new(None)));
-        self.graph_spacing_value(layout_option)
     }
 
     fn cache_graph_values(&mut self, graph: &LGraphRef) {
         let mut values: FxHashMap<usize, f64> = FxHashMap::default();
         let graph_guard = graph.lock();
 
-        let mut cache = |property: &'static Property<f64>| {
+        let mut resolve = |property: &'static Property<f64>| -> f64 {
             let key = property as *const Property<f64> as usize;
-            if values.contains_key(&key) {
-                return;
+            if let Some(&v) = values.get(&key) {
+                return v;
             }
             let value = graph_guard
                 .get_property(property)
                 .or_else(|| property.get_default())
                 .unwrap_or_else(|| panic_any(UnspecifiedSpacingException::new(None)));
             values.insert(key, value);
+            value
         };
 
-        for row in &self.node_type_spacing_options_vertical {
-            for property in row.iter().flatten() {
-                cache(property);
-            }
-        }
-        for row in &self.node_type_spacing_options_horizontal {
-            for property in row.iter().flatten() {
-                cache(property);
-            }
-        }
-
-        self.graph_property_values = values;
-    }
-
-    fn graph_spacing_value(&self, property: &'static Property<f64>) -> f64 {
-        let key = property as *const Property<f64> as usize;
-        if let Some(value) = self.graph_property_values.get(&key) {
-            return *value;
-        }
-        property
-            .get_default()
-            .unwrap_or_else(|| panic_any(UnspecifiedSpacingException::new(None)))
-    }
-
-    fn get_individual_or_default_f64(
-        &self,
-        node: &LNodeRef,
-        property: &'static Property<f64>,
-    ) -> f64 {
-        let mut value = None;
-        {
-            let mut node_guard = node.lock();
-            let has_individual = node_guard
-                .shape()
-                .graph_element()
-                .properties()
-                .has_property(CoreOptions::SPACING_INDIVIDUAL);
-            if has_individual {
-                if let Some(mut individual) =
-                    node_guard.get_property(CoreOptions::SPACING_INDIVIDUAL)
-                {
-                    let has_prop = individual.properties().has_property(property);
-                    if has_prop {
-                        value = individual.properties_mut().get_property(property);
-                    }
+        for i in 0..NodeType::COUNT {
+            for j in 0..NodeType::COUNT {
+                if let Some(property) = self.node_type_spacing_options_vertical[i][j] {
+                    self.vertical_values[i][j] = Some(resolve(property));
+                }
+                if let Some(property) = self.node_type_spacing_options_horizontal[i][j] {
+                    self.horizontal_values[i][j] = Some(resolve(property));
                 }
             }
         }
-        if let Some(value) = value {
-            return value;
+    }
+
+    fn get_individual_only_f64(
+        &self,
+        node: &LNodeRef,
+        property: &'static Property<f64>,
+    ) -> Option<f64> {
+        let node_guard = node.lock();
+        if let Some(mut individual) = node_guard.get_property(CoreOptions::SPACING_INDIVIDUAL) {
+            if individual.properties().has_property(property) {
+                return individual.properties_mut().get_property(property);
+            }
         }
-        self.graph_spacing_value(property)
+        None
     }
 
     pub fn get_individual_or_default<T: Clone + Send + Sync + 'static>(

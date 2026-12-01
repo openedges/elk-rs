@@ -124,9 +124,33 @@ fn check_layout_allocations_expect(graph: &str, iterations: usize, expect_ok: bo
     }
 }
 
+/// Pre-warm `parking_lot_core`'s one-time process-wide contention hashtable (1056 B / 2 allocs
+/// on 128B-cache-line targets) so the first multi-worker contention during `independent_hierarchy`
+/// layouts cannot land inside a measured allocation window and trigger a false positive.
+fn warm_parking_lot_hashtable() {
+    use org_eclipse_elk_graph::org::eclipse::elk::graph::util::elk_mutex::Mutex;
+    use std::sync::{Arc, Barrier};
+
+    let lock = Arc::new(Mutex::new(()));
+    let barrier = Arc::new(Barrier::new(2));
+    let guard = lock.lock();
+    let lock_bg = Arc::clone(&lock);
+    let barrier_bg = Arc::clone(&barrier);
+    let handle = std::thread::spawn(move || {
+        barrier_bg.wait();
+        let _g = lock_bg.lock();
+    });
+    barrier.wait();
+    // Give the helper thread a brief moment to park on `lock`, forcing hashtable init.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    drop(guard);
+    handle.join().unwrap();
+}
+
 #[test]
 fn repeated_layouts_release_all_request_allocations() {
     layout_api::ensure_initialized();
+    warm_parking_lot_hashtable();
     check_structured_graphs();
     // Optional full-corpus regression using Java-exported model inputs.
     // Kept in the same test so measurements never overlap another test.

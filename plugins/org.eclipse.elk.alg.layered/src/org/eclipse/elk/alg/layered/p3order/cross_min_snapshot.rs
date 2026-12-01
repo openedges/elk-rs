@@ -58,6 +58,8 @@ pub struct CrossMinSnapshot {
     node_west_range: Vec<(u32, u32)>,
     /// Whether any call to `write_live_node_ports` broke a node's recorded East/West side ranges
     live_ports_side_dirty: AtomicBool,
+    /// Whether any public `write_live_node_ports` call externally mutated `live_port_ids`
+    live_ports_externally_written: AtomicBool,
     /// Flat node index of `IN_LAYER_LAYOUT_UNIT` per node (`u32::MAX` if none; populated iff `has_any_north_south`)
     node_in_layer_layout_unit: Vec<u32>,
     /// Flat node index of `PORT_DUMMY` per port (`u32::MAX` if none; populated iff `has_any_north_south`)
@@ -72,6 +74,8 @@ pub struct CrossMinSnapshot {
     hyperedges_self_contained: bool,
     /// Whether every node in this snapshot has ports sorted by `PortSide`
     all_nodes_sorted_by_side: bool,
+    /// Whether every node in this snapshot satisfies `node_is_pure_ew_io`
+    all_nodes_pure_ew_io: bool,
     /// Whether any node in the snapshot has a nested graph
     has_any_nested_graph: bool,
     /// Whether any node in the snapshot is a NorthSouthPort dummy
@@ -476,6 +480,7 @@ impl CrossMinSnapshot {
         let mut node_east_range = Vec::with_capacity(num_nodes);
         let mut node_west_range = Vec::with_capacity(num_nodes);
         let mut all_nodes_sorted_by_side = true;
+        let mut all_nodes_pure_ew_io = true;
         for ni in 0..num_nodes {
             let start = node_port_offset[ni] as usize;
             let end = node_port_offset[ni + 1] as usize;
@@ -538,6 +543,9 @@ impl CrossMinSnapshot {
             node_input_port_count.push(in_cnt);
             node_output_port_count.push(out_cnt);
             node_north_input_port_count.push(north_in_cnt);
+            if !pure_ew_io {
+                all_nodes_pure_ew_io = false;
+            }
             node_is_pure_ew_io.push(pure_ew_io);
             node_east_range.push(if east_s < east_e { (east_s, east_e) } else { (0, 0) });
             node_west_range.push(if west_s < west_e { (west_s, west_e) } else { (0, 0) });
@@ -642,12 +650,14 @@ impl CrossMinSnapshot {
             node_east_range,
             node_west_range,
             live_ports_side_dirty: AtomicBool::new(false),
+            live_ports_externally_written: AtomicBool::new(false),
             node_in_layer_layout_unit,
             port_dummy_node,
             port_origin_port,
             ns_metadata_complete,
             hyperedges_self_contained,
             all_nodes_sorted_by_side,
+            all_nodes_pure_ew_io,
             has_any_nested_graph,
             has_any_north_south,
             has_any_hyperedges,
@@ -773,11 +783,19 @@ impl CrossMinSnapshot {
     /// Write updated port order for `flat_node` into `live_port_ids`.
     #[inline]
     pub fn write_live_node_ports(&self, flat_node: u32, pids: &[u32]) {
+        self.live_ports_externally_written
+            .store(true, Ordering::Relaxed);
+        self.write_live_node_ports_unchecked(flat_node, pids);
+    }
+
+    /// Internal write from the port distributor after full-node sorting (does not mark external write).
+    #[inline]
+    pub(crate) fn write_live_node_ports_unchecked(&self, flat_node: u32, pids: &[u32]) {
         let ni = flat_node as usize;
         let base = self.node_port_offset[ni] as usize;
         let end = self.node_port_offset[ni + 1] as usize;
         let slots = &self.live_port_ids[base..end];
-        debug_assert_eq!(slots.len(), pids.len());
+        assert_eq!(slots.len(), pids.len());
         if !self.live_ports_side_dirty.load(Ordering::Relaxed)
             && self.node_ports_sorted_by_side[ni]
         {
@@ -815,6 +833,12 @@ impl CrossMinSnapshot {
     #[inline]
     pub fn live_ports_side_dirty(&self) -> bool {
         self.live_ports_side_dirty.load(Ordering::Relaxed)
+    }
+
+    /// Whether any public `write_live_node_ports` call externally mutated `live_port_ids`.
+    #[inline]
+    pub fn live_ports_externally_written(&self) -> bool {
+        self.live_ports_externally_written.load(Ordering::Relaxed)
     }
 
     /// Whether P3 sweeps update `live_port_ids` directly without mutating `LNode.ports()`.
@@ -928,6 +952,23 @@ impl CrossMinSnapshot {
     #[inline]
     pub fn all_nodes_sorted_by_side(&self) -> bool {
         self.all_nodes_sorted_by_side
+    }
+
+    /// Whether every node in this snapshot satisfies `node_is_pure_ew_io`.
+    #[inline]
+    pub fn all_nodes_pure_ew_io(&self) -> bool {
+        self.all_nodes_pure_ew_io
+    }
+
+    /// Contiguous live East or West ports slice for `flat_node` (valid when `node_ports_sorted_by_side`).
+    #[inline]
+    pub fn live_node_side_ports(&self, flat_node: u32, side: PortSide) -> &[AtomicU32] {
+        let (s, e) = match side {
+            PortSide::East => self.node_east_range[flat_node as usize],
+            PortSide::West => self.node_west_range[flat_node as usize],
+            _ => (0, 0),
+        };
+        &self.live_port_ids[s as usize..e as usize]
     }
 
     /// Contiguous live East ports slice for `flat_node` (valid when `node_ports_sorted_by_side`).

@@ -1013,10 +1013,14 @@ impl SplineEdgeRouter {
                     edge_guard.target(),
                 )
             };
+            let source_port_owner = source_port.as_ref().and_then(|port| port.lock().node());
+            let target_port_owner = target_port.as_ref().and_then(|port| port.lock().node());
             {
                 let mut segment_guard = segment.lock();
                 segment_guard.source_port = source_port.clone();
                 segment_guard.target_port = target_port.clone();
+                segment_guard.source_port_owner = source_port_owner;
+                segment_guard.target_port_owner = target_port_owner;
             }
             segment_chain.push(segment);
             let next = self.successing_edge.get(&edge_key(&current)).cloned();

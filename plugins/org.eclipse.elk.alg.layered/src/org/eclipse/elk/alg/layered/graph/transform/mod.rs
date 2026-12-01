@@ -6,4 +6,4 @@ pub mod l_graph_adapters;
 
 pub use elk_graph_transformer::{ElkGraphTransformer, OriginStore};
 pub use i_graph_transformer::IGraphTransformer;
-pub use l_graph_adapters::{LGraphAdapter, LGraphAdapters};
+pub use l_graph_adapters::{LGraphAdapter, LGraphAdapters, LNodeAdapter};

@@ -5,6 +5,21 @@
 
 ## 0.13.0 성능 최적화 (2026-12-01)
 
+### Track B Phase 8. `LGraph` 네이티브 Zero-Copy 아레나 및 Layered 파이프라인 전환 (`0.13.0`, 2026-12-02)
+
+- **Layered 파이프라인 네이티브 평탄 아레나·무잠금 핫패스 전환**:
+  - `org.eclipse.elk.graph/elk_mutex.rs`: 단일 스레드 `wasm32`(`not(target_feature = "atomics")`)에서 `Mutex`를 무잠금 `RefCell` 백엔드로 전환(`.wasm` 5.76 MB). `LPort`/`LEdge` 소유 노드 포인터 캐시로 `LEdge::is_self_loop()` 2명령 고속 거부 + `Weak::upgrade` ABA 안전 검증.
+  - `org.eclipse.elk.alg.common/flat_network_simplex.rs` · `network_simplex_layerer.rs` · `greedy_cycle_breaker.rs`: `Arc<Mutex<NNode>>`/`NEdge`를 완전 제거한 평탄 SoA `FlatNetworkSimplex`(120그래프 비트 일치 테스트) 및 단일 패스 CSR `NetworkSimplexLayerer`/`GreedyCycleBreaker`.
+  - `spacings.rs` · `p4nodes/bk/*`: `Spacings` 인라인 `8×8` 배열·무잠금 `get_vertical_spacing_fast`, Brandes & Koepf(`NeighborhoodInformation`·`BKAlignedLayout`·`BKAligner`·`BKCompactor`·`ThresholdStrategy`·`BKNodePlacer`) 네이티브 평탄 SoA 아레나(`ArenaSync::from_lgraph_geometry_only` 및 `HashSet`/`BTreeMap` 제거).
+  - `label_and_node_size_processor.rs`: 단순 E/W 무레이블 포트 노드 직접 `LGraph` fast path(`process_nodes_fast_path`, 정렬 5종×오버행×높이 단위 테스트, 복합/`COMPOUND_NODE`/Phase 3 가드 보존).
+  - `p3order/*` · `p5edges/orthogonal/*`: `RECIP_PLUS_ONE` LUT·`all_nodes_pure_ew_io` 호이스팅·단일 사이드 융합 지연 분배·1-indexed Fenwick Tree(BIT) 교차 계수·`barycenter_heuristic` 정렬 단축; P5 12B `SegmentDep`·32B `CycleNode`·`const TRACK_CRIT: bool` 통합 및 64B `ActiveSeg` 분기 제거·버퍼 재사용.
+  - 스플라인 잠재 결함 해소: `SplineSegment::{source_port_owner, target_port_owner}`로 `LabelDummyRemover` 이후 detached dummy port의 Java GC 수명 일치 복원, `FinalSplineBendpointsCalculator`의 `SPLINE_SURVIVING_EDGE` 자기순환 해제, `ElkLayered` 취소/언와인드용 무비용 `SplineCleanupGuard`, `memory_allocations.rs`의 `warm_parking_lot_hashtable()` 추가.
+- Mac mini `Macmini9,1` (Apple M1, 8 GB RAM, macOS 27.2, Rust 1.97.1, `mimalloc-alloc`, Node `v24.22.1`) 교대 A/B (`38873c49` → Phase 8):
+  - 실제 모델 1,447개 (`rust_api`, 3라운드): 총합 **`1,255.353 → 1,105.352 ms` (-11.95%, 1.136×, `1,445/1,447` 개선)** (`InverseKinematics` -16.35%, `EPlusSimulation` -16.97%, `ActiveRearSteeringCT` -19.76%, `Trilateration` -12.26%).
+  - 26 합성 (`rust_native` 5라운드): 평균 **`6.517 → 5.904 ms` (-9.41%, 1.10×; `layered_xlarge` `67.643 → 59.303 ms` -12.33% 5/5, `routing_polyline` -38.70%, `routing_orthogonal` -35.58%, `crossmin_none` -43.11%, `hierarchy_nested` -36.44%)**; `rust_api` 평균 **`6.591 → 6.021 ms` (-8.65%, 25/26 개선, +5% 초과 0건)**.
+  - JS 7라운드 모드별 교대 (Phase 7 → Phase 8, 26 합성): `elk_napi` **`6.351 → 5.918 ms` (-6.82%)**, `elk_wasm` **`8.887 → 8.290 ms` (-6.72%, 전 11개 Layered 7/7 승, `layered_xlarge` `88.21 → 77.69 ms` -11.93%)**, `raw_napi` **`6.218 → 5.803 ms` (-6.68%)**, `raw_wasm` **`8.295 → 7.673 ms` (-7.50%, `layered_xlarge` -11.30%, `routing_orthogonal` -33.44%)**.
+- 검증: build/Clippy(`-D warnings`)/WASM(기본·`+simd128`) 경고 0건, `cargo test --workspace` **1,222 passed / 0 failed / 2 ignored** (+6 테스트), Model parity **1,989/1,989** (`drift=0`, `skipped=9`, `errors=0`), Strict phase-step trace **1,997 정상(`byte_certified=1,996` + `directly_compared=1`) + 1 예상 예외 · 196,407단계 일치** (`failed_models=0`), 전체 1,998모델 릴리스 `memory_allocations` 잔존 **0B·0건**(183.17s), Vitest **70/70** (WASM 정상 상태 60회 메모리 증분 0B), 3-way JS parity(`--require-java`) **NAPI · Web WASM · Node CJS WASM 각 550/550 Java 일치 (`PASS 547 + ELKJS_DRIFT 3`, failures 0)**, 2라운드 독립 코드리뷰(`pro`) CLEAN.
+
 ### Track B Phase 7. `layout_json` Zero-DOM 스트리밍 임포터·직렬화 (`0.13.0`, 2026-12-02)
 
 - **100% Safe Zero-DOM RFC 8259 스트리밍 임포터·직렬화기 (`org.eclipse.elk.graph.json/stream_json.rs`, `layout_api.rs`, `json_importer.rs`)**: `layout_json`/`layout_json_into` 경로에서 `serde_json::Value` DOM 할당을 제거하고 플랫 풀(`StreamGraph<'a>`, zero-copy `Cow<'a, str>`) 단일 패스 파싱, 2패스 DFS 전위 순회 간선 부착, 정렬 키 + 스칼라 캐시 `StreamOptionSetter`, `RetrySequentially` 직렬 재실행, 그리고 `json_importer.rs` 직렬화 헬퍼 재사용을 통한 직접 사전순 JSON 스트리밍 출력을 구현했다. 미지원 필드·사전 작성 섹션·좌표 모드 오버라이드·uncontained 루트 셀프루프·passthrough 압축 등은 `FallbackToDom`으로 무손실 폴백한다.

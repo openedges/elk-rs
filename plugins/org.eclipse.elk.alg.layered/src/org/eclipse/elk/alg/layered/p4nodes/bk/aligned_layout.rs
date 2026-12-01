@@ -1,16 +1,10 @@
 use std::fmt;
-use std::sync::Arc;
 
 use org_eclipse_elk_core::org::eclipse::elk::core::util::elk_trace::ElkTrace;
 
-use crate::org::eclipse::elk::alg::layered::graph::{ArenaSync, LNodeRef, LPortRef, LayerRef};
 use crate::org::eclipse::elk::alg::layered::options::Spacings;
 
 use super::neighborhood_information::NeighborhoodInformation;
-use super::util::{
-    node_id, node_margin_bottom_a, node_margin_top_a, node_size_y_a, port_node_id_a,
-    port_offset_y_a,
-};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VDirection {
@@ -36,22 +30,16 @@ pub struct BKAlignedLayout {
     pub(crate) hdir: Option<HDirection>,
     pub(crate) su: Vec<bool>,
     pub(crate) od: Vec<bool>,
-    pub(crate) layers: Vec<LayerRef>,
-    pub(crate) nodes_by_id: Vec<LNodeRef>,
     pub(crate) spacings: Spacings,
-    pub(crate) sync: Arc<ArenaSync>,
 }
 
 impl BKAlignedLayout {
     pub fn new(
-        layers: Vec<LayerRef>,
-        nodes_by_id: Vec<LNodeRef>,
+        node_count: usize,
         spacings: Spacings,
         vdir: Option<VDirection>,
         hdir: Option<HDirection>,
-        sync: Arc<ArenaSync>,
     ) -> Self {
-        let node_count = nodes_by_id.len();
         let mut root = Vec::with_capacity(node_count);
         let mut align = Vec::with_capacity(node_count);
         let mut sink = Vec::with_capacity(node_count);
@@ -73,10 +61,7 @@ impl BKAlignedLayout {
             hdir,
             su: vec![false; node_count],
             od: vec![true; node_count],
-            layers,
-            nodes_by_id,
             spacings,
-            sync,
         }
     }
 
@@ -90,38 +75,35 @@ impl BKAlignedLayout {
         self.y.clear();
         self.su.clear();
         self.od.clear();
-        self.layers.clear();
-        self.nodes_by_id.clear();
     }
 
     pub fn layout_size(&self) -> f64 {
         let mut min = f64::INFINITY;
         let mut max = f64::NEG_INFINITY;
 
-        for layer in &self.layers {
-            let nodes = layer
-                .lock().nodes().clone();
-            for node in nodes {
-                let node_id = node_id(&node);
-                let y_min = self.y[node_id].unwrap_or(0.0);
-                let root_id = self.root[node_id];
-                let y_max = y_min + self.block_size[root_id];
-                min = min.min(y_min);
-                max = max.max(y_max);
-            }
+        for node_id in 0..self.y.len() {
+            let y_min = self.y[node_id].unwrap_or(0.0);
+            let root_id = self.root[node_id];
+            let y_max = y_min + self.block_size[root_id];
+            min = min.min(y_min);
+            max = max.max(y_max);
         }
 
         max - min
     }
 
-    pub fn calculate_delta(&self, src: &LPortRef, tgt: &LPortRef) -> f64 {
-        let src_node_id = port_node_id_a(&self.sync, src);
-        let tgt_node_id = port_node_id_a(&self.sync, tgt);
-
+    #[inline]
+    pub fn calculate_delta_flat(
+        &self,
+        src_node_id: usize,
+        src_port_offset_y: f64,
+        tgt_node_id: usize,
+        tgt_port_offset_y: f64,
+    ) -> f64 {
         let src_pos =
-            self.y[src_node_id].unwrap_or(0.0) + self.inner_shift[src_node_id] + port_offset_y_a(&self.sync, src);
+            self.y[src_node_id].unwrap_or(0.0) + self.inner_shift[src_node_id] + src_port_offset_y;
         let tgt_pos =
-            self.y[tgt_node_id].unwrap_or(0.0) + self.inner_shift[tgt_node_id] + port_offset_y_a(&self.sync, tgt);
+            self.y[tgt_node_id].unwrap_or(0.0) + self.inner_shift[tgt_node_id] + tgt_port_offset_y;
         tgt_pos - src_pos
     }
 
@@ -161,12 +143,17 @@ impl BKAlignedLayout {
 
         loop {
             current = self.align[current];
-            let min_y_current = self.min_y(current);
-            if let Some(neighbor) = self.upper_neighbor(current, ni) {
-                let max_y_neighbor = self.max_y(node_id(&neighbor));
-                let spacing = self
-                    .spacings
-                    .get_vertical_spacing(&self.nodes_by_id[current], &neighbor);
+            let min_y_current = self.min_y(current, ni);
+            if let Some(neighbor_id) = ni.upper_neighbor(current) {
+                let max_y_neighbor = self.max_y(neighbor_id, ni);
+                let spacing = self.spacings.get_vertical_spacing_fast(
+                    ni.node_type[current],
+                    ni.node_has_individual_spacing[current],
+                    &ni.nodes_by_id[current],
+                    ni.node_type[neighbor_id],
+                    ni.node_has_individual_spacing[neighbor_id],
+                    &ni.nodes_by_id[neighbor_id],
+                );
                 available_space = available_space.min(min_y_current - (max_y_neighbor + spacing));
             }
             if current == root {
@@ -201,12 +188,17 @@ impl BKAlignedLayout {
 
         loop {
             current = self.align[current];
-            let max_y_current = self.max_y(current);
-            if let Some(neighbor) = self.lower_neighbor(current, ni) {
-                let min_y_neighbor = self.min_y(node_id(&neighbor));
-                let spacing = self
-                    .spacings
-                    .get_vertical_spacing(&self.nodes_by_id[current], &neighbor);
+            let max_y_current = self.max_y(current, ni);
+            if let Some(neighbor_id) = ni.lower_neighbor(current) {
+                let min_y_neighbor = self.min_y(neighbor_id, ni);
+                let spacing = self.spacings.get_vertical_spacing_fast(
+                    ni.node_type[current],
+                    ni.node_has_individual_spacing[current],
+                    &ni.nodes_by_id[current],
+                    ni.node_type[neighbor_id],
+                    ni.node_has_individual_spacing[neighbor_id],
+                    &ni.nodes_by_id[neighbor_id],
+                );
                 available_space = available_space.min(min_y_neighbor - (max_y_current + spacing));
             }
             if current == root {
@@ -227,42 +219,19 @@ impl BKAlignedLayout {
         available_space
     }
 
-    pub fn min_y(&self, node_id: usize) -> f64 {
+    #[inline]
+    pub fn min_y(&self, node_id: usize, ni: &NeighborhoodInformation) -> f64 {
         let root_id = self.root[node_id];
-        self.y[root_id].unwrap_or(0.0) + self.inner_shift[node_id]
-            - node_margin_top_a(&self.sync, &self.nodes_by_id[node_id])
+        self.y[root_id].unwrap_or(0.0) + self.inner_shift[node_id] - ni.node_margin_top[node_id]
     }
 
-    pub fn max_y(&self, node_id: usize) -> f64 {
+    #[inline]
+    pub fn max_y(&self, node_id: usize, ni: &NeighborhoodInformation) -> f64 {
         let root_id = self.root[node_id];
         self.y[root_id].unwrap_or(0.0)
             + self.inner_shift[node_id]
-            + node_size_y_a(&self.sync, &self.nodes_by_id[node_id])
-            + node_margin_bottom_a(&self.sync, &self.nodes_by_id[node_id])
-    }
-
-    fn upper_neighbor(&self, node_id: usize, ni: &NeighborhoodInformation) -> Option<LNodeRef> {
-        let node = self.nodes_by_id.get(node_id)?.clone();
-        let layer = node.lock().layer()?;
-        let layer_nodes = layer
-            .lock().nodes().clone();
-        let layer_index = *ni.node_index.get(node_id)?;
-        if layer_index > 0 {
-            return Some(layer_nodes[layer_index - 1].clone());
-        }
-        None
-    }
-
-    fn lower_neighbor(&self, node_id: usize, ni: &NeighborhoodInformation) -> Option<LNodeRef> {
-        let node = self.nodes_by_id.get(node_id)?.clone();
-        let layer = node.lock().layer()?;
-        let layer_nodes = layer
-            .lock().nodes().clone();
-        let layer_index = *ni.node_index.get(node_id)?;
-        if layer_index + 1 < layer_nodes.len() {
-            return Some(layer_nodes[layer_index + 1].clone());
-        }
-        None
+            + ni.node_size_y[node_id]
+            + ni.node_margin_bottom[node_id]
     }
 }
 

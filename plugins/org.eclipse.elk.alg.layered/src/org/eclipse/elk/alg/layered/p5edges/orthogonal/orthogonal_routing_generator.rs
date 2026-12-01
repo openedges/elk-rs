@@ -7,7 +7,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::util::{IElkProgressMonitor, R
 use org_eclipse_elk_core::org::eclipse::elk::core::util::elk_trace::ElkTrace;
 
 use crate::org::eclipse::elk::alg::layered::graph::{ArenaSync, LGraph, LNodeRef, LPortRef};
-use crate::org::eclipse::elk::alg::layered::options::{InternalProperties, PortType};
+use crate::org::eclipse::elk::alg::layered::options::InternalProperties;
 use crate::org::eclipse::elk::alg::layered::p5edges::orthogonal::direction::base_routing_direction_strategy::RoutingDirectionStrategy;
 use crate::org::eclipse::elk::alg::layered::p5edges::orthogonal::direction::routing_direction::RoutingDirection;
 use crate::org::eclipse::elk::alg::layered::p5edges::orthogonal::hyper_edge_cycle_detector::{
@@ -24,6 +24,7 @@ struct ActiveSeg {
     idx: u32,
     is_simple: bool,
     start: f64,
+    start_minus_max: f64,
     end: f64,
     out0: f64,
     in0: f64,
@@ -36,6 +37,8 @@ struct RoutingScratch {
     segments: Vec<HyperEdgeSegment>,
     visited_ports: FxHashSet<usize>,
     pending_ports: Vec<LPortRef>,
+    node_ports_buf: Vec<LPortRef>,
+    min_diff_buf: Vec<f64>,
     seg_start: Vec<f64>,
     seg_end: Vec<f64>,
     seg_active: Vec<bool>,
@@ -121,6 +124,7 @@ impl OrthogonalRoutingGenerator {
             &mut edge_segments,
             &mut scratch.visited_ports,
             &mut scratch.pending_ports,
+            &mut scratch.node_ports_buf,
             sync,
         );
         self.create_hyper_edge_segments(
@@ -129,6 +133,7 @@ impl OrthogonalRoutingGenerator {
             &mut edge_segments,
             &mut scratch.visited_ports,
             &mut scratch.pending_ports,
+            &mut scratch.node_ports_buf,
             sync,
         );
         self.trace_segments("initial", edge_segments.iter());
@@ -178,8 +183,8 @@ impl OrthogonalRoutingGenerator {
             scratch.in_offsets.push(scratch.in_coords.len());
         }
 
-        let min_incoming = Self::minimum_difference(&scratch.in_coords);
-        let min_outgoing = Self::minimum_difference(&scratch.out_coords);
+        let min_incoming = Self::minimum_difference(&scratch.in_coords, &mut scratch.min_diff_buf);
+        let min_outgoing = Self::minimum_difference(&scratch.out_coords, &mut scratch.min_diff_buf);
         self.critical_conflict_threshold =
             Self::CRITICAL_CONFLICT_THRESHOLD_FACTOR * min_incoming.min(min_outgoing);
 
@@ -226,22 +231,12 @@ impl OrthogonalRoutingGenerator {
             let pj = j as u32;
             if critical_conflicts_detected {
                 if conflicts1 == OrthogonalRoutingGenerator::CRITICAL_CONFLICTS_DETECTED {
-                    let dep = SegmentDep {
-                        source: pj,
-                        target: pi,
-                        weight: CRITICAL_DEPENDENCY_WEIGHT,
-                        is_critical: true,
-                    };
+                    let dep = SegmentDep::new(pj, pi, CRITICAL_DEPENDENCY_WEIGHT, true);
                     deps.push(dep);
                     crit_deps.push(dep);
                 }
                 if conflicts2 == OrthogonalRoutingGenerator::CRITICAL_CONFLICTS_DETECTED {
-                    let dep = SegmentDep {
-                        source: pi,
-                        target: pj,
-                        weight: CRITICAL_DEPENDENCY_WEIGHT,
-                        is_critical: true,
-                    };
+                    let dep = SegmentDep::new(pi, pj, CRITICAL_DEPENDENCY_WEIGHT, true);
                     deps.push(dep);
                     crit_deps.push(dep);
                 }
@@ -261,32 +256,12 @@ impl OrthogonalRoutingGenerator {
                 let dep_value2 = OrthogonalRoutingGenerator::CONFLICT_PENALTY * conflicts2
                     + OrthogonalRoutingGenerator::CROSSING_PENALTY * crossings2;
                 if dep_value1 < dep_value2 {
-                    deps.push(SegmentDep {
-                        source: pi,
-                        target: pj,
-                        weight: dep_value2 - dep_value1,
-                        is_critical: false,
-                    });
+                    deps.push(SegmentDep::new(pi, pj, dep_value2 - dep_value1, false));
                 } else if dep_value1 > dep_value2 {
-                    deps.push(SegmentDep {
-                        source: pj,
-                        target: pi,
-                        weight: dep_value1 - dep_value2,
-                        is_critical: false,
-                    });
+                    deps.push(SegmentDep::new(pj, pi, dep_value1 - dep_value2, false));
                 } else if dep_value1 > 0 && dep_value2 > 0 {
-                    deps.push(SegmentDep {
-                        source: pi,
-                        target: pj,
-                        weight: 0,
-                        is_critical: false,
-                    });
-                    deps.push(SegmentDep {
-                        source: pj,
-                        target: pi,
-                        weight: 0,
-                        is_critical: false,
-                    });
+                    deps.push(SegmentDep::new(pi, pj, 0, false));
+                    deps.push(SegmentDep::new(pj, pi, 0, false));
                 }
             }
         }
@@ -307,11 +282,13 @@ impl OrthogonalRoutingGenerator {
                 if !is_simple {
                     all_simple = false;
                 }
+                let start = scratch.seg_start[idx];
                 let in0 = if is_simple { scratch.in_coords[is] } else { 0.0 };
                 scratch.active_segs.push(ActiveSeg {
                     idx: idx as u32,
                     is_simple,
-                    start: scratch.seg_start[idx],
+                    start,
+                    start_minus_max: start - max_thresh,
                     end: scratch.seg_end[idx],
                     out0: if is_simple { scratch.out_coords[os] } else { 0.0 },
                     in0,
@@ -330,7 +307,7 @@ impl OrthogonalRoutingGenerator {
 
             if all_simple && crit_le_conf {
                 // Hoisted branch-minimized sweep-line for 1-in/1-out segments with crit_t <= conf_t.
-                // Precomputed `in_lo`/`in_hi` (`in0 +/- conf_t`) are bit-identical to inline arithmetic.
+                // Precomputed `start_minus_max`/`in_lo`/`in_hi` are bit-identical to inline arithmetic.
                 for pos_a in 0..active_len {
                     let a = active_segs[pos_a];
                     let sa = a.start;
@@ -341,7 +318,7 @@ impl OrthogonalRoutingGenerator {
                     let ia_hi = a.in_hi;
                     let pa = a.idx;
                     for &b in &active_segs[(pos_a + 1)..active_len] {
-                        if ea < b.start - max_thresh {
+                        if ea < b.start_minus_max {
                             break;
                         }
                         let sb = b.start;
@@ -350,47 +327,40 @@ impl OrthogonalRoutingGenerator {
                         let ib = b.in0;
                         let pb = b.idx;
 
-                        let ab_conf = oa > b.in_lo && oa < b.in_hi;
-                        let ba_conf = ob > ia_lo && ob < ia_hi;
-                        if !(ab_conf || ba_conf) {
-                            let cr_ab = i32::from(oa >= sb && oa <= eb)
-                                + i32::from(ib >= sa && ib <= ea);
-                            let cr_ba = i32::from(ob >= sa && ob <= ea)
-                                + i32::from(ia >= sb && ia <= eb);
+                        let ab_conf = (oa > b.in_lo) & (oa < b.in_hi);
+                        let ba_conf = (ob > ia_lo) & (ob < ia_hi);
+                        if !(ab_conf | ba_conf) {
+                            let cr_ab = i32::from((oa >= sb) & (oa <= eb))
+                                + i32::from((ib >= sa) & (ib <= ea));
+                            let cr_ba = i32::from((ob >= sa) & (ob <= ea))
+                                + i32::from((ia >= sb) & (ia <= eb));
+                            if (cr_ab | cr_ba) == 0 {
+                                continue;
+                            }
                             if cr_ab < cr_ba {
-                                deps.push(SegmentDep {
-                                    source: pa,
-                                    target: pb,
-                                    weight: Self::CROSSING_PENALTY * (cr_ba - cr_ab),
-                                    is_critical: false,
-                                });
+                                deps.push(SegmentDep::new(
+                                    pa,
+                                    pb,
+                                    Self::CROSSING_PENALTY * (cr_ba - cr_ab),
+                                    false,
+                                ));
                             } else if cr_ab > cr_ba {
-                                deps.push(SegmentDep {
-                                    source: pb,
-                                    target: pa,
-                                    weight: Self::CROSSING_PENALTY * (cr_ab - cr_ba),
-                                    is_critical: false,
-                                });
-                            } else if cr_ab > 0 {
+                                deps.push(SegmentDep::new(
+                                    pb,
+                                    pa,
+                                    Self::CROSSING_PENALTY * (cr_ab - cr_ba),
+                                    false,
+                                ));
+                            } else {
                                 let (pi, pj) = if pa < pb { (pa, pb) } else { (pb, pa) };
-                                deps.push(SegmentDep {
-                                    source: pi,
-                                    target: pj,
-                                    weight: 0,
-                                    is_critical: false,
-                                });
-                                deps.push(SegmentDep {
-                                    source: pj,
-                                    target: pi,
-                                    weight: 0,
-                                    is_critical: false,
-                                });
+                                deps.push(SegmentDep::new(pi, pj, 0, false));
+                                deps.push(SegmentDep::new(pj, pi, 0, false));
                             }
                             continue;
                         }
 
                         let c_ab = if ab_conf {
-                            if oa > ib - crit_t && oa < ib + crit_t {
+                            if (oa > ib - crit_t) & (oa < ib + crit_t) {
                                 Self::CRITICAL_CONFLICTS_DETECTED
                             } else {
                                 1
@@ -399,7 +369,7 @@ impl OrthogonalRoutingGenerator {
                             0
                         };
                         let c_ba = if ba_conf {
-                            if ob > ia - crit_t && ob < ia + crit_t {
+                            if (ob > ia - crit_t) & (ob < ia + crit_t) {
                                 Self::CRITICAL_CONFLICTS_DETECTED
                             } else {
                                 1
@@ -417,62 +387,34 @@ impl OrthogonalRoutingGenerator {
                                 (c_ba, c_ab, pb, pa)
                             };
                             if c1 == Self::CRITICAL_CONFLICTS_DETECTED {
-                                let dep = SegmentDep {
-                                    source: pj,
-                                    target: pi,
-                                    weight: CRITICAL_DEPENDENCY_WEIGHT,
-                                    is_critical: true,
-                                };
+                                let dep =
+                                    SegmentDep::new(pj, pi, CRITICAL_DEPENDENCY_WEIGHT, true);
                                 deps.push(dep);
                                 crit_deps.push(dep);
                             }
                             if c2 == Self::CRITICAL_CONFLICTS_DETECTED {
-                                let dep = SegmentDep {
-                                    source: pi,
-                                    target: pj,
-                                    weight: CRITICAL_DEPENDENCY_WEIGHT,
-                                    is_critical: true,
-                                };
+                                let dep =
+                                    SegmentDep::new(pi, pj, CRITICAL_DEPENDENCY_WEIGHT, true);
                                 deps.push(dep);
                                 crit_deps.push(dep);
                             }
                         } else {
-                            let cr_ab = i32::from(oa >= sb && oa <= eb)
-                                + i32::from(ib >= sa && ib <= ea);
-                            let cr_ba = i32::from(ob >= sa && ob <= ea)
-                                + i32::from(ia >= sb && ia <= eb);
+                            let cr_ab = i32::from((oa >= sb) & (oa <= eb))
+                                + i32::from((ib >= sa) & (ib <= ea));
+                            let cr_ba = i32::from((ob >= sa) & (ob <= ea))
+                                + i32::from((ia >= sb) & (ia <= eb));
                             let d_ab =
                                 Self::CONFLICT_PENALTY * c_ab + Self::CROSSING_PENALTY * cr_ab;
                             let d_ba =
                                 Self::CONFLICT_PENALTY * c_ba + Self::CROSSING_PENALTY * cr_ba;
                             if d_ab < d_ba {
-                                deps.push(SegmentDep {
-                                    source: pa,
-                                    target: pb,
-                                    weight: d_ba - d_ab,
-                                    is_critical: false,
-                                });
+                                deps.push(SegmentDep::new(pa, pb, d_ba - d_ab, false));
                             } else if d_ab > d_ba {
-                                deps.push(SegmentDep {
-                                    source: pb,
-                                    target: pa,
-                                    weight: d_ab - d_ba,
-                                    is_critical: false,
-                                });
+                                deps.push(SegmentDep::new(pb, pa, d_ab - d_ba, false));
                             } else if d_ab > 0 {
                                 let (pi, pj) = if pa < pb { (pa, pb) } else { (pb, pa) };
-                                deps.push(SegmentDep {
-                                    source: pi,
-                                    target: pj,
-                                    weight: 0,
-                                    is_critical: false,
-                                });
-                                deps.push(SegmentDep {
-                                    source: pj,
-                                    target: pi,
-                                    weight: 0,
-                                    is_critical: false,
-                                });
+                                deps.push(SegmentDep::new(pi, pj, 0, false));
+                                deps.push(SegmentDep::new(pj, pi, 0, false));
                             }
                         }
                     }
@@ -488,7 +430,7 @@ impl OrthogonalRoutingGenerator {
                     let ia_hi = a.in_hi;
                     let pa = a.idx;
                     for &b in &active_segs[(pos_a + 1)..active_len] {
-                        if ea < b.start - max_thresh {
+                        if ea < b.start_minus_max {
                             break;
                         }
                         if a.is_simple && b.is_simple {
@@ -499,8 +441,8 @@ impl OrthogonalRoutingGenerator {
                             let pb = b.idx;
 
                             let c_ab = if crit_le_conf {
-                                if oa > b.in_lo && oa < b.in_hi {
-                                    if oa > ib - crit_t && oa < ib + crit_t {
+                                if (oa > b.in_lo) & (oa < b.in_hi) {
+                                    if (oa > ib - crit_t) & (oa < ib + crit_t) {
                                         Self::CRITICAL_CONFLICTS_DETECTED
                                     } else {
                                         1
@@ -508,17 +450,17 @@ impl OrthogonalRoutingGenerator {
                                 } else {
                                     0
                                 }
-                            } else if oa > ib - crit_t && oa < ib + crit_t {
+                            } else if (oa > ib - crit_t) & (oa < ib + crit_t) {
                                 Self::CRITICAL_CONFLICTS_DETECTED
-                            } else if oa > b.in_lo && oa < b.in_hi {
+                            } else if (oa > b.in_lo) & (oa < b.in_hi) {
                                 1
                             } else {
                                 0
                             };
 
                             let c_ba = if crit_le_conf {
-                                if ob > ia_lo && ob < ia_hi {
-                                    if ob > ia - crit_t && ob < ia + crit_t {
+                                if (ob > ia_lo) & (ob < ia_hi) {
+                                    if (ob > ia - crit_t) & (ob < ia + crit_t) {
                                         Self::CRITICAL_CONFLICTS_DETECTED
                                     } else {
                                         1
@@ -526,9 +468,9 @@ impl OrthogonalRoutingGenerator {
                                 } else {
                                     0
                                 }
-                            } else if ob > ia - crit_t && ob < ia + crit_t {
+                            } else if (ob > ia - crit_t) & (ob < ia + crit_t) {
                                 Self::CRITICAL_CONFLICTS_DETECTED
-                            } else if ob > ia_lo && ob < ia_hi {
+                            } else if (ob > ia_lo) & (ob < ia_hi) {
                                 1
                             } else {
                                 0
@@ -543,62 +485,42 @@ impl OrthogonalRoutingGenerator {
                                     (c_ba, c_ab, pb, pa)
                                 };
                                 if c1 == Self::CRITICAL_CONFLICTS_DETECTED {
-                                    let dep = SegmentDep {
-                                        source: pj,
-                                        target: pi,
-                                        weight: CRITICAL_DEPENDENCY_WEIGHT,
-                                        is_critical: true,
-                                    };
+                                    let dep = SegmentDep::new(
+                                        pj,
+                                        pi,
+                                        CRITICAL_DEPENDENCY_WEIGHT,
+                                        true,
+                                    );
                                     deps.push(dep);
                                     crit_deps.push(dep);
                                 }
                                 if c2 == Self::CRITICAL_CONFLICTS_DETECTED {
-                                    let dep = SegmentDep {
-                                        source: pi,
-                                        target: pj,
-                                        weight: CRITICAL_DEPENDENCY_WEIGHT,
-                                        is_critical: true,
-                                    };
+                                    let dep = SegmentDep::new(
+                                        pi,
+                                        pj,
+                                        CRITICAL_DEPENDENCY_WEIGHT,
+                                        true,
+                                    );
                                     deps.push(dep);
                                     crit_deps.push(dep);
                                 }
                             } else {
-                                let cr_ab = i32::from(oa >= sb && oa <= eb)
-                                    + i32::from(ib >= sa && ib <= ea);
-                                let cr_ba = i32::from(ob >= sa && ob <= ea)
-                                    + i32::from(ia >= sb && ia <= eb);
+                                let cr_ab = i32::from((oa >= sb) & (oa <= eb))
+                                    + i32::from((ib >= sa) & (ib <= ea));
+                                let cr_ba = i32::from((ob >= sa) & (ob <= ea))
+                                    + i32::from((ia >= sb) & (ia <= eb));
                                 let d_ab = Self::CONFLICT_PENALTY * c_ab
                                     + Self::CROSSING_PENALTY * cr_ab;
                                 let d_ba = Self::CONFLICT_PENALTY * c_ba
                                     + Self::CROSSING_PENALTY * cr_ba;
                                 if d_ab < d_ba {
-                                    deps.push(SegmentDep {
-                                        source: pa,
-                                        target: pb,
-                                        weight: d_ba - d_ab,
-                                        is_critical: false,
-                                    });
+                                    deps.push(SegmentDep::new(pa, pb, d_ba - d_ab, false));
                                 } else if d_ab > d_ba {
-                                    deps.push(SegmentDep {
-                                        source: pb,
-                                        target: pa,
-                                        weight: d_ab - d_ba,
-                                        is_critical: false,
-                                    });
+                                    deps.push(SegmentDep::new(pb, pa, d_ab - d_ba, false));
                                 } else if d_ab > 0 {
                                     let (pi, pj) = if pa < pb { (pa, pb) } else { (pb, pa) };
-                                    deps.push(SegmentDep {
-                                        source: pi,
-                                        target: pj,
-                                        weight: 0,
-                                        is_critical: false,
-                                    });
-                                    deps.push(SegmentDep {
-                                        source: pj,
-                                        target: pi,
-                                        weight: 0,
-                                        is_critical: false,
-                                    });
+                                    deps.push(SegmentDep::new(pi, pj, 0, false));
+                                    deps.push(SegmentDep::new(pj, pi, 0, false));
                                 }
                             }
                         } else {
@@ -679,7 +601,7 @@ impl OrthogonalRoutingGenerator {
             if scratch
                 .crit_deps
                 .iter()
-                .any(|d| crit_mark[d.source as usize] > crit_mark[d.target as usize])
+                .any(|d| crit_mark[d.source as usize] > crit_mark[d.target() as usize])
             {
                 Some(crit_mark.to_vec())
             } else {
@@ -702,11 +624,11 @@ impl OrthogonalRoutingGenerator {
                 &mut scratch.cycle_scratch,
             );
             for dep in &mut scratch.deps {
-                if mark[dep.source as usize] > mark[dep.target as usize] {
+                if mark[dep.source as usize] > mark[dep.target() as usize] {
                     if dep.weight == 0 {
                         dep.weight = -1;
                     } else {
-                        std::mem::swap(&mut dep.source, &mut dep.target);
+                        dep.reverse_endpoints();
                     }
                 }
             }
@@ -751,12 +673,12 @@ impl OrthogonalRoutingGenerator {
         if use_sweep_line {
             scratch
                 .deps
-                .sort_by_key(|d| (d.source.min(d.target), d.source.max(d.target)));
+                .sort_by_key(|d| (d.source.min(d.target()), d.source.max(d.target())));
         }
         for dep in &scratch.deps {
             let src = &edge_segments[dep.source as usize];
-            let tgt = &edge_segments[dep.target as usize];
-            if dep.is_critical {
+            let tgt = &edge_segments[dep.target() as usize];
+            if dep.is_critical() {
                 HyperEdgeSegmentDependency::create_and_add_critical(src, tgt);
             } else {
                 HyperEdgeSegmentDependency::create_and_add_regular(src, tgt, dep.weight);
@@ -865,6 +787,7 @@ impl OrthogonalRoutingGenerator {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn create_hyper_edge_segments(
         &self,
         nodes: Option<&[LNodeRef]>,
@@ -872,11 +795,24 @@ impl OrthogonalRoutingGenerator {
         segments: &mut Vec<HyperEdgeSegment>,
         visited: &mut FxHashSet<usize>,
         pending: &mut Vec<LPortRef>,
+        node_ports_buf: &mut Vec<LPortRef>,
         sync: &ArenaSync,
     ) {
         for node in nodes.into_iter().flatten() {
-            let ports = node.lock().ports_by_type_and_side(PortType::Output, port_side);
-            for port in ports {
+            node_ports_buf.clear();
+            {
+                let node_guard = node.lock();
+                for port in node_guard.ports() {
+                    if visited.contains(&port_key(port)) {
+                        continue;
+                    }
+                    let pg = port.lock();
+                    if pg.side() == port_side && !pg.outgoing_edges().is_empty() {
+                        node_ports_buf.push(port.clone());
+                    }
+                }
+            }
+            for port in node_ports_buf.drain(..) {
                 if visited.contains(&port_key(&port)) {
                     continue;
                 }
@@ -1027,11 +963,12 @@ impl OrthogonalRoutingGenerator {
         crossings
     }
 
-    fn minimum_difference(numbers: &[f64]) -> f64 {
+    fn minimum_difference(numbers: &[f64], sorted: &mut Vec<f64>) -> f64 {
         if numbers.len() < 2 {
             return f64::MAX;
         }
-        let mut sorted = numbers.to_vec();
+        sorted.clear();
+        sorted.extend_from_slice(numbers);
         // Java Stream.sorted() uses Double.compare which defines a total order (incl. NaN/-0.0).
         sorted.sort_by(|a, b| a.total_cmp(b));
         // Match Double#equals semantics (NaN == NaN, -0.0 != 0.0).
@@ -1078,7 +1015,7 @@ impl OrthogonalRoutingGenerator {
                 continue;
             }
             scratch.topo_out_deg[dep.source as usize] += 1;
-            scratch.topo_in_deg[dep.target as usize] += 1;
+            scratch.topo_in_deg[dep.target() as usize] += 1;
         }
 
         scratch.topo_out_offsets.clear();
@@ -1111,7 +1048,7 @@ impl OrthogonalRoutingGenerator {
                 continue;
             }
             let src = dep.source as usize;
-            let tgt = dep.target as usize;
+            let tgt = dep.target() as usize;
             let po = scratch.topo_out_cursor[src];
             scratch.topo_out_cursor[src] = po + 1;
             scratch.topo_out_targets[po] = tgt;
@@ -1323,7 +1260,8 @@ mod tests {
     #[test]
     fn minimum_difference_handles_nan_like_java() {
         let values = vec![1.0, f64::NAN, 3.0, f64::NAN];
-        let result = OrthogonalRoutingGenerator::minimum_difference(&values);
+        let mut scratch = Vec::new();
+        let result = OrthogonalRoutingGenerator::minimum_difference(&values, &mut scratch);
         assert!(
             result.is_nan(),
             "expected NaN minimum difference when NaN is present"

@@ -2206,7 +2206,7 @@ impl NodeDimensionCalculation {
     ///
     /// Nodes with port labels at default (0,0) positions (e.g., freshly parsed models)
     /// don't need this fallback — `process()` handles them correctly.
-    fn needs_process_node_for_fixed_port_labels<N, T>(node: &N) -> bool
+    pub fn needs_process_node_for_fixed_port_labels<N, T>(node: &N) -> bool
     where
         T: 'static,
         N: NodeAdapter<T>,

@@ -12,17 +12,48 @@ use crate::org::eclipse::elk::alg::layered::p5edges::orthogonal::hyper_edge_segm
 
 pub struct HyperEdgeCycleDetector;
 
-const NONE: usize = usize::MAX;
+const NONE_U32: u32 = u32::MAX;
+const CRIT_BIT: u32 = 1u32 << 31;
 
+/// Compact 12-byte segment dependency (packs `is_critical` into bit 31 of `target_and_crit`).
 #[derive(Clone, Copy)]
 pub(crate) struct SegmentDep {
     pub(crate) source: u32,
-    pub(crate) target: u32,
+    target_and_crit: u32,
     pub(crate) weight: i32,
-    pub(crate) is_critical: bool,
 }
 
-const CRIT_BIT: u32 = 1u32 << 31;
+impl SegmentDep {
+    #[inline(always)]
+    pub(crate) fn new(source: u32, target: u32, weight: i32, is_critical: bool) -> Self {
+        debug_assert!(target < CRIT_BIT);
+        SegmentDep {
+            source,
+            target_and_crit: target | if is_critical { CRIT_BIT } else { 0 },
+            weight,
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn target(self) -> u32 {
+        self.target_and_crit & !CRIT_BIT
+    }
+
+    #[inline(always)]
+    pub(crate) fn is_critical(self) -> bool {
+        (self.target_and_crit & CRIT_BIT) != 0
+    }
+
+    #[inline(always)]
+    pub(crate) fn reverse_endpoints(&mut self) {
+        let crit = self.target_and_crit & CRIT_BIT;
+        let tgt = self.target_and_crit & !CRIT_BIT;
+        let src = self.source;
+        debug_assert!(src < CRIT_BIT);
+        self.source = tgt;
+        self.target_and_crit = src | crit;
+    }
+}
 
 /// Compact 8-byte CSR adjacency edge (packs `is_critical` into bit 31 of `neighbor_and_crit`).
 #[derive(Clone, Copy)]
@@ -53,14 +84,26 @@ impl FlatDep {
     }
 }
 
+/// Cache-packed 32-byte per-segment state for `HyperEdgeCycleDetector` (2 nodes per 64B cache line).
+/// Consolidates 8 previously separate arrays into a single L1-resident struct per node.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+struct CycleNode {
+    mark: i32,
+    in_weight: i32,
+    out_weight: i32,
+    crit_in_weight: i32,
+    crit_out_weight: i32,
+    prev: u32,
+    next: u32,
+    active: u32,
+}
+
 /// Reusable scratch buffers for `HyperEdgeCycleDetector::detect_cycles_flat_with_scratch`
-/// so multi-layer routing avoids ~18 heap allocations per layer.
+/// so multi-layer routing avoids per-layer heap allocations.
 #[derive(Default)]
 pub(crate) struct FlatCycleScratch {
-    in_weight: Vec<i32>,
-    out_weight: Vec<i32>,
-    crit_in_weight: Vec<i32>,
-    crit_out_weight: Vec<i32>,
+    nodes: Vec<CycleNode>,
     in_counts: Vec<usize>,
     out_counts: Vec<usize>,
     out_offsets: Vec<usize>,
@@ -70,12 +113,9 @@ pub(crate) struct FlatCycleScratch {
     out_cursor: Vec<usize>,
     in_cursor: Vec<usize>,
     mark: Vec<i32>,
-    sources: VecDeque<usize>,
-    sinks: VecDeque<usize>,
-    prev: Vec<usize>,
-    next: Vec<usize>,
-    in_unprocessed: Vec<bool>,
-    max_segments: Vec<usize>,
+    sources: VecDeque<u32>,
+    sinks: VecDeque<u32>,
+    max_segments: Vec<u32>,
 }
 
 impl HyperEdgeCycleDetector {
@@ -96,35 +136,44 @@ impl HyperEdgeCycleDetector {
             scratch.mark.clear();
             return &scratch.mark;
         }
+        assert!(n < CRIT_BIT as usize, "too many hyperedge segments for packed indices");
 
-        scratch.in_weight.clear();
-        scratch.in_weight.resize(n, 0);
-        scratch.out_weight.clear();
-        scratch.out_weight.resize(n, 0);
-        scratch.crit_in_weight.clear();
-        scratch.crit_in_weight.resize(n, 0);
-        scratch.crit_out_weight.clear();
-        scratch.crit_out_weight.resize(n, 0);
+        scratch.nodes.clear();
+        scratch.nodes.reserve(n);
+        for i in 0..n {
+            scratch.nodes.push(CycleNode {
+                mark: -(i as i32) - 1,
+                in_weight: 0,
+                out_weight: 0,
+                crit_in_weight: 0,
+                crit_out_weight: 0,
+                prev: if i + 1 < n { (i + 1) as u32 } else { NONE_U32 },
+                next: if i > 0 { (i - 1) as u32 } else { NONE_U32 },
+                active: 1,
+            });
+        }
         scratch.in_counts.clear();
         scratch.in_counts.resize(n, 0);
         scratch.out_counts.clear();
         scratch.out_counts.resize(n, 0);
 
+        let mut has_critical = false;
         for dep in deps {
             if dep.weight < 0 {
                 continue;
             }
             let src = dep.source as usize;
-            let tgt = dep.target as usize;
+            let tgt = dep.target() as usize;
             let w = dep.weight;
-            let is_crit = dep.is_critical;
+            let is_crit = dep.is_critical();
             if is_crit {
-                scratch.crit_out_weight[src] += w;
-                scratch.crit_in_weight[tgt] += w;
+                has_critical = true;
+                scratch.nodes[src].crit_out_weight += w;
+                scratch.nodes[tgt].crit_in_weight += w;
             }
             if !critical_only || is_crit {
-                scratch.out_weight[src] += w;
-                scratch.in_weight[tgt] += w;
+                scratch.nodes[src].out_weight += w;
+                scratch.nodes[tgt].in_weight += w;
                 if w > 0 {
                     scratch.out_counts[src] += 1;
                     scratch.in_counts[tgt] += 1;
@@ -160,14 +209,15 @@ impl HyperEdgeCycleDetector {
             // O(n + E) 2-pass counting transpose: produces both `in_edges` and `out_edges`
             // sorted by ascending neighbor index with zero comparison sorting.
             for dep in deps {
-                if dep.weight <= 0 || (critical_only && !dep.is_critical) {
+                let is_crit = dep.is_critical();
+                if dep.weight <= 0 || (critical_only && !is_crit) {
                     continue;
                 }
                 let src = dep.source as usize;
-                let tgt = dep.target as usize;
+                let tgt = dep.target() as usize;
                 let pos_o = scratch.out_cursor[src];
                 scratch.out_cursor[src] = pos_o + 1;
-                scratch.out_edges[pos_o] = FlatDep::new(tgt, dep.weight, dep.is_critical);
+                scratch.out_edges[pos_o] = FlatDep::new(tgt, dep.weight, is_crit);
             }
             for u in 0..n {
                 let os = scratch.out_offsets[u];
@@ -193,21 +243,26 @@ impl HyperEdgeCycleDetector {
             }
         } else {
             for dep in deps {
-                if dep.weight <= 0 || (critical_only && !dep.is_critical) {
+                let is_crit = dep.is_critical();
+                if dep.weight <= 0 || (critical_only && !is_crit) {
                     continue;
                 }
                 let src = dep.source as usize;
-                let tgt = dep.target as usize;
+                let tgt = dep.target() as usize;
                 let pos_o = scratch.out_cursor[src];
                 scratch.out_cursor[src] = pos_o + 1;
-                scratch.out_edges[pos_o] = FlatDep::new(tgt, dep.weight, dep.is_critical);
+                scratch.out_edges[pos_o] = FlatDep::new(tgt, dep.weight, is_crit);
                 let pos_i = scratch.in_cursor[tgt];
                 scratch.in_cursor[tgt] = pos_i + 1;
-                scratch.in_edges[pos_i] = FlatDep::new(src, dep.weight, dep.is_critical);
+                scratch.in_edges[pos_i] = FlatDep::new(src, dep.weight, is_crit);
             }
         }
 
-        Self::solve_marks_in_place(n, critical_only, scratch, random);
+        if has_critical {
+            Self::solve_marks_in_place::<true>(n, critical_only, scratch, random);
+        } else {
+            Self::solve_marks_in_place::<false>(n, critical_only, scratch, random);
+        }
         &scratch.mark[..n]
     }
 
@@ -220,6 +275,7 @@ impl HyperEdgeCycleDetector {
         if n == 0 {
             return Vec::new();
         }
+        assert!(n < CRIT_BIT as usize, "too many hyperedge segments for packed indices");
 
         // Map each segment pointer to its dense index 0..n
         let mut ptr_to_idx: FxHashMap<usize, usize> =
@@ -228,20 +284,14 @@ impl HyperEdgeCycleDetector {
             ptr_to_idx.insert(Rc::as_ptr(segment) as usize, idx);
         }
 
-        // Flat per-segment state and CSR dependency lists (zero RefCell/Rc churn in main loop)
-        let mut in_weight = vec![0i32; n];
-        let mut out_weight = vec![0i32; n];
-        let mut crit_in_weight = vec![0i32; n];
-        let mut crit_out_weight = vec![0i32; n];
+        let mut scratch = FlatCycleScratch::default();
+        scratch.nodes.reserve(n);
+        scratch.out_offsets.reserve(n + 1);
+        scratch.in_offsets.reserve(n + 1);
+        scratch.out_offsets.push(0);
+        scratch.in_offsets.push(0);
 
-        let mut out_offsets = Vec::with_capacity(n + 1);
-        let mut out_edges: Vec<FlatDep> = Vec::new();
-        let mut in_offsets = Vec::with_capacity(n + 1);
-        let mut in_edges: Vec<FlatDep> = Vec::new();
-
-        out_offsets.push(0);
-        in_offsets.push(0);
-
+        let mut has_critical = false;
         for (idx, segment) in segments.iter().enumerate() {
             let seg = segment.borrow();
 
@@ -252,18 +302,19 @@ impl HyperEdgeCycleDetector {
                 let is_crit = d.dependency_type() == DependencyType::Critical;
                 let w = d.weight();
                 if is_crit {
+                    has_critical = true;
                     c_in += w;
                 }
                 total_in += w;
                 if (!critical_only || is_crit) && w > 0 {
                     if let Some(src) = d.source() {
                         if let Some(&src_idx) = ptr_to_idx.get(&(Rc::as_ptr(&src) as usize)) {
-                            in_edges.push(FlatDep::new(src_idx, w, is_crit));
+                            scratch.in_edges.push(FlatDep::new(src_idx, w, is_crit));
                         }
                     }
                 }
             }
-            in_offsets.push(in_edges.len());
+            scratch.in_offsets.push(scratch.in_edges.len());
 
             let mut c_out = 0i32;
             let mut total_out = 0i32;
@@ -272,38 +323,38 @@ impl HyperEdgeCycleDetector {
                 let is_crit = d.dependency_type() == DependencyType::Critical;
                 let w = d.weight();
                 if is_crit {
+                    has_critical = true;
                     c_out += w;
                 }
                 total_out += w;
                 if (!critical_only || is_crit) && w > 0 {
                     if let Some(tgt) = d.target() {
                         if let Some(&tgt_idx) = ptr_to_idx.get(&(Rc::as_ptr(&tgt) as usize)) {
-                            out_edges.push(FlatDep::new(tgt_idx, w, is_crit));
+                            scratch.out_edges.push(FlatDep::new(tgt_idx, w, is_crit));
                         }
                     }
                 }
             }
-            out_offsets.push(out_edges.len());
+            scratch.out_offsets.push(scratch.out_edges.len());
 
-            in_weight[idx] = if critical_only { c_in } else { total_in };
-            out_weight[idx] = if critical_only { c_out } else { total_out };
-            crit_in_weight[idx] = c_in;
-            crit_out_weight[idx] = c_out;
+            scratch.nodes.push(CycleNode {
+                mark: -(idx as i32) - 1,
+                in_weight: if critical_only { c_in } else { total_in },
+                out_weight: if critical_only { c_out } else { total_out },
+                crit_in_weight: c_in,
+                crit_out_weight: c_out,
+                prev: if idx + 1 < n { (idx + 1) as u32 } else { NONE_U32 },
+                next: if idx > 0 { (idx - 1) as u32 } else { NONE_U32 },
+                active: 1,
+            });
         }
 
-        let mark = Self::solve_marks(
-            n,
-            critical_only,
-            in_weight,
-            out_weight,
-            crit_in_weight,
-            crit_out_weight,
-            &out_offsets,
-            &out_edges,
-            &in_offsets,
-            &in_edges,
-            random,
-        );
+        if has_critical {
+            Self::solve_marks_in_place::<true>(n, critical_only, &mut scratch, random);
+        } else {
+            Self::solve_marks_in_place::<false>(n, critical_only, &mut scratch, random);
+        }
+        let mark = &scratch.mark[..n];
 
         for (idx, segment) in segments.iter().enumerate() {
             segment.borrow_mut().mark = mark[idx];
@@ -332,55 +383,33 @@ impl HyperEdgeCycleDetector {
         result
     }
 
-    fn solve_marks_in_place(
+    fn solve_marks_in_place<const TRACK_CRIT: bool>(
         n: usize,
         critical_only: bool,
         scratch: &mut FlatCycleScratch,
         random: &mut Random,
     ) {
-        let in_weight = &mut scratch.in_weight[..n];
-        let out_weight = &mut scratch.out_weight[..n];
-        let crit_in_weight = &mut scratch.crit_in_weight[..n];
-        let crit_out_weight = &mut scratch.crit_out_weight[..n];
+        let nodes = &mut scratch.nodes[..n];
         let out_offsets = &scratch.out_offsets[..=n];
         let out_edges = &scratch.out_edges;
         let in_offsets = &scratch.in_offsets[..=n];
         let in_edges = &scratch.in_edges;
 
-        scratch.mark.clear();
-        scratch.mark.reserve(n);
         scratch.sources.clear();
         scratch.sinks.clear();
-        for idx in 0..n {
-            scratch.mark.push(-(idx as i32) - 1);
-            if out_weight[idx] == 0 {
-                scratch.sinks.push_back(idx);
-            } else if in_weight[idx] == 0 {
-                scratch.sources.push_back(idx);
+        for (idx, cn) in nodes.iter().enumerate() {
+            if cn.out_weight == 0 {
+                scratch.sinks.push_back(idx as u32);
+            } else if cn.in_weight == 0 {
+                scratch.sources.push_back(idx as u32);
             }
         }
 
-        let mut head: usize = n - 1;
-        scratch.prev.clear();
-        scratch.prev.resize(n, NONE);
-        scratch.next.clear();
-        scratch.next.resize(n, NONE);
-        for i in 0..n {
-            if i + 1 < n {
-                scratch.prev[i] = i + 1;
-            }
-            if i > 0 {
-                scratch.next[i] = i - 1;
-            }
-        }
-        scratch.in_unprocessed.clear();
-        scratch.in_unprocessed.resize(n, true);
+        // Intrusive doubly-linked list of unprocessed indices in ascending `mark` order:
+        // mark[i] = -(i + 1), so ascending mark order is (n - 1), (n - 2), ..., 0.
+        let mut head: u32 = (n - 1) as u32;
         let mut remaining = n;
 
-        let mark = &mut scratch.mark[..n];
-        let prev = &mut scratch.prev[..n];
-        let next = &mut scratch.next[..n];
-        let in_unprocessed = &mut scratch.in_unprocessed[..n];
         let sources = &mut scratch.sources;
         let sinks = &mut scratch.sinks;
         let max_segments = &mut scratch.max_segments;
@@ -389,71 +418,63 @@ impl HyperEdgeCycleDetector {
         let mut next_sink_mark = mark_base - 1;
         let mut next_source_mark = mark_base + 1;
 
-        #[inline]
-        fn unlink(
-            idx: usize,
-            head: &mut usize,
-            prev: &mut [usize],
-            next: &mut [usize],
-            in_unprocessed: &mut [bool],
-            remaining: &mut usize,
-        ) {
-            if !in_unprocessed[idx] {
+        #[inline(always)]
+        fn unlink(idx: usize, head: &mut u32, nodes: &mut [CycleNode], remaining: &mut usize) {
+            let cn = &mut nodes[idx];
+            if cn.active == 0 {
                 return;
             }
-            in_unprocessed[idx] = false;
+            cn.active = 0;
+            let p = cn.prev;
+            let nx = cn.next;
             *remaining -= 1;
-            let p = prev[idx];
-            let nx = next[idx];
-            if p != NONE {
-                next[p] = nx;
+            if p != NONE_U32 {
+                nodes[p as usize].next = nx;
             } else {
                 *head = nx;
             }
-            if nx != NONE {
-                prev[nx] = p;
+            if nx != NONE_U32 {
+                nodes[nx as usize].prev = p;
             }
         }
 
-        #[inline]
+        #[inline(always)]
         #[allow(clippy::too_many_arguments)]
-        fn update_neighbors(
+        fn update_neighbors<const TRACK_CRIT: bool>(
             node_idx: usize,
-            mark: &[i32],
-            in_weight: &mut [i32],
-            out_weight: &mut [i32],
-            crit_in_weight: &mut [i32],
-            crit_out_weight: &mut [i32],
+            nodes: &mut [CycleNode],
             out_offsets: &[usize],
             out_edges: &[FlatDep],
             in_offsets: &[usize],
             in_edges: &[FlatDep],
-            sources: &mut VecDeque<usize>,
-            sinks: &mut VecDeque<usize>,
+            sources: &mut VecDeque<u32>,
+            sinks: &mut VecDeque<u32>,
         ) {
             for dep in &out_edges[out_offsets[node_idx]..out_offsets[node_idx + 1]] {
                 let tgt = dep.neighbor();
-                if mark[tgt] < 0 {
-                    let new_in = in_weight[tgt] - dep.weight;
-                    in_weight[tgt] = new_in;
-                    if dep.is_critical() {
-                        crit_in_weight[tgt] -= dep.weight;
+                let cn = &mut nodes[tgt];
+                if cn.mark < 0 {
+                    let new_in = cn.in_weight - dep.weight;
+                    cn.in_weight = new_in;
+                    if TRACK_CRIT && dep.is_critical() {
+                        cn.crit_in_weight -= dep.weight;
                     }
-                    if new_in <= 0 && out_weight[tgt] > 0 {
-                        sources.push_back(tgt);
+                    if new_in <= 0 && cn.out_weight > 0 {
+                        sources.push_back(tgt as u32);
                     }
                 }
             }
             for dep in &in_edges[in_offsets[node_idx]..in_offsets[node_idx + 1]] {
                 let src = dep.neighbor();
-                if mark[src] < 0 {
-                    let new_out = out_weight[src] - dep.weight;
-                    out_weight[src] = new_out;
-                    if dep.is_critical() {
-                        crit_out_weight[src] -= dep.weight;
+                let cn = &mut nodes[src];
+                if cn.mark < 0 {
+                    let new_out = cn.out_weight - dep.weight;
+                    cn.out_weight = new_out;
+                    if TRACK_CRIT && dep.is_critical() {
+                        cn.crit_out_weight -= dep.weight;
                     }
-                    if new_out <= 0 && in_weight[src] > 0 {
-                        sinks.push_back(src);
+                    if new_out <= 0 && cn.in_weight > 0 {
+                        sinks.push_back(src as u32);
                     }
                 }
             }
@@ -461,16 +482,13 @@ impl HyperEdgeCycleDetector {
 
         while remaining > 0 {
             while let Some(sink) = sinks.pop_front() {
-                unlink(sink, &mut head, prev, next, in_unprocessed, &mut remaining);
-                mark[sink] = next_sink_mark;
+                let s = sink as usize;
+                unlink(s, &mut head, nodes, &mut remaining);
+                nodes[s].mark = next_sink_mark;
                 next_sink_mark -= 1;
-                update_neighbors(
-                    sink,
-                    mark,
-                    in_weight,
-                    out_weight,
-                    crit_in_weight,
-                    crit_out_weight,
+                update_neighbors::<TRACK_CRIT>(
+                    s,
+                    nodes,
                     out_offsets,
                     out_edges,
                     in_offsets,
@@ -481,16 +499,13 @@ impl HyperEdgeCycleDetector {
             }
 
             while let Some(source) = sources.pop_front() {
-                unlink(source, &mut head, prev, next, in_unprocessed, &mut remaining);
-                mark[source] = next_source_mark;
+                let s = source as usize;
+                unlink(s, &mut head, nodes, &mut remaining);
+                nodes[s].mark = next_source_mark;
                 next_source_mark += 1;
-                update_neighbors(
-                    source,
-                    mark,
-                    in_weight,
-                    out_weight,
-                    crit_in_weight,
-                    crit_out_weight,
+                update_neighbors::<TRACK_CRIT>(
+                    s,
+                    nodes,
                     out_offsets,
                     out_edges,
                     in_offsets,
@@ -504,37 +519,48 @@ impl HyperEdgeCycleDetector {
             max_segments.clear();
 
             let mut cur = head;
-            while cur != NONE {
-                if !critical_only && crit_out_weight[cur] > 0 && crit_in_weight[cur] <= 0 {
-                    max_segments.clear();
-                    max_segments.push(cur);
-                    break;
-                }
-
-                let outflow = out_weight[cur] - in_weight[cur];
-                if outflow >= max_outflow {
-                    if outflow > max_outflow {
+            if TRACK_CRIT && !critical_only {
+                while cur != NONE_U32 {
+                    let cn = nodes[cur as usize];
+                    if cn.crit_out_weight > 0 && cn.crit_in_weight <= 0 {
                         max_segments.clear();
-                        max_outflow = outflow;
+                        max_segments.push(cur);
+                        break;
                     }
-                    max_segments.push(cur);
+                    let outflow = cn.out_weight - cn.in_weight;
+                    if outflow >= max_outflow {
+                        if outflow > max_outflow {
+                            max_segments.clear();
+                            max_outflow = outflow;
+                        }
+                        max_segments.push(cur);
+                    }
+                    cur = cn.next;
                 }
-                cur = next[cur];
+            } else {
+                while cur != NONE_U32 {
+                    let cn = nodes[cur as usize];
+                    let outflow = cn.out_weight - cn.in_weight;
+                    if outflow >= max_outflow {
+                        if outflow > max_outflow {
+                            max_segments.clear();
+                            max_outflow = outflow;
+                        }
+                        max_segments.push(cur);
+                    }
+                    cur = cn.next;
+                }
             }
 
             if !max_segments.is_empty() {
                 let pick_index = random.next_int(max_segments.len() as i32) as usize;
-                let max_node = max_segments[pick_index];
-                unlink(max_node, &mut head, prev, next, in_unprocessed, &mut remaining);
-                mark[max_node] = next_source_mark;
+                let max_node = max_segments[pick_index] as usize;
+                unlink(max_node, &mut head, nodes, &mut remaining);
+                nodes[max_node].mark = next_source_mark;
                 next_source_mark += 1;
-                update_neighbors(
+                update_neighbors::<TRACK_CRIT>(
                     max_node,
-                    mark,
-                    in_weight,
-                    out_weight,
-                    crit_in_weight,
-                    crit_out_weight,
+                    nodes,
                     out_offsets,
                     out_edges,
                     in_offsets,
@@ -546,245 +572,12 @@ impl HyperEdgeCycleDetector {
         }
 
         let shift_base = n as i32 + 1;
-        for m in mark.iter_mut() {
-            if *m < mark_base {
-                *m += shift_base;
-            }
+        scratch.mark.clear();
+        scratch.mark.reserve(n);
+        for cn in nodes.iter() {
+            let m = cn.mark;
+            scratch.mark.push(if m < mark_base { m + shift_base } else { m });
         }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn solve_marks(
-        n: usize,
-        critical_only: bool,
-        mut in_weight: Vec<i32>,
-        mut out_weight: Vec<i32>,
-        mut crit_in_weight: Vec<i32>,
-        mut crit_out_weight: Vec<i32>,
-        out_offsets: &[usize],
-        out_edges: &[FlatDep],
-        in_offsets: &[usize],
-        in_edges: &[FlatDep],
-        random: &mut Random,
-    ) -> Vec<i32> {
-        let mut mark = Vec::with_capacity(n);
-        let mut sources: VecDeque<usize> = VecDeque::new();
-        let mut sinks: VecDeque<usize> = VecDeque::new();
-        for idx in 0..n {
-            mark.push(-(idx as i32) - 1);
-            if out_weight[idx] == 0 {
-                sinks.push_back(idx);
-            } else if in_weight[idx] == 0 {
-                sources.push_back(idx);
-            }
-        }
-
-        // Intrusive doubly-linked list of unprocessed indices in ascending `mark` order:
-        // mark[i] = -(i + 1), so ascending mark order is (n - 1), (n - 2), ..., 0.
-        // Gives O(1) removal and identical traversal order to sorted Vec.
-        let mut head: usize = n - 1;
-        let mut prev = vec![NONE; n];
-        let mut next = vec![NONE; n];
-        for i in 0..n {
-            if i + 1 < n {
-                prev[i] = i + 1;
-            }
-            if i > 0 {
-                next[i] = i - 1;
-            }
-        }
-        let mut in_unprocessed = vec![true; n];
-        let mut remaining = n;
-        let mut max_segments: Vec<usize> = Vec::new();
-
-        let mark_base = n as i32;
-        let mut next_sink_mark = mark_base - 1;
-        let mut next_source_mark = mark_base + 1;
-
-        #[inline]
-        fn unlink(
-            idx: usize,
-            head: &mut usize,
-            prev: &mut [usize],
-            next: &mut [usize],
-            in_unprocessed: &mut [bool],
-            remaining: &mut usize,
-        ) {
-            if !in_unprocessed[idx] {
-                return;
-            }
-            in_unprocessed[idx] = false;
-            *remaining -= 1;
-            let p = prev[idx];
-            let nx = next[idx];
-            if p != NONE {
-                next[p] = nx;
-            } else {
-                *head = nx;
-            }
-            if nx != NONE {
-                prev[nx] = p;
-            }
-        }
-
-        #[inline]
-        #[allow(clippy::too_many_arguments)]
-        fn update_neighbors(
-            node_idx: usize,
-            mark: &[i32],
-            in_weight: &mut [i32],
-            out_weight: &mut [i32],
-            crit_in_weight: &mut [i32],
-            crit_out_weight: &mut [i32],
-            out_offsets: &[usize],
-            out_edges: &[FlatDep],
-            in_offsets: &[usize],
-            in_edges: &[FlatDep],
-            sources: &mut VecDeque<usize>,
-            sinks: &mut VecDeque<usize>,
-        ) {
-            for dep in &out_edges[out_offsets[node_idx]..out_offsets[node_idx + 1]] {
-                let tgt = dep.neighbor();
-                if mark[tgt] < 0 {
-                    let new_in = in_weight[tgt] - dep.weight;
-                    in_weight[tgt] = new_in;
-                    if dep.is_critical() {
-                        crit_in_weight[tgt] -= dep.weight;
-                    }
-                    if new_in <= 0 && out_weight[tgt] > 0 {
-                        sources.push_back(tgt);
-                    }
-                }
-            }
-            for dep in &in_edges[in_offsets[node_idx]..in_offsets[node_idx + 1]] {
-                let src = dep.neighbor();
-                if mark[src] < 0 {
-                    let new_out = out_weight[src] - dep.weight;
-                    out_weight[src] = new_out;
-                    if dep.is_critical() {
-                        crit_out_weight[src] -= dep.weight;
-                    }
-                    if new_out <= 0 && in_weight[src] > 0 {
-                        sinks.push_back(src);
-                    }
-                }
-            }
-        }
-
-        while remaining > 0 {
-            while let Some(sink) = sinks.pop_front() {
-                unlink(
-                    sink,
-                    &mut head,
-                    &mut prev,
-                    &mut next,
-                    &mut in_unprocessed,
-                    &mut remaining,
-                );
-                mark[sink] = next_sink_mark;
-                next_sink_mark -= 1;
-                update_neighbors(
-                    sink,
-                    &mark,
-                    &mut in_weight,
-                    &mut out_weight,
-                    &mut crit_in_weight,
-                    &mut crit_out_weight,
-                    out_offsets,
-                    out_edges,
-                    in_offsets,
-                    in_edges,
-                    &mut sources,
-                    &mut sinks,
-                );
-            }
-
-            while let Some(source) = sources.pop_front() {
-                unlink(
-                    source,
-                    &mut head,
-                    &mut prev,
-                    &mut next,
-                    &mut in_unprocessed,
-                    &mut remaining,
-                );
-                mark[source] = next_source_mark;
-                next_source_mark += 1;
-                update_neighbors(
-                    source,
-                    &mark,
-                    &mut in_weight,
-                    &mut out_weight,
-                    &mut crit_in_weight,
-                    &mut crit_out_weight,
-                    out_offsets,
-                    out_edges,
-                    in_offsets,
-                    in_edges,
-                    &mut sources,
-                    &mut sinks,
-                );
-            }
-
-            let mut max_outflow = i32::MIN;
-            max_segments.clear();
-
-            let mut cur = head;
-            while cur != NONE {
-                if !critical_only && crit_out_weight[cur] > 0 && crit_in_weight[cur] <= 0 {
-                    max_segments.clear();
-                    max_segments.push(cur);
-                    break;
-                }
-
-                let outflow = out_weight[cur] - in_weight[cur];
-                if outflow >= max_outflow {
-                    if outflow > max_outflow {
-                        max_segments.clear();
-                        max_outflow = outflow;
-                    }
-                    max_segments.push(cur);
-                }
-                cur = next[cur];
-            }
-
-            if !max_segments.is_empty() {
-                let pick_index = random.next_int(max_segments.len() as i32) as usize;
-                let max_node = max_segments[pick_index];
-                unlink(
-                    max_node,
-                    &mut head,
-                    &mut prev,
-                    &mut next,
-                    &mut in_unprocessed,
-                    &mut remaining,
-                );
-                mark[max_node] = next_source_mark;
-                next_source_mark += 1;
-                update_neighbors(
-                    max_node,
-                    &mark,
-                    &mut in_weight,
-                    &mut out_weight,
-                    &mut crit_in_weight,
-                    &mut crit_out_weight,
-                    out_offsets,
-                    out_edges,
-                    in_offsets,
-                    in_edges,
-                    &mut sources,
-                    &mut sinks,
-                );
-            }
-        }
-
-        let shift_base = n as i32 + 1;
-        for m in &mut mark {
-            if *m < mark_base {
-                *m += shift_base;
-            }
-        }
-        mark
     }
 }
 
@@ -795,15 +588,15 @@ mod tests {
     #[test]
     fn counting_transpose_matches_sorted_dependency_order() {
         let deps = vec![
-            SegmentDep { source: 2, target: 0, weight: 16, is_critical: false },
-            SegmentDep { source: 0, target: 3, weight: 16, is_critical: false },
-            SegmentDep { source: 3, target: 1, weight: 32, is_critical: true },
-            SegmentDep { source: 1, target: 0, weight: 16, is_critical: false },
-            SegmentDep { source: 2, target: 1, weight: 1, is_critical: false },
-            SegmentDep { source: 3, target: 0, weight: 16, is_critical: false },
+            SegmentDep::new(2, 0, 16, false),
+            SegmentDep::new(0, 3, 16, false),
+            SegmentDep::new(3, 1, 32, true),
+            SegmentDep::new(1, 0, 16, false),
+            SegmentDep::new(2, 1, 1, false),
+            SegmentDep::new(3, 0, 16, false),
         ];
         let mut sorted_deps = deps.clone();
-        sorted_deps.sort_by_key(|d| (d.source, d.target));
+        sorted_deps.sort_by_key(|d| (d.source, d.target()));
 
         let mut s1 = FlatCycleScratch::default();
         let mut s2 = FlatCycleScratch::default();

@@ -6,6 +6,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::math::elk_margin::ElkMargin;
 use org_eclipse_elk_core::org::eclipse::elk::core::math::elk_rectangle::ElkRectangle;
 use org_eclipse_elk_core::org::eclipse::elk::core::math::kvector::KVector;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::core_options::CoreOptions;
+use org_eclipse_elk_core::org::eclipse::elk::core::options::direction::Direction;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_alignment::PortAlignment;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_constraints::PortConstraints;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_label_placement::PortLabelPlacement;
@@ -14,11 +15,12 @@ use org_eclipse_elk_core::org::eclipse::elk::core::options::size_constraint::Siz
 use org_eclipse_elk_core::org::eclipse::elk::core::options::size_options::SizeOptions;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::{EnumSet, IElkProgressMonitor};
 use org_eclipse_elk_core::org::eclipse::elk::core::util::elk_trace::ElkTrace;
-use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::Property;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::{MapPropertyHolder, Property};
 
 use org_eclipse_elk_alg_common::org::eclipse::elk::alg::common::nodespacing::node_dimension_calculation::NodeDimensionCalculation;
+use org_eclipse_elk_alg_common::org::eclipse::elk::alg::common::nodespacing::node_label_and_size_calculator::NodeLabelAndSizeCalculator;
 
-use crate::org::eclipse::elk::alg::layered::graph::transform::LGraphAdapters;
+use crate::org::eclipse::elk::alg::layered::graph::transform::{LGraphAdapters, LNodeAdapter};
 use crate::org::eclipse::elk::alg::layered::graph::{
     LGraph, LGraphUtil, LNodeRef, LPortRef, NodeType,
 };
@@ -26,6 +28,8 @@ use crate::org::eclipse::elk::alg::layered::options::graph_properties::GraphProp
 use crate::org::eclipse::elk::alg::layered::options::{InternalProperties, LayeredOptions};
 
 pub struct LabelAndNodeSizeProcessor;
+static USE_FULL_PROCESS: LazyLock<bool> =
+    LazyLock::new(|| std::env::var_os("ELK_NODE_DIM_SKIP_FULL_PROCESS").is_none());
 static ENABLE_PHASE1_PORT_PLACEMENT: LazyLock<bool> = LazyLock::new(|| {
     if std::env::var_os("ELK_NODE_DIM_SKIP_FULL_PROCESS").is_none() {
         return false;
@@ -37,6 +41,356 @@ static ENABLE_PHASE1_PORT_PLACEMENT: LazyLock<bool> = LazyLock::new(|| {
 static DISABLE_CLOCKWISE_SIDE_ORDER: LazyLock<bool> =
     LazyLock::new(|| std::env::var("ELK_DISABLE_CLOCKWISE_SIDE_ORDER").is_ok());
 
+/// Computes minimum vertical content height for free E/W label-less ports, matching
+/// `VerticalPortPlacementSizeCalculator::calculate_vertical_node_size_required_by_free_ports`.
+#[inline]
+fn calc_simple_vertical_min_content_y(
+    ports: &[(LPortRef, f64, f64)],
+    port_port_spacing: f64,
+    port_alignment: PortAlignment,
+) -> f64 {
+    let port_count = ports.len();
+    if port_count == 0 {
+        return 0.0;
+    }
+    let mut height = 0.0;
+    for (i, &(_, _, py)) in ports.iter().enumerate() {
+        height += py;
+        if i + 1 < port_count {
+            height += port_port_spacing;
+        }
+    }
+    if port_alignment == PortAlignment::Distributed {
+        height += 2.0 * port_port_spacing;
+    }
+    height
+}
+
+/// Places simple free East/West ports directly on an `LNode` without constructing
+/// `LNodeAdapter` / `NodeContext` / cell grids. Bit-identical to
+/// `PortPlacementCalculator::place_vertical_free_ports`.
+#[allow(clippy::too_many_arguments)]
+fn place_simple_vertical_ports(
+    ports: &[(LPortRef, f64, f64)],
+    port_side: PortSide,
+    node_width: f64,
+    cell_y: f64,
+    cell_height: f64,
+    top_padding: f64,
+    bottom_padding: f64,
+    min_content_y: f64,
+    port_port_spacing: f64,
+    mut port_alignment: PortAlignment,
+    ports_overhang: bool,
+) {
+    let port_count = ports.len();
+    if port_count == 0 {
+        return;
+    }
+
+    let available_space = cell_height - top_padding - bottom_padding;
+    let mut calculated_height = min_content_y;
+    let mut current_y_pos = cell_y + top_padding;
+    let mut space_between_ports = port_port_spacing;
+
+    if (port_alignment == PortAlignment::Distributed || port_alignment == PortAlignment::Justified)
+        && port_count == 1
+    {
+        if port_alignment == PortAlignment::Distributed {
+            calculated_height -= 2.0 * port_port_spacing;
+        }
+        port_alignment = PortAlignment::Center;
+    }
+
+    if available_space < calculated_height && !ports_overhang {
+        if port_alignment == PortAlignment::Distributed {
+            space_between_ports +=
+                (available_space - calculated_height) / (port_count + 1) as f64;
+            current_y_pos += space_between_ports;
+        } else {
+            space_between_ports +=
+                (available_space - calculated_height) / (port_count - 1) as f64;
+        }
+    } else {
+        if available_space < calculated_height {
+            if port_alignment == PortAlignment::Distributed {
+                calculated_height -= 2.0 * port_port_spacing;
+            }
+            port_alignment = PortAlignment::Center;
+        }
+        match port_alignment {
+            PortAlignment::Begin => {}
+            PortAlignment::Center => {
+                current_y_pos += (available_space - calculated_height) / 2.0;
+            }
+            PortAlignment::End => {
+                current_y_pos += available_space - calculated_height;
+            }
+            PortAlignment::Distributed => {
+                let additional =
+                    (available_space - calculated_height) / (port_count + 1) as f64;
+                space_between_ports += 0.0_f64.max(additional);
+                current_y_pos += space_between_ports;
+            }
+            PortAlignment::Justified => {
+                let additional =
+                    (available_space - calculated_height) / (port_count - 1) as f64;
+                space_between_ports += 0.0_f64.max(additional);
+            }
+        }
+    }
+
+    let is_west = port_side == PortSide::West;
+    for (port, px, py) in ports {
+        let x = if is_west { -px } else { node_width };
+        {
+            let mut pg = port.lock();
+            let pos = pg.shape().position();
+            pos.x = x;
+            pos.y = current_y_pos;
+        }
+        current_y_pos += py + space_between_ports;
+    }
+}
+
+/// Fast path for `LabelAndNodeSizeProcessor` when using full `NodeLabelAndSizeCalculator::process`.
+/// Handles simple normal nodes (fixed size constraints, no labels, no compound/comments,
+/// East/West label-less ports without border offsets) directly on `LGraph` without allocating
+/// `LNodeAdapter` / `NodeContext` / cell grids, falling back to `LNodeAdapter` for any complex node.
+fn process_nodes_fast_path(graph: &mut LGraph) {
+    let layout_direction = graph
+        .get_property(CoreOptions::DIRECTION)
+        .unwrap_or(Direction::Undefined);
+    let graph_port_port_spacing = graph
+        .get_property(CoreOptions::SPACING_PORT_PORT)
+        .unwrap_or(0.0);
+    let graph_surrounding = graph
+        .get_property(CoreOptions::SPACING_PORTS_SURROUNDING)
+        .unwrap_or_default();
+    let graph_port_label_spacing_v = graph
+        .get_property(CoreOptions::SPACING_LABEL_PORT_VERTICAL)
+        .unwrap_or(0.0);
+    let graph_label_label_spacing = graph
+        .get_property(CoreOptions::SPACING_LABEL_LABEL)
+        .unwrap_or(0.0);
+    let border_offset = graph_port_label_spacing_v.max(0.0) + 2.0 * graph_label_label_spacing;
+    let cell_top_padding = 0.0_f64.max(graph_surrounding.top - border_offset);
+    let cell_bottom_padding = 0.0_f64.max(graph_surrounding.bottom - border_offset);
+
+    let mut lazy_graph_props: Option<Arc<MapPropertyHolder>> = None;
+    let mut east_buf: Vec<(LPortRef, f64, f64)> = Vec::new();
+    let mut west_buf: Vec<(LPortRef, f64, f64)> = Vec::new();
+    let mut slow_nodes: Vec<(LNodeRef, bool)> = Vec::new();
+
+    for layer in graph.layers() {
+        let layer_guard = layer.lock();
+        for node in layer_guard.nodes() {
+            let mut handled_fast = false;
+            let mut is_normal = false;
+            east_buf.clear();
+            west_buf.clear();
+
+            {
+                let mut node_guard = node.lock();
+                if node_guard.node_type() == NodeType::Normal {
+                    is_normal = true;
+                    let has_labels = !node_guard.labels().is_empty();
+                    let is_compound = node_guard.nested_graph().is_some()
+                        || node_guard
+                            .get_property(InternalProperties::COMPOUND_NODE)
+                            .unwrap_or(false);
+                    if !has_labels && !is_compound {
+                        let node_size = *node_guard.shape().size_ref();
+                        let props = node_guard.shape().graph_element().properties();
+                        let has_comments = props.has_property(InternalProperties::TOP_COMMENTS)
+                            || props.has_property(InternalProperties::BOTTOM_COMMENTS);
+                        let has_individual = props.has_property(CoreOptions::SPACING_INDIVIDUAL);
+                        let inside_self_loops =
+                            props.has_property(CoreOptions::INSIDE_SELF_LOOPS_ACTIVATE)
+                                && props
+                                    .get_property(CoreOptions::INSIDE_SELF_LOOPS_ACTIVATE)
+                                    .unwrap_or(false);
+                        if !has_comments && !has_individual && !inside_self_loops {
+                            let size_constraints = props
+                                .get_property(CoreOptions::NODE_SIZE_CONSTRAINTS)
+                                .unwrap_or_default();
+                            let fixed_constraints = size_constraints.is_empty()
+                                || (size_constraints.len() == 1
+                                    && size_constraints.contains(&SizeConstraint::PortLabels));
+                            let size_options = props
+                                .get_property(CoreOptions::NODE_SIZE_OPTIONS)
+                                .unwrap_or_default();
+                            let compute_padding =
+                                size_options.contains(&SizeOptions::ComputePadding);
+                            let uniform_port_spacing =
+                                size_options.contains(&SizeOptions::UniformPortSpacing);
+                            let port_constraints = props
+                                .get_property(CoreOptions::PORT_CONSTRAINTS)
+                                .unwrap_or(PortConstraints::Undefined);
+                            let is_free_ports = !matches!(
+                                port_constraints,
+                                PortConstraints::FixedPos | PortConstraints::FixedRatio
+                            );
+
+                            if fixed_constraints
+                                && !compute_padding
+                                && !uniform_port_spacing
+                                && is_free_ports
+                            {
+                                let ports_overhang =
+                                    size_options.contains(&SizeOptions::PortsOverhang);
+                                let default_align = props
+                                    .get_property(CoreOptions::PORT_ALIGNMENT_DEFAULT)
+                                    .unwrap_or(PortAlignment::Justified);
+                                let east_align = if props
+                                    .has_property(CoreOptions::PORT_ALIGNMENT_EAST)
+                                {
+                                    props
+                                        .get_property(CoreOptions::PORT_ALIGNMENT_EAST)
+                                        .unwrap_or(default_align)
+                                } else {
+                                    default_align
+                                };
+                                let west_align = if props
+                                    .has_property(CoreOptions::PORT_ALIGNMENT_WEST)
+                                {
+                                    props
+                                        .get_property(CoreOptions::PORT_ALIGNMENT_WEST)
+                                        .unwrap_or(default_align)
+                                } else {
+                                    default_align
+                                };
+
+                                let mut all_ports_simple = true;
+                                for port in node_guard.ports() {
+                                    let mut pg = port.lock();
+                                    let side = pg.side();
+                                    if !matches!(side, PortSide::East | PortSide::West)
+                                        || !pg.labels().is_empty()
+                                        || pg
+                                            .shape()
+                                            .graph_element()
+                                            .properties()
+                                            .has_property(CoreOptions::PORT_BORDER_OFFSET)
+                                    {
+                                        all_ports_simple = false;
+                                        break;
+                                    }
+                                    let psz = *pg.shape().size_ref();
+                                    if side == PortSide::East {
+                                        east_buf.push((port.clone(), psz.x, psz.y));
+                                    } else {
+                                        west_buf.push((port.clone(), psz.x, psz.y));
+                                    }
+                                }
+
+                                if all_ports_simple {
+                                    drop(node_guard);
+                                    if !east_buf.is_empty() {
+                                        let east_min_content_y = calc_simple_vertical_min_content_y(
+                                            &east_buf,
+                                            graph_port_port_spacing,
+                                            east_align,
+                                        );
+                                        place_simple_vertical_ports(
+                                            &east_buf,
+                                            PortSide::East,
+                                            node_size.x,
+                                            0.0,
+                                            node_size.y,
+                                            cell_top_padding,
+                                            cell_bottom_padding,
+                                            east_min_content_y,
+                                            graph_port_port_spacing,
+                                            east_align,
+                                            ports_overhang,
+                                        );
+                                    }
+                                    if !west_buf.is_empty() {
+                                        // Match PortContextCreator clockwise reversal for West ports.
+                                        west_buf.reverse();
+                                        let west_min_content_y = calc_simple_vertical_min_content_y(
+                                            &west_buf,
+                                            graph_port_port_spacing,
+                                            west_align,
+                                        );
+                                        place_simple_vertical_ports(
+                                            &west_buf,
+                                            PortSide::West,
+                                            node_size.x,
+                                            0.0,
+                                            node_size.y,
+                                            cell_top_padding,
+                                            cell_bottom_padding,
+                                            west_min_content_y,
+                                            graph_port_port_spacing,
+                                            west_align,
+                                            ports_overhang,
+                                        );
+                                    }
+                                    handled_fast = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if is_normal && !handled_fast {
+                slow_nodes.push((node.clone(), true));
+                // Collect comment nodes attached to this normal node (matching LGraphAdapters::adapt).
+                let mut node_guard = node.lock();
+                if node_guard
+                    .shape()
+                    .graph_element()
+                    .properties()
+                    .has_property(InternalProperties::TOP_COMMENTS)
+                {
+                    if let Some(comments) =
+                        node_guard.get_property(InternalProperties::TOP_COMMENTS)
+                    {
+                        for comment in comments {
+                            slow_nodes.push((comment, false));
+                        }
+                    }
+                }
+                if node_guard
+                    .shape()
+                    .graph_element()
+                    .properties()
+                    .has_property(InternalProperties::BOTTOM_COMMENTS)
+                {
+                    if let Some(comments) =
+                        node_guard.get_property(InternalProperties::BOTTOM_COMMENTS)
+                    {
+                        for comment in comments {
+                            slow_nodes.push((comment, false));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if !slow_nodes.is_empty() {
+        let gprops = lazy_graph_props
+            .get_or_insert_with(|| Arc::new(graph.graph_element().properties().clone()));
+        for (node, with_graph_props) in slow_nodes {
+            let adapter = if with_graph_props {
+                LNodeAdapter::with_graph_properties(node, true, gprops.clone())
+            } else {
+                LNodeAdapter::new(node, false)
+            };
+            if NodeDimensionCalculation::needs_process_node_for_fixed_port_labels(&adapter) {
+                NodeLabelAndSizeCalculator::process_node(&adapter, layout_direction);
+                NodeLabelAndSizeCalculator::process(&adapter, layout_direction);
+            } else {
+                NodeLabelAndSizeCalculator::process(&adapter, layout_direction);
+            }
+        }
+    }
+}
+
 impl Default for LabelAndNodeSizeProcessor {
     fn default() -> Self {
         LabelAndNodeSizeProcessor
@@ -47,19 +401,6 @@ impl ILayoutProcessor<LGraph> for LabelAndNodeSizeProcessor {
     fn process(&mut self, graph: &mut LGraph, monitor: &mut dyn IElkProgressMonitor) {
         monitor.begin("Node and Port Label Placement and Node Sizing", 1.0);
 
-        let graph_port_spacing = graph
-            .get_property(LayeredOptions::SPACING_PORT_PORT)
-            .unwrap_or(10.0);
-        let graph_ports_surrounding = graph
-            .get_property(LayeredOptions::SPACING_PORTS_SURROUNDING)
-            .unwrap_or_default();
-        let graph_topdown_layout = graph
-            .get_property(CoreOptions::TOPDOWN_LAYOUT)
-            .unwrap_or(false);
-        let graph_node_size_fixed_graph_size = graph
-            .get_property(CoreOptions::NODE_SIZE_FIXED_GRAPH_SIZE)
-            .unwrap_or(false);
-
         // Step 1: Calculate node sizes and labels via NodeDimensionCalculation (matching Java).
         // Java's LabelAndNodeSizeProcessor calls NodeDimensionCalculation.calculateLabelAndNodeSizes()
         // once, which internally uses the full 7-phase process(). No Step 2 in Java.
@@ -67,18 +408,37 @@ impl ILayoutProcessor<LGraph> for LabelAndNodeSizeProcessor {
             eprintln!("label-node-size: step1 (node sizing) begin");
         }
 
-        let adapter = LGraphAdapters::adapt(graph, true, true, |node| {
-            node.node_type() == NodeType::Normal
-        });
-        NodeDimensionCalculation::calculate_label_and_node_sizes(&adapter);
+        if *USE_FULL_PROCESS && !*ENABLE_PHASE1_PORT_PLACEMENT {
+            process_nodes_fast_path(graph);
+            if ElkTrace::global().node_size {
+                eprintln!("label-node-size: step1 (node sizing) done");
+            }
+        } else {
+            let graph_port_spacing = graph
+                .get_property(LayeredOptions::SPACING_PORT_PORT)
+                .unwrap_or(10.0);
+            let graph_ports_surrounding = graph
+                .get_property(LayeredOptions::SPACING_PORTS_SURROUNDING)
+                .unwrap_or_default();
+            let graph_topdown_layout = graph
+                .get_property(CoreOptions::TOPDOWN_LAYOUT)
+                .unwrap_or(false);
+            let graph_node_size_fixed_graph_size = graph
+                .get_property(CoreOptions::NODE_SIZE_FIXED_GRAPH_SIZE)
+                .unwrap_or(false);
 
-        if ElkTrace::global().node_size {
-            eprintln!("label-node-size: step1 (node sizing) done");
-        }
+            let adapter = LGraphAdapters::adapt(graph, true, true, |node| {
+                node.node_type() == NodeType::Normal
+            });
+            NodeDimensionCalculation::calculate_label_and_node_sizes(&adapter);
 
-        // Step 2: Port placement workaround (not present in Java).
-        // Keep enabled by default for current behavior; allow disabling for parity experiments.
-        if *ENABLE_PHASE1_PORT_PLACEMENT {
+            if ElkTrace::global().node_size {
+                eprintln!("label-node-size: step1 (node sizing) done");
+            }
+
+            // Step 2: Port placement workaround (not present in Java).
+            // Keep enabled by default for current behavior; allow disabling for parity experiments.
+            if *ENABLE_PHASE1_PORT_PLACEMENT {
             if ElkTrace::global().node_size {
                 eprintln!("label-node-size: step2 (port placement) begin");
             }
@@ -350,8 +710,9 @@ impl ILayoutProcessor<LGraph> for LabelAndNodeSizeProcessor {
                     phase2f_repositioned_nodes
                 );
             }
-        } else if ElkTrace::global().node_size {
-            eprintln!("label-node-size: step2 skipped (experiment)");
+            } else if ElkTrace::global().node_size {
+                eprintln!("label-node-size: step2 skipped (experiment)");
+            }
         }
 
         // Phase 3: If the graph has external ports, handle labels of external port dummies
@@ -2648,12 +3009,102 @@ fn label_next_to_port(
 
 #[cfg(test)]
 mod tests {
-    use super::label_next_to_port;
-    use crate::org::eclipse::elk::alg::layered::graph::LPort;
+    use super::*;
+    use crate::org::eclipse::elk::alg::layered::graph::{LGraph, LNode, LPort, Layer};
+    use org_eclipse_elk_core::org::eclipse::elk::core::math::ElkMargin;
 
     #[test]
     fn label_next_to_port_outside_path_does_not_deadlock() {
         let port = LPort::new();
         assert!(!label_next_to_port(&port, false, true));
+    }
+
+    #[test]
+    fn fast_path_matches_node_dimension_calculation_across_alignments() {
+        let alignments = [
+            PortAlignment::Begin,
+            PortAlignment::Center,
+            PortAlignment::End,
+            PortAlignment::Distributed,
+            PortAlignment::Justified,
+        ];
+        for &default_align in &alignments {
+            for &overhang in &[false, true] {
+                for &node_h in &[20.0, 80.0] {
+                    let build = || {
+                        let g = LGraph::new();
+                        {
+                            let mut gg = g.lock();
+                            gg.set_property(CoreOptions::SPACING_PORT_PORT, Some(10.0));
+                            gg.set_property(
+                                CoreOptions::SPACING_PORTS_SURROUNDING,
+                                Some(ElkMargin::with_values(4.0, 2.0, 6.0, 2.0)),
+                            );
+                        }
+                        let layer = Layer::new(&g);
+                        g.lock().layers_mut().push(layer.clone());
+                        let node = LNode::new(&g);
+                        LNode::set_layer(&node, Some(layer));
+                        {
+                            let mut ng = node.lock();
+                            ng.shape().size().x = 40.0;
+                            ng.shape().size().y = node_h;
+                            ng.set_property(
+                                CoreOptions::PORT_ALIGNMENT_DEFAULT,
+                                Some(default_align),
+                            );
+                            if overhang {
+                                ng.set_property(
+                                    CoreOptions::NODE_SIZE_OPTIONS,
+                                    Some(EnumSet::of(&[SizeOptions::PortsOverhang])),
+                                );
+                            }
+                        }
+                        let mut ports = Vec::new();
+                        for (side, w, h) in [
+                            (PortSide::East, 6.0, 6.0),
+                            (PortSide::East, 4.0, 8.0),
+                            (PortSide::East, 5.0, 5.0),
+                            (PortSide::West, 6.0, 6.0),
+                            (PortSide::West, 3.0, 7.0),
+                        ] {
+                            let p = LPort::new();
+                            {
+                                let mut pg = p.lock();
+                                pg.set_side(side);
+                                pg.shape().size().x = w;
+                                pg.shape().size().y = h;
+                            }
+                            LPort::set_node(&p, Some(node.clone()));
+                            ports.push(p);
+                        }
+                        (g, ports)
+                    };
+
+                    let (g_fast, p_fast) = build();
+                    {
+                        let mut gg = g_fast.lock();
+                        process_nodes_fast_path(&mut gg);
+                    }
+                    let (g_ref, p_ref) = build();
+                    {
+                        let mut gg = g_ref.lock();
+                        let adapter = LGraphAdapters::adapt(&mut gg, true, true, |n| {
+                            n.node_type() == NodeType::Normal
+                        });
+                        NodeDimensionCalculation::calculate_label_and_node_sizes(&adapter);
+                    }
+                    for (pf, pr) in p_fast.iter().zip(p_ref.iter()) {
+                        let a = *pf.lock().shape().position_ref();
+                        let b = *pr.lock().shape().position_ref();
+                        assert_eq!(
+                            (a.x.to_bits(), a.y.to_bits()),
+                            (b.x.to_bits(), b.y.to_bits()),
+                            "mismatch for align={default_align:?} overhang={overhang} h={node_h}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

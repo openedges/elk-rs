@@ -22,6 +22,8 @@ pub struct LEdge {
     bend_points: KVectorChain,
     source: Option<LPortWeak>,
     target: Option<LPortWeak>,
+    source_node_ptr: usize,
+    target_node_ptr: usize,
     labels: Vec<LLabelRef>,
 }
 
@@ -32,8 +34,30 @@ impl LEdge {
             bend_points: KVectorChain::new(),
             source: None,
             target: None,
+            source_node_ptr: 0,
+            target_node_ptr: 0,
             labels: Vec::new(),
         }))
+    }
+
+    #[inline]
+    pub(crate) fn set_source_node_ptr_cached(&mut self, ptr: usize) {
+        self.source_node_ptr = ptr;
+    }
+
+    #[inline]
+    pub(crate) fn set_target_node_ptr_cached(&mut self, ptr: usize) {
+        self.target_node_ptr = ptr;
+    }
+
+    #[inline]
+    pub(crate) fn source_node_ptr_cached(&self) -> usize {
+        self.source_node_ptr
+    }
+
+    #[inline]
+    pub(crate) fn target_node_ptr_cached(&self) -> usize {
+        self.target_node_ptr
     }
 
     pub fn graph_element(&mut self) -> &mut LGraphElement {
@@ -73,16 +97,18 @@ impl LEdge {
             }
         }
 
-        if let Some(source_ref) = &source {
-            {
-                let mut port = source_ref.lock();
-                port.outgoing_edges_mut().push(edge.clone());
-            }
-        }
+        let src_node_ptr = if let Some(source_ref) = &source {
+            let mut port = source_ref.lock();
+            port.outgoing_edges_mut().push(edge.clone());
+            port.owner_node_ptr()
+        } else {
+            0
+        };
 
         {
             let mut edge_guard = edge.lock();
             edge_guard.source = source.as_ref().map(Arc::downgrade);
+            edge_guard.source_node_ptr = src_node_ptr;
         }
     }
 
@@ -95,16 +121,18 @@ impl LEdge {
             }
         }
 
-        if let Some(target_ref) = &target {
-            {
-                let mut port = target_ref.lock();
-                port.incoming_edges_mut().push(edge.clone());
-            }
-        }
+        let tgt_node_ptr = if let Some(target_ref) = &target {
+            let mut port = target_ref.lock();
+            port.incoming_edges_mut().push(edge.clone());
+            port.owner_node_ptr()
+        } else {
+            0
+        };
 
         {
             let mut edge_guard = edge.lock();
             edge_guard.target = target.as_ref().map(Arc::downgrade);
+            edge_guard.target_node_ptr = tgt_node_ptr;
         }
     }
 
@@ -115,23 +143,31 @@ impl LEdge {
             remove_arc(port.incoming_edges_mut(), edge);
         }
 
-        if let Some(target_ref) = &target {
-            {
-                let mut port = target_ref.lock();
-                if index > port.incoming_edges().len() {
-                    panic!("index out of bounds");
-                }
-                port.incoming_edges_mut().insert(index, edge.clone());
+        let tgt_node_ptr = if let Some(target_ref) = &target {
+            let mut port = target_ref.lock();
+            if index > port.incoming_edges().len() {
+                panic!("index out of bounds");
             }
-        }
+            port.incoming_edges_mut().insert(index, edge.clone());
+            port.owner_node_ptr()
+        } else {
+            0
+        };
 
         {
             let mut edge_guard = edge.lock();
             edge_guard.target = target.as_ref().map(Arc::downgrade);
+            edge_guard.target_node_ptr = tgt_node_ptr;
         }
     }
 
+    #[inline]
     pub fn is_self_loop(&self) -> bool {
+        // Fast-reject non-self-loops (99.9%+ of edges) with zero weak upgrades or locks.
+        // Confirm actual matches via live Weak::upgrade to remain 100% ABA-safe.
+        if self.source_node_ptr == 0 || self.source_node_ptr != self.target_node_ptr {
+            return false;
+        }
         match (self.source(), self.target()) {
             (Some(source), Some(target)) => {
                 let source_node = source.lock().node();
@@ -383,5 +419,45 @@ impl fmt::Display for LEdge {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::org::eclipse::elk::alg::layered::graph::{LGraph, LNode, LPort};
+
+    #[test]
+    fn is_self_loop_tracks_cached_owner_ptrs_on_port_moves() {
+        let g = LGraph::new();
+        let n1 = LNode::new(&g);
+        let n2 = LNode::new(&g);
+        let p1 = LPort::new();
+        let p2 = LPort::new();
+        let e = LEdge::new();
+
+        // Detached ports cannot form a self-loop.
+        LEdge::set_source(&e, Some(p1.clone()));
+        LEdge::set_target(&e, Some(p2.clone()));
+        assert!(!e.lock().is_self_loop());
+
+        // Attach to distinct nodes -> not a self-loop.
+        LPort::set_node(&p1, Some(n1.clone()));
+        LPort::set_node(&p2, Some(n2.clone()));
+        assert!(!e.lock().is_self_loop());
+
+        // Move p2 onto n1 -> becomes a self-loop immediately.
+        LPort::set_node(&p2, Some(n1.clone()));
+        assert!(e.lock().is_self_loop());
+
+        // Detach p1 -> no longer a self-loop.
+        LPort::set_node(&p1, None);
+        assert!(!e.lock().is_self_loop());
+
+        // Move p1 back onto n1 -> self-loop again.
+        LPort::set_node(&p1, Some(n1.clone()));
+        assert!(e.lock().is_self_loop());
+        drop(n1);
+        assert!(!e.lock().is_self_loop());
     }
 }

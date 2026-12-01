@@ -73,6 +73,11 @@ pub struct SplineSegment {
     pub x_delta: f64,
     pub source_port: Option<LPortRef>,
     pub target_port: Option<LPortRef>,
+    /// Keeps detached dummy port owners (e.g., `LabelDummy` removed by `LabelDummyRemover`)
+    /// alive until `FinalSplineBendpointsCalculator` reads `source_port`/`target_port`
+    /// anchors, matching Java GC reachability (`SplineSegment -> LPort -> LNode`).
+    pub(crate) source_port_owner: Option<LNodeRef>,
+    pub(crate) target_port_owner: Option<LNodeRef>,
     pub initial_segment: bool,
     pub last_segment: bool,
     pub source_node: Option<LNodeRef>,
@@ -205,6 +210,8 @@ impl SplineSegment {
             x_delta: 0.0,
             source_port: None,
             target_port: None,
+            source_port_owner: None,
+            target_port_owner: None,
             initial_segment: false,
             last_segment: false,
             source_node: None,

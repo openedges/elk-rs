@@ -100,6 +100,13 @@ impl FinalSplineBendpointsCalculator {
                 edge_guard.bend_points().add_all(&reversed.to_array());
             }
         }
+
+        // Release strong port-owner references now that control points are finalized.
+        {
+            let mut segment_guard = segment.lock();
+            segment_guard.source_port_owner = None;
+            segment_guard.target_port_owner = None;
+        }
     }
 
     fn calculate_control_points_straight(&self, segment: &SegmentSnapshot) {
@@ -563,31 +570,42 @@ impl ILayoutProcessor<LGraph> for FinalSplineBendpointsCalculator {
         }
 
         for edge in &start_edges {
-            let spline_segments = edge
-                .lock()
-                .get_property(InternalProperties::SPLINE_ROUTE_START);
+            let spline_segments = {
+                let mut edge_guard = edge.lock();
+                let segs = edge_guard.get_property(InternalProperties::SPLINE_ROUTE_START);
+                if segs.is_some() {
+                    edge_guard.set_property::<Vec<SplineSegmentRef>>(
+                        InternalProperties::SPLINE_ROUTE_START,
+                        None,
+                    );
+                }
+                segs
+            };
             if let Some(spline) = spline_segments {
                 for segment in &spline {
                     self.calculate_control_points(segment);
                 }
-                edge.lock().set_property::<Vec<SplineSegmentRef>>(
-                    InternalProperties::SPLINE_ROUTE_START,
-                    None,
-                );
             }
         }
 
         for edge in &start_edges {
-            let surviving_edge = edge
-                .lock()
-                .get_property(InternalProperties::SPLINE_SURVIVING_EDGE);
-            let edge_chain = edge
-                .lock()
-                .get_property(InternalProperties::SPLINE_EDGE_CHAIN)
-                .unwrap_or_default();
+            let (surviving_edge, edge_chain) = {
+                let mut edge_guard = edge.lock();
+                let surviving = edge_guard.get_property(InternalProperties::SPLINE_SURVIVING_EDGE);
+                if surviving.is_some() {
+                    edge_guard.set_property::<LEdgeRef>(
+                        InternalProperties::SPLINE_SURVIVING_EDGE,
+                        None,
+                    );
+                }
+                let chain = edge_guard
+                    .get_property(InternalProperties::SPLINE_EDGE_CHAIN)
+                    .unwrap_or_default();
+                edge_guard
+                    .set_property::<Vec<LEdgeRef>>(InternalProperties::SPLINE_EDGE_CHAIN, None);
+                (surviving, chain)
+            };
             self.calculate_bezier_bend_points(edge_chain, surviving_edge);
-            edge.lock()
-                .set_property::<Vec<LEdgeRef>>(InternalProperties::SPLINE_EDGE_CHAIN, None);
         }
     }
 }
@@ -666,5 +684,172 @@ impl SegmentSnapshot {
             target_node: segment.target_node.clone(),
             inverse_order: segment.inverse_order,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::org::eclipse::elk::alg::layered::graph::{LEdge, LGraph, LNode, LPort, Layer, NodeType};
+    use crate::org::eclipse::elk::alg::layered::options::LayeredMetaDataProvider;
+    use crate::org::eclipse::elk::alg::layered::p5edges::splines::spline_segment::{
+        SideToProcess, SplineSegment,
+    };
+    use org_eclipse_elk_core::org::eclipse::elk::core::data::LayoutMetaDataService;
+    use org_eclipse_elk_core::org::eclipse::elk::core::options::port_side::PortSide;
+    use org_eclipse_elk_core::org::eclipse::elk::core::util::NullElkProgressMonitor;
+
+    #[test]
+    fn spline_segment_preserves_detached_dummy_port_anchor_until_final_calculation() {
+        LayoutMetaDataService::get_instance()
+            .register_layout_meta_data_provider(&LayeredMetaDataProvider);
+        let graph = LGraph::new();
+        let l0 = Layer::new(&graph);
+        let l1 = Layer::new(&graph);
+        {
+            let mut g = graph.lock();
+            g.layers_mut().push(l0.clone());
+            g.layers_mut().push(l1.clone());
+        }
+
+        let src_node = LNode::new(&graph);
+        {
+            let mut n = src_node.lock();
+            n.set_node_type(NodeType::Normal);
+            n.shape().position().x = 340.0;
+            n.shape().position().y = -81.3333;
+            n.shape().size().x = 80.0;
+            n.shape().size().y = 34.0;
+        }
+        LNode::set_layer(&src_node, Some(l0.clone()));
+
+        let neighbor_node = LNode::new(&graph);
+        {
+            let mut n = neighbor_node.lock();
+            n.set_node_type(NodeType::Normal);
+            n.shape().position().x = 293.0;
+            n.shape().position().y = -27.3333;
+            n.shape().size().x = 34.0;
+            n.shape().size().y = 34.0;
+        }
+        LNode::set_layer(&neighbor_node, Some(l0.clone()));
+
+        let label_dummy = LNode::new(&graph);
+        {
+            let mut n = label_dummy.lock();
+            n.set_node_type(NodeType::Label);
+            n.shape().position().x = 460.0;
+            n.shape().position().y = -19.6667;
+            n.shape().size().x = 49.0;
+            n.shape().size().y = 21.0;
+        }
+        LNode::set_layer(&label_dummy, Some(l1.clone()));
+
+        let src_port = LPort::new();
+        {
+            let mut p = src_port.lock();
+            p.set_side(PortSide::East);
+            p.shape().position().x = 80.0;
+            p.shape().position().y = 25.5;
+        }
+        LPort::set_node(&src_port, Some(src_node.clone()));
+
+        let dummy_west_port = LPort::new();
+        dummy_west_port.lock().set_side(PortSide::West);
+        LPort::set_node(&dummy_west_port, Some(label_dummy.clone()));
+
+        let edge = LEdge::new();
+        LEdge::set_source(&edge, Some(src_port.clone()));
+        LEdge::set_target(&edge, Some(dummy_west_port.clone()));
+
+        let seg = SplineSegment::new_single_edge(&edge, SideToProcess::Left, SideToProcess::Right);
+        {
+            let mut s = seg.lock();
+            s.bounding_box = ElkRectangle::with_values(430.0, -55.8333, 20.0, 36.1667);
+            s.initial_segment = true;
+            s.source_port = Some(src_port.clone());
+            s.target_port = Some(dummy_west_port.clone());
+            s.source_port_owner = src_port.lock().node();
+            s.target_port_owner = dummy_west_port.lock().node();
+            s.source_node = Some(src_node.clone());
+        }
+        edge.lock()
+            .set_property(InternalProperties::SPLINE_ROUTE_START, Some(vec![seg.clone()]));
+
+        // Detach and drop the caller's strong reference to `label_dummy`, mirroring LabelDummyRemover.
+        LNode::set_layer(&label_dummy, None);
+        drop(label_dummy);
+
+        // `dummy_west_port.absolute_anchor()` must still resolve via `seg.target_port_owner`.
+        let anchor = dummy_west_port
+            .lock()
+            .absolute_anchor()
+            .expect("detached label dummy anchor must remain alive for spline calculation");
+        assert!((anchor.x - 460.0).abs() < 1e-9);
+        assert!((anchor.y - (-19.6667)).abs() < 1e-9);
+
+        // Running FinalSplineBendpointsCalculator must shortcut source (2 control points, not 4)
+        // and release `target_port_owner` afterwards so the dummy drops cleanly.
+        let mut calc = FinalSplineBendpointsCalculator::default();
+        let mut monitor = NullElkProgressMonitor;
+        calc.process(&mut graph.lock(), &mut monitor);
+
+        assert_eq!(edge.lock().bend_points_ref().size(), 2);
+        assert!(seg.lock().source_port_owner.is_none());
+        assert!(seg.lock().target_port_owner.is_none());
+        assert!(dummy_west_port.lock().node().is_none());
+    }
+
+    #[test]
+    fn spline_surviving_edge_self_cycle_is_cleared() {
+        LayoutMetaDataService::get_instance()
+            .register_layout_meta_data_provider(&LayeredMetaDataProvider);
+        let graph = LGraph::new();
+        let l0 = Layer::new(&graph);
+        let l1 = Layer::new(&graph);
+        {
+            let mut g = graph.lock();
+            g.layers_mut().push(l0.clone());
+            g.layers_mut().push(l1.clone());
+        }
+        let n0 = LNode::new(&graph);
+        n0.lock().set_node_type(NodeType::Normal);
+        LNode::set_layer(&n0, Some(l0));
+        let n1 = LNode::new(&graph);
+        n1.lock().set_node_type(NodeType::Normal);
+        LNode::set_layer(&n1, Some(l1));
+
+        let p0 = LPort::new();
+        p0.lock().set_side(PortSide::East);
+        LPort::set_node(&p0, Some(n0));
+        let p1 = LPort::new();
+        p1.lock().set_side(PortSide::West);
+        LPort::set_node(&p1, Some(n1));
+
+        let edge = LEdge::new();
+        LEdge::set_source(&edge, Some(p0));
+        LEdge::set_target(&edge, Some(p1));
+
+        let seg = SplineSegment::new_single_edge(&edge, SideToProcess::Left, SideToProcess::Right);
+        {
+            let mut eg = edge.lock();
+            eg.set_property(InternalProperties::SPLINE_ROUTE_START, Some(vec![seg]));
+            eg.set_property(InternalProperties::SPLINE_EDGE_CHAIN, Some(vec![edge.clone()]));
+            eg.set_property(
+                InternalProperties::SPLINE_SURVIVING_EDGE,
+                Some(edge.clone()),
+            );
+        }
+
+        let mut calc = FinalSplineBendpointsCalculator::default();
+        let mut monitor = NullElkProgressMonitor;
+        calc.process(&mut graph.lock(), &mut monitor);
+
+        let eg = edge.lock();
+        assert!(eg.get_property(InternalProperties::SPLINE_ROUTE_START).is_none());
+        assert!(eg.get_property(InternalProperties::SPLINE_EDGE_CHAIN).is_none());
+        assert!(eg
+            .get_property(InternalProperties::SPLINE_SURVIVING_EDGE)
+            .is_none());
     }
 }

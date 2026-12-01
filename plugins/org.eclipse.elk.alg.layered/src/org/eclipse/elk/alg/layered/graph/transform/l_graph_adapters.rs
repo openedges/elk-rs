@@ -167,7 +167,7 @@ pub struct LNodeAdapter {
 }
 
 impl LNodeAdapter {
-    fn new(node: LNodeRef, transparent_north_south_edges: bool) -> Self {
+    pub(crate) fn new(node: LNodeRef, transparent_north_south_edges: bool) -> Self {
         LNodeAdapter {
             node,
             volatile_id: Cell::new(0),
@@ -176,7 +176,7 @@ impl LNodeAdapter {
         }
     }
 
-    fn with_graph_properties(
+    pub(crate) fn with_graph_properties(
         node: LNodeRef,
         transparent_north_south_edges: bool,
         graph_properties: Arc<MapPropertyHolder>,

@@ -22,13 +22,126 @@ use crate::org::eclipse::elk::alg::layered::components::ComponentsProcessor;
 use crate::org::eclipse::elk::alg::layered::compound::{
     CompoundGraphPostprocessor, CompoundGraphPreprocessor,
 };
-use crate::org::eclipse::elk::alg::layered::graph::{LGraph, LGraphRef, NodeType};
+use crate::org::eclipse::elk::alg::layered::graph::{LEdgeRef, LGraph, LGraphRef, NodeType};
 use crate::org::eclipse::elk::alg::layered::graph_configurator::GraphConfigurator;
 use crate::org::eclipse::elk::alg::layered::options::{
     CrossingMinimizationStrategy, GraphProperties, GreedySwitchType, InternalProperties,
     LayeredOptions,
 };
+use crate::org::eclipse::elk::alg::layered::p5edges::splines::spline_segment::SplineSegmentRef;
 use crate::org::eclipse::elk::alg::layered::trace_recorder;
+
+/// Breaks spline-router `Arc` property cycles (`SPLINE_ROUTE_START`, `SPLINE_EDGE_CHAIN`,
+/// `SPLINE_SURVIVING_EDGE`) if layout exits early due to cancellation or unwinding before
+/// `FinalSplineBendpointsCalculator` finishes. Zero-cost on normal completion.
+struct SplineCleanupGuard<'a> {
+    graphs: &'a [LGraphRef],
+    disarmed: bool,
+}
+
+impl<'a> SplineCleanupGuard<'a> {
+    #[inline]
+    fn new(graphs: &'a [LGraphRef]) -> Self {
+        Self {
+            graphs,
+            disarmed: false,
+        }
+    }
+
+    #[inline]
+    fn disarm(&mut self) {
+        self.disarmed = true;
+    }
+}
+
+impl Drop for SplineCleanupGuard<'_> {
+    fn drop(&mut self) {
+        if self.disarmed {
+            return;
+        }
+        for lgraph in self.graphs {
+            let Some(graph_guard) = lgraph.try_lock() else {
+                continue;
+            };
+            let layers = graph_guard.layers().clone();
+            let layerless = graph_guard.layerless_nodes().clone();
+            drop(graph_guard);
+
+            let clear_node_edges = |node: &crate::org::eclipse::elk::alg::layered::graph::LNodeRef| {
+                let Some(node_guard) = node.try_lock() else {
+                    return;
+                };
+                let ports = node_guard.ports().clone();
+                drop(node_guard);
+                for port in ports {
+                    let Some(port_guard) = port.try_lock() else {
+                        continue;
+                    };
+                    let edges = port_guard.outgoing_edges().clone();
+                    drop(port_guard);
+                    for edge in edges {
+                        let Some(mut edge_guard) = edge.try_lock() else {
+                            continue;
+                        };
+                        if let Some(segments) =
+                            edge_guard.get_property(InternalProperties::SPLINE_ROUTE_START)
+                        {
+                            edge_guard.set_property::<Vec<SplineSegmentRef>>(
+                                InternalProperties::SPLINE_ROUTE_START,
+                                None,
+                            );
+                            for seg in segments {
+                                if let Some(mut sg) = seg.try_lock() {
+                                    sg.source_port_owner = None;
+                                    sg.target_port_owner = None;
+                                    sg.source_node = None;
+                                    sg.target_node = None;
+                                    sg.source_port = None;
+                                    sg.target_port = None;
+                                    sg.left_ports.clear();
+                                    sg.right_ports.clear();
+                                    sg.edges.clear();
+                                }
+                            }
+                        }
+                        if edge_guard
+                            .get_property(InternalProperties::SPLINE_EDGE_CHAIN)
+                            .is_some()
+                        {
+                            edge_guard.set_property::<Vec<LEdgeRef>>(
+                                InternalProperties::SPLINE_EDGE_CHAIN,
+                                None,
+                            );
+                        }
+                        if edge_guard
+                            .get_property(InternalProperties::SPLINE_SURVIVING_EDGE)
+                            .is_some()
+                        {
+                            edge_guard.set_property::<LEdgeRef>(
+                                InternalProperties::SPLINE_SURVIVING_EDGE,
+                                None,
+                            );
+                        }
+                    }
+                }
+            };
+
+            for layer in layers {
+                let Some(layer_guard) = layer.try_lock() else {
+                    continue;
+                };
+                let nodes = layer_guard.nodes().clone();
+                drop(layer_guard);
+                for node in &nodes {
+                    clear_node_edges(node);
+                }
+            }
+            for node in &layerless {
+                clear_node_edges(node);
+            }
+        }
+    }
+}
 
 thread_local! {
     static TRACE_STEP_COUNTER: Cell<usize> = const { Cell::new(0) };
@@ -547,6 +660,7 @@ impl ElkLayered {
             })
             .unwrap_or_else(|| graphs_and_algorithms.len().saturating_sub(1));
 
+        let mut spline_cleanup = SplineCleanupGuard::new(&graphs);
         while graphs_and_algorithms[root_index].index
             < graphs_and_algorithms[root_index].processors.len()
         {
@@ -590,6 +704,7 @@ impl ElkLayered {
             }
         }
 
+        spline_cleanup.disarm();
         monitor.done();
     }
 
@@ -633,6 +748,7 @@ impl ElkLayered {
         }
 
         let monitor_progress = 1.0 / processors.len() as f32;
+        let mut spline_cleanup = SplineCleanupGuard::new(std::slice::from_ref(lgraph));
 
         for processor in processors.iter() {
             if monitor.is_canceled() {
@@ -642,6 +758,7 @@ impl ElkLayered {
             let mut sub_monitor = monitor.sub_task(monitor_progress);
             self.run_processor_for_graph(lgraph, processor, sub_monitor.as_mut());
         }
+        spline_cleanup.disarm();
     }
 
     fn run_processor_for_graph(

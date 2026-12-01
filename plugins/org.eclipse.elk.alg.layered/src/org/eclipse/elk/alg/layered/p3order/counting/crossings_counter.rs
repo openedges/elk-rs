@@ -157,8 +157,7 @@ impl CrossingsCounter {
             return 0;
         }
         let rc = right_count as usize;
-        let first_index = rc.next_power_of_two();
-        let tree_len = first_index * 2;
+        let tree_len = rc + 1;
         if self.bjm_tree.len() < tree_len {
             self.bjm_tree.resize(tree_len, 0);
         }
@@ -174,13 +173,17 @@ impl CrossingsCounter {
                 let other = snap.port_single_neighbor($pid);
                 if other != u32::MAX {
                     let end_pos = port_positions[other as usize] as usize;
-                    let mut idx = end_pos + first_index;
-                    tree[idx] += 1;
-                    while idx > 1 {
-                        let mask = -((idx & 1) as i32);
-                        crossings += tree[idx - 1] & mask;
-                        idx >>= 1;
-                        tree[idx] += 1;
+                    if end_pos < rc {
+                        let mut q = end_pos;
+                        while q > 0 {
+                            crossings += tree[q];
+                            q &= q - 1;
+                        }
+                        let mut u = end_pos + 1;
+                        while u <= rc {
+                            tree[u] += 1;
+                            u += u & u.wrapping_neg();
+                        }
                     }
                 } else {
                     let preds = snap.port_predecessors($pid);
@@ -189,29 +192,31 @@ impl CrossingsCounter {
                         ends.clear();
                         for &other_pid in preds {
                             let end_pos = port_positions[other_pid as usize] as usize;
-                            let mut idx = end_pos + first_index;
-                            while idx > 1 {
-                                let mask = -((idx & 1) as i32);
-                                crossings += tree[idx - 1] & mask;
-                                idx >>= 1;
+                            if end_pos < rc {
+                                let mut q = end_pos;
+                                while q > 0 {
+                                    crossings += tree[q];
+                                    q &= q - 1;
+                                }
+                                ends.push(end_pos);
                             }
-                            ends.push(end_pos);
                         }
                         for &other_pid in succs {
                             let end_pos = port_positions[other_pid as usize] as usize;
-                            let mut idx = end_pos + first_index;
-                            while idx > 1 {
-                                let mask = -((idx & 1) as i32);
-                                crossings += tree[idx - 1] & mask;
-                                idx >>= 1;
+                            if end_pos < rc {
+                                let mut q = end_pos;
+                                while q > 0 {
+                                    crossings += tree[q];
+                                    q &= q - 1;
+                                }
+                                ends.push(end_pos);
                             }
-                            ends.push(end_pos);
                         }
                         for &end_pos in ends.iter() {
-                            let mut idx = end_pos + first_index;
-                            while idx >= 1 {
-                                tree[idx] += 1;
-                                idx >>= 1;
+                            let mut u = end_pos + 1;
+                            while u <= rc {
+                                tree[u] += 1;
+                                u += u & u.wrapping_neg();
                             }
                         }
                     }
@@ -305,8 +310,7 @@ impl CrossingsCounter {
             return 0;
         }
         let rc = right_count as usize;
-        let first_index = rc.next_power_of_two();
-        let tree_len = first_index * 2;
+        let tree_len = rc + 1;
         if self.bjm_tree.len() < tree_len {
             self.bjm_tree.resize(tree_len, 0);
         }
@@ -323,13 +327,17 @@ impl CrossingsCounter {
                 let other = snap.port_single_neighbor($pid);
                 if other != u32::MAX {
                     let end_pos = port_positions[other as usize] as usize;
-                    let mut idx = end_pos + first_index;
-                    tree[idx] += 1;
-                    while idx > 1 {
-                        let mask = -((idx & 1) as i32);
-                        crossings += tree[idx - 1] & mask;
-                        idx >>= 1;
-                        tree[idx] += 1;
+                    if end_pos < rc {
+                        let mut q = end_pos;
+                        while q > 0 {
+                            crossings += tree[q];
+                            q &= q - 1;
+                        }
+                        let mut u = end_pos + 1;
+                        while u <= rc {
+                            tree[u] += 1;
+                            u += u & u.wrapping_neg();
+                        }
                     }
                 } else {
                     let preds = snap.port_predecessors($pid);
@@ -338,29 +346,31 @@ impl CrossingsCounter {
                         ends.clear();
                         for &other_pid in preds {
                             let end_pos = port_positions[other_pid as usize] as usize;
-                            let mut idx = end_pos + first_index;
-                            while idx > 1 {
-                                let mask = -((idx & 1) as i32);
-                                crossings += tree[idx - 1] & mask;
-                                idx >>= 1;
+                            if end_pos < rc {
+                                let mut q = end_pos;
+                                while q > 0 {
+                                    crossings += tree[q];
+                                    q &= q - 1;
+                                }
+                                ends.push(end_pos);
                             }
-                            ends.push(end_pos);
                         }
                         for &other_pid in succs {
                             let end_pos = port_positions[other_pid as usize] as usize;
-                            let mut idx = end_pos + first_index;
-                            while idx > 1 {
-                                let mask = -((idx & 1) as i32);
-                                crossings += tree[idx - 1] & mask;
-                                idx >>= 1;
+                            if end_pos < rc {
+                                let mut q = end_pos;
+                                while q > 0 {
+                                    crossings += tree[q];
+                                    q &= q - 1;
+                                }
+                                ends.push(end_pos);
                             }
-                            ends.push(end_pos);
                         }
                         for &end_pos in ends.iter() {
-                            let mut idx = end_pos + first_index;
-                            while idx >= 1 {
-                                tree[idx] += 1;
-                                idx >>= 1;
+                            let mut u = end_pos + 1;
+                            while u <= rc {
+                                tree[u] += 1;
+                                u += u & u.wrapping_neg();
                             }
                         }
                     }

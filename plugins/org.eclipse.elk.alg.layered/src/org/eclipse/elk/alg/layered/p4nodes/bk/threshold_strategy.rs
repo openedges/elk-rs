@@ -1,22 +1,20 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 
 use org_eclipse_elk_core::org::eclipse::elk::core::util::elk_trace::ElkTrace;
 
-use crate::org::eclipse::elk::alg::layered::graph::LEdgeRef;
-
 use super::aligned_layout::{BKAlignedLayout, HDirection, VDirection};
 use super::neighborhood_information::NeighborhoodInformation;
-use super::util::{node_id, port_node_id_a, port_offset_y_a};
 
 const THRESHOLD: f64 = f64::MAX;
 const EPSILON: f64 = 0.0001;
 
 pub trait ThresholdStrategy {
-    fn init(&mut self);
+    fn init(&mut self, node_count: usize);
     fn finish_block(&mut self, root: usize);
     fn calculate_threshold(
         &mut self,
         bal: &mut BKAlignedLayout,
+        ni: &NeighborhoodInformation,
         old_thresh: f64,
         block_root: usize,
         current_node: usize,
@@ -39,13 +37,14 @@ impl Default for NullThresholdStrategy {
 }
 
 impl ThresholdStrategy for NullThresholdStrategy {
-    fn init(&mut self) {}
+    fn init(&mut self, _node_count: usize) {}
 
     fn finish_block(&mut self, _root: usize) {}
 
     fn calculate_threshold(
         &mut self,
         bal: &mut BKAlignedLayout,
+        _ni: &NeighborhoodInformation,
         _old_thresh: f64,
         _block_root: usize,
         _current_node: usize,
@@ -60,7 +59,7 @@ impl ThresholdStrategy for NullThresholdStrategy {
 }
 
 pub struct SimpleThresholdStrategy {
-    block_finished: HashSet<usize>,
+    block_finished: Vec<bool>,
     post_process_queue: VecDeque<Postprocessable>,
     post_process_stack: Vec<Postprocessable>,
 }
@@ -68,59 +67,58 @@ pub struct SimpleThresholdStrategy {
 impl SimpleThresholdStrategy {
     pub fn new() -> Self {
         SimpleThresholdStrategy {
-            block_finished: HashSet::new(),
+            block_finished: Vec::new(),
             post_process_queue: VecDeque::new(),
             post_process_stack: Vec::new(),
         }
     }
 
-    fn pick_edge(&mut self, bal: &BKAlignedLayout, mut pp: Postprocessable) -> Postprocessable {
-        let free_node = &bal.nodes_by_id[pp.free];
+    fn pick_edge(
+        &mut self,
+        bal: &BKAlignedLayout,
+        ni: &NeighborhoodInformation,
+        mut pp: Postprocessable,
+    ) -> Postprocessable {
         let edges = if pp.is_root {
             if bal.hdir == Some(HDirection::Right) {
-                free_node
-                    .lock().incoming_edges()
+                ni.in_edges(pp.free)
             } else {
-                free_node
-                    .lock().outgoing_edges()
+                ni.out_edges(pp.free)
             }
         } else if bal.hdir == Some(HDirection::Left) {
-            free_node
-                .lock().incoming_edges()
+            ni.in_edges(pp.free)
         } else {
-            free_node
-                .lock().outgoing_edges()
+            ni.out_edges(pp.free)
         };
 
-        let mut has_edges = false;
-        for edge in edges {
-            let only_dummies = bal.od[bal.root[pp.free]];
-            if !only_dummies {
-                let in_layer = edge
-                    .lock().is_in_layer_edge();
-                if in_layer {
-                    continue;
-                }
-            }
+        let free_root = bal.root[pp.free];
+        let only_dummies = bal.od[free_root];
+        let free_su = bal.su[free_root];
+        let free_u32 = pp.free as u32;
 
-            if bal.su[bal.root[pp.free]] {
+        let mut has_edges = false;
+        for &eid in edges {
+            let e = ni.edges[eid as usize];
+            if !only_dummies && e.is_in_layer {
+                continue;
+            }
+            if free_su {
                 continue;
             }
 
             has_edges = true;
 
-            let other_node_id = {
-                let other = edge.lock().other_node(free_node);
-                Some(node_id(&other))
+            let other_u32 = if e.src_node == free_u32 {
+                e.tgt_node
+            } else {
+                e.src_node
             };
-            if let Some(other_node_id) = other_node_id {
-                if other_node_id >= bal.root.len() {
-                    continue;
-                }
+            let other_node_id = other_u32 as usize;
+            if other_node_id < bal.root.len() {
                 let other_root = bal.root[other_node_id];
-                if self.block_finished.contains(&other_root) {
+                if self.block_finished[other_root] {
                     pp.has_edges = true;
-                    pp.edge = Some(edge);
+                    pp.edge = Some(eid);
                     return pp;
                 }
             }
@@ -131,14 +129,20 @@ impl SimpleThresholdStrategy {
         pp
     }
 
-    fn get_bound(&mut self, bal: &mut BKAlignedLayout, block_node: usize, is_root: bool) -> f64 {
+    fn get_bound(
+        &mut self,
+        bal: &mut BKAlignedLayout,
+        ni: &NeighborhoodInformation,
+        block_node: usize,
+        is_root: bool,
+    ) -> f64 {
         let trace = ElkTrace::global().bk_thresh;
         let invalid = match bal.vdir {
             Some(VDirection::Up) => f64::INFINITY,
             _ => f64::NEG_INFINITY,
         };
 
-        let pick = self.pick_edge(bal, Postprocessable::new(block_node, is_root));
+        let pick = self.pick_edge(bal, ni, Postprocessable::new(block_node, is_root));
 
         if pick.edge.is_none() && pick.has_edges {
             if trace {
@@ -151,75 +155,45 @@ impl SimpleThresholdStrategy {
             return invalid;
         }
 
-        let Some(edge) = pick.edge else {
+        let Some(eid) = pick.edge else {
             return invalid;
         };
 
-        let (left_port, right_port) = {
-            let edge_guard = edge.lock();
-            (edge_guard.source().unwrap(), edge_guard.target().unwrap())
-        };
+        let e = ni.edges[eid as usize];
+        let left_node_id = e.src_node as usize;
+        let right_node_id = e.tgt_node as usize;
+        if left_node_id >= bal.root.len() || right_node_id >= bal.root.len() {
+            return invalid;
+        }
 
         let threshold = if is_root {
-            let root_port = if bal.hdir == Some(HDirection::Right) {
-                right_port.clone()
-            } else {
-                left_port.clone()
-            };
-            let other_port = if bal.hdir == Some(HDirection::Right) {
-                left_port.clone()
-            } else {
-                right_port.clone()
-            };
-            let other_node_id = port_node_id_a(&bal.sync, &other_port);
-            if other_node_id >= bal.root.len() {
-                return invalid;
-            }
-            let root_node_id = port_node_id_a(&bal.sync, &root_port);
-            if root_node_id >= bal.root.len() {
-                return invalid;
-            }
+            let (root_node_id, root_port_off, other_node_id, other_port_off) =
+                if bal.hdir == Some(HDirection::Right) {
+                    (right_node_id, e.tgt_port_offset_y, left_node_id, e.src_port_offset_y)
+                } else {
+                    (left_node_id, e.src_port_offset_y, right_node_id, e.tgt_port_offset_y)
+                };
             let other_root = bal.root[other_node_id];
             bal.y[other_root].unwrap_or(0.0)
                 + bal.inner_shift[other_node_id]
-                + port_offset_y_a(&bal.sync, &other_port)
+                + other_port_off
                 - bal.inner_shift[root_node_id]
-                - port_offset_y_a(&bal.sync, &root_port)
+                - root_port_off
         } else {
-            let root_port = if bal.hdir == Some(HDirection::Left) {
-                right_port.clone()
-            } else {
-                left_port.clone()
-            };
-            let other_port = if bal.hdir == Some(HDirection::Left) {
-                left_port.clone()
-            } else {
-                right_port.clone()
-            };
-            let other_node_id = port_node_id_a(&bal.sync, &other_port);
-            if other_node_id >= bal.root.len() {
-                return invalid;
-            }
-            let root_node_id = port_node_id_a(&bal.sync, &root_port);
-            if root_node_id >= bal.root.len() {
-                return invalid;
-            }
+            let (root_node_id, root_port_off, other_node_id, other_port_off) =
+                if bal.hdir == Some(HDirection::Left) {
+                    (right_node_id, e.tgt_port_offset_y, left_node_id, e.src_port_offset_y)
+                } else {
+                    (left_node_id, e.src_port_offset_y, right_node_id, e.tgt_port_offset_y)
+                };
             let other_root = bal.root[other_node_id];
             bal.y[other_root].unwrap_or(0.0)
                 + bal.inner_shift[other_node_id]
-                + port_offset_y_a(&bal.sync, &other_port)
+                + other_port_off
                 - bal.inner_shift[root_node_id]
-                - port_offset_y_a(&bal.sync, &root_port)
+                - root_port_off
         };
 
-        let left_node_id = port_node_id_a(&bal.sync, &left_port);
-        if left_node_id >= bal.root.len() {
-            return invalid;
-        }
-        let right_node_id = port_node_id_a(&bal.sync, &right_port);
-        if right_node_id >= bal.root.len() {
-            return invalid;
-        }
         let left_root = bal.root[left_node_id];
         let right_root = bal.root[right_node_id];
         bal.su[left_root] = true;
@@ -241,22 +215,19 @@ impl SimpleThresholdStrategy {
         pp: &Postprocessable,
     ) -> bool {
         let trace = ElkTrace::global().bk_thresh;
-        let edge = pp.edge.as_ref().expect("processable edge missing");
-        let (source_port, target_port) = {
-            let edge_guard = edge.lock();
-            (edge_guard.source().unwrap(), edge_guard.target().unwrap())
-        };
+        let eid = pp.edge.expect("processable edge missing");
+        let e = ni.edges[eid as usize];
 
         let free_id = pp.free;
-        let source_node_id = port_node_id_a(&bal.sync, &source_port);
-        let (fix, block) = if source_node_id == free_id {
-            (target_port, source_port)
+        let source_node_id = e.src_node as usize;
+        let target_node_id = e.tgt_node as usize;
+        let (fix_node_id, fix_off, block_node_id, block_off) = if source_node_id == free_id {
+            (target_node_id, e.tgt_port_offset_y, source_node_id, e.src_port_offset_y)
         } else {
-            (source_port, target_port)
+            (source_node_id, e.src_port_offset_y, target_node_id, e.tgt_port_offset_y)
         };
 
-        let block_node_id = port_node_id_a(&bal.sync, &block);
-        let delta = bal.calculate_delta(&fix, &block);
+        let delta = bal.calculate_delta_flat(fix_node_id, fix_off, block_node_id, block_off);
         if trace {
             eprintln!(
                 "bk-thresh: process free={} is_root={} block_node={} delta={delta:.3}",
@@ -299,19 +270,23 @@ impl Default for SimpleThresholdStrategy {
 }
 
 impl ThresholdStrategy for SimpleThresholdStrategy {
-    fn init(&mut self) {
+    fn init(&mut self, node_count: usize) {
         self.block_finished.clear();
+        self.block_finished.resize(node_count, false);
         self.post_process_queue.clear();
         self.post_process_stack.clear();
     }
 
     fn finish_block(&mut self, root: usize) {
-        self.block_finished.insert(root);
+        if root < self.block_finished.len() {
+            self.block_finished[root] = true;
+        }
     }
 
     fn calculate_threshold(
         &mut self,
         bal: &mut BKAlignedLayout,
+        ni: &NeighborhoodInformation,
         old_thresh: f64,
         block_root: usize,
         current_node: usize,
@@ -325,10 +300,10 @@ impl ThresholdStrategy for SimpleThresholdStrategy {
 
         let mut t = old_thresh;
         if is_root {
-            t = self.get_bound(bal, block_root, true);
+            t = self.get_bound(bal, ni, block_root, true);
         }
         if t.is_infinite() && is_last {
-            t = self.get_bound(bal, current_node, false);
+            t = self.get_bound(bal, ni, current_node, false);
         }
 
         t
@@ -337,8 +312,8 @@ impl ThresholdStrategy for SimpleThresholdStrategy {
     fn post_process(&mut self, bal: &mut BKAlignedLayout, ni: &NeighborhoodInformation) {
         let trace = ElkTrace::global().bk_thresh;
         while let Some(pp) = self.post_process_queue.pop_front() {
-            let pick = self.pick_edge(bal, pp);
-            let Some(edge) = pick.edge.clone() else {
+            let pick = self.pick_edge(bal, ni, pp);
+            let Some(eid) = pick.edge else {
                 if trace {
                     eprintln!(
                         "bk-thresh: dequeue free={} is_root={} no-edge",
@@ -349,9 +324,7 @@ impl ThresholdStrategy for SimpleThresholdStrategy {
             };
 
             let only_dummies = bal.od[bal.root[pick.free]];
-            let in_layer = edge
-                .lock().is_in_layer_edge();
-            if !only_dummies && in_layer {
+            if !only_dummies && ni.edges[eid as usize].is_in_layer {
                 continue;
             }
 
@@ -379,12 +352,12 @@ impl ThresholdStrategy for SimpleThresholdStrategy {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct Postprocessable {
     free: usize,
     is_root: bool,
     has_edges: bool,
-    edge: Option<LEdgeRef>,
+    edge: Option<u32>,
 }
 
 impl Postprocessable {

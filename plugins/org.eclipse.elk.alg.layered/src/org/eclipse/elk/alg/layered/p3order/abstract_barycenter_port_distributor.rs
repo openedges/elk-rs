@@ -20,6 +20,73 @@ fn f32t(v: f64) -> f64 {
     v as f32 as f64
 }
 
+/// Precomputed IEEE-754 reciprocals `1.0 / (k + 1)` for `k = 0..=16` (bit-identical to `1.0 / (k as f64 + 1.0)`).
+const RECIP_PLUS_ONE: [f64; 17] = [
+    1.0,
+    1.0 / 2.0,
+    1.0 / 3.0,
+    1.0 / 4.0,
+    1.0 / 5.0,
+    1.0 / 6.0,
+    1.0 / 7.0,
+    1.0 / 8.0,
+    1.0 / 9.0,
+    1.0 / 10.0,
+    1.0 / 11.0,
+    1.0 / 12.0,
+    1.0 / 13.0,
+    1.0 / 14.0,
+    1.0 / 15.0,
+    1.0 / 16.0,
+    1.0 / 17.0,
+];
+
+#[inline(always)]
+fn recip_plus_one(count: usize) -> f64 {
+    if count < RECIP_PLUS_ONE.len() {
+        RECIP_PLUS_ONE[count]
+    } else {
+        1.0 / (count as f64 + 1.0)
+    }
+}
+
+#[inline(always)]
+fn compute_port_bary_inline(
+    snap: &CrossMinSnapshot,
+    port_ranks: &[f64],
+    port_barycenter: &mut [f64],
+    pid: u32,
+) -> f64 {
+    let enc = snap.port_single_non_in_layer_edge(pid);
+    if enc != -1 {
+        let v = if enc >= 0 {
+            (port_ranks[enc as usize] as f32) as f64
+        } else {
+            (-(port_ranks[(-enc - 2) as usize] as f32)) as f64
+        };
+        port_barycenter[pid as usize] = v;
+        v
+    } else {
+        let succs = snap.port_successors(pid);
+        let preds = snap.port_predecessors(pid);
+        let deg = succs.len() + preds.len();
+        if deg > 0 {
+            let mut sum: f32 = 0.0;
+            for &tgt_pid in succs {
+                sum += port_ranks.get(tgt_pid as usize).copied().unwrap_or(0.0) as f32;
+            }
+            for &src_pid in preds {
+                sum -= port_ranks.get(src_pid as usize).copied().unwrap_or(0.0) as f32;
+            }
+            let v = (sum / deg as f32) as f64;
+            port_barycenter[pid as usize] = v;
+            v
+        } else {
+            port_barycenter[pid as usize]
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PortRankStrategy {
     NodeRelative,
@@ -330,92 +397,37 @@ impl AbstractBarycenterPortDistributor {
         if snap.deferred_port_sync() {
             let port_ranks = &mut self.port_ranks;
             let side_clean = !snap.live_ports_side_dirty();
+            let all_pure_ew = side_clean && snap.all_nodes_pure_ew_io();
             let mut rank_sum = 0.0f64;
             match (self.strategy, port_type) {
                 (PortRankStrategy::LayerTotal, PortType::Input) => {
-                    for &flat in layer_flats {
-                        let input_count = snap.node_input_port_count(flat);
-                        if input_count == 0 {
-                            continue;
-                        }
-                        let mut rest_pos = rank_sum + input_count as f64;
-                        if side_clean && snap.node_is_pure_ew_io(flat) {
-                            for slot in snap.live_node_west_ports(flat) {
+                    if all_pure_ew {
+                        for &flat in layer_flats {
+                            let slots = snap.live_node_west_ports(flat);
+                            let input_count = slots.len();
+                            if input_count == 0 {
+                                continue;
+                            }
+                            let mut rest_pos = rank_sum + input_count as f64;
+                            for slot in slots {
                                 let pid = slot.load(AtomicOrdering::Relaxed);
                                 port_ranks[pid as usize] = f32t(rest_pos);
                                 rest_pos -= 1.0;
                             }
-                        } else {
-                            let slots = snap.live_node_ports(flat);
-                            let north_input_count = snap.node_north_input_port_count(flat);
-                            if north_input_count == 0 {
-                                for slot in slots {
-                                    let pid = slot.load(AtomicOrdering::Relaxed);
-                                    if !snap.port_has_in(pid) {
-                                        continue;
-                                    }
-                                    port_ranks[pid as usize] = f32t(rest_pos);
-                                    rest_pos -= 1.0;
-                                }
-                            } else {
-                                let mut north_pos = rank_sum + north_input_count as f64;
-                                for slot in slots {
-                                    let pid = slot.load(AtomicOrdering::Relaxed);
-                                    if !snap.port_has_in(pid) {
-                                        continue;
-                                    }
-                                    if snap.port_side_of(pid) == PortSide::North {
-                                        port_ranks[pid as usize] = f32t(north_pos);
-                                        north_pos -= 1.0;
-                                    } else {
-                                        port_ranks[pid as usize] = f32t(rest_pos);
-                                        rest_pos -= 1.0;
-                                    }
-                                }
-                            }
+                            rank_sum += input_count as f64;
                         }
-                        rank_sum += input_count as f64;
-                    }
-                    return;
-                }
-                (PortRankStrategy::LayerTotal, PortType::Output) => {
-                    for &flat in layer_flats {
-                        let output_count = snap.node_output_port_count(flat);
-                        if output_count == 0 {
-                            continue;
-                        }
-                        let mut pos = 0.0;
-                        if side_clean && snap.node_is_pure_ew_io(flat) {
-                            for slot in snap.live_node_east_ports(flat) {
-                                let pid = slot.load(AtomicOrdering::Relaxed);
-                                pos += 1.0;
-                                port_ranks[pid as usize] = f32t(rank_sum + pos);
+                    } else {
+                        for &flat in layer_flats {
+                            let input_count = snap.node_input_port_count(flat);
+                            if input_count == 0 {
+                                continue;
                             }
-                        } else {
-                            for slot in snap.live_node_ports(flat) {
-                                let pid = slot.load(AtomicOrdering::Relaxed);
-                                if !snap.port_has_out(pid) {
-                                    continue;
-                                }
-                                pos += 1.0;
-                                port_ranks[pid as usize] = f32t(rank_sum + pos);
-                            }
-                        }
-                        rank_sum += pos;
-                    }
-                    return;
-                }
-                (PortRankStrategy::NodeRelative, PortType::Input) => {
-                    for &flat in layer_flats {
-                        let input_count = snap.node_input_port_count(flat);
-                        if input_count != 0 {
-                            let incr = 1.0 / (input_count as f64 + 1.0);
-                            let mut rest_pos = rank_sum + 1.0 - incr;
+                            let mut rest_pos = rank_sum + input_count as f64;
                             if side_clean && snap.node_is_pure_ew_io(flat) {
                                 for slot in snap.live_node_west_ports(flat) {
                                     let pid = slot.load(AtomicOrdering::Relaxed);
                                     port_ranks[pid as usize] = f32t(rest_pos);
-                                    rest_pos -= incr;
+                                    rest_pos -= 1.0;
                                 }
                             } else {
                                 let slots = snap.live_node_ports(flat);
@@ -427,10 +439,10 @@ impl AbstractBarycenterPortDistributor {
                                             continue;
                                         }
                                         port_ranks[pid as usize] = f32t(rest_pos);
-                                        rest_pos -= incr;
+                                        rest_pos -= 1.0;
                                     }
                                 } else {
-                                    let mut north_pos = rank_sum + (north_input_count as f64) * incr;
+                                    let mut north_pos = rank_sum + north_input_count as f64;
                                     for slot in slots {
                                         let pid = slot.load(AtomicOrdering::Relaxed);
                                         if !snap.port_has_in(pid) {
@@ -438,30 +450,47 @@ impl AbstractBarycenterPortDistributor {
                                         }
                                         if snap.port_side_of(pid) == PortSide::North {
                                             port_ranks[pid as usize] = f32t(north_pos);
-                                            north_pos -= incr;
+                                            north_pos -= 1.0;
                                         } else {
                                             port_ranks[pid as usize] = f32t(rest_pos);
-                                            rest_pos -= incr;
+                                            rest_pos -= 1.0;
                                         }
                                     }
                                 }
                             }
+                            rank_sum += input_count as f64;
                         }
-                        rank_sum += 1.0;
                     }
                     return;
                 }
-                (PortRankStrategy::NodeRelative, PortType::Output) => {
-                    for &flat in layer_flats {
-                        let output_count = snap.node_output_port_count(flat);
-                        if output_count != 0 {
-                            let incr = 1.0 / (output_count as f64 + 1.0);
-                            let mut pos = rank_sum + incr;
+                (PortRankStrategy::LayerTotal, PortType::Output) => {
+                    if all_pure_ew {
+                        for &flat in layer_flats {
+                            let slots = snap.live_node_east_ports(flat);
+                            let output_count = slots.len();
+                            if output_count == 0 {
+                                continue;
+                            }
+                            let mut pos = 0.0;
+                            for slot in slots {
+                                let pid = slot.load(AtomicOrdering::Relaxed);
+                                pos += 1.0;
+                                port_ranks[pid as usize] = f32t(rank_sum + pos);
+                            }
+                            rank_sum += pos;
+                        }
+                    } else {
+                        for &flat in layer_flats {
+                            let output_count = snap.node_output_port_count(flat);
+                            if output_count == 0 {
+                                continue;
+                            }
+                            let mut pos = 0.0;
                             if side_clean && snap.node_is_pure_ew_io(flat) {
                                 for slot in snap.live_node_east_ports(flat) {
                                     let pid = slot.load(AtomicOrdering::Relaxed);
-                                    port_ranks[pid as usize] = f32t(pos);
-                                    pos += incr;
+                                    pos += 1.0;
+                                    port_ranks[pid as usize] = f32t(rank_sum + pos);
                                 }
                             } else {
                                 for slot in snap.live_node_ports(flat) {
@@ -469,12 +498,126 @@ impl AbstractBarycenterPortDistributor {
                                     if !snap.port_has_out(pid) {
                                         continue;
                                     }
+                                    pos += 1.0;
+                                    port_ranks[pid as usize] = f32t(rank_sum + pos);
+                                }
+                            }
+                            rank_sum += pos;
+                        }
+                    }
+                    return;
+                }
+                (PortRankStrategy::NodeRelative, PortType::Input) => {
+                    if all_pure_ew {
+                        for &flat in layer_flats {
+                            let slots = snap.live_node_west_ports(flat);
+                            let input_count = slots.len();
+                            if input_count == 1 {
+                                let pid = slots[0].load(AtomicOrdering::Relaxed);
+                                port_ranks[pid as usize] = f32t(rank_sum + 0.5);
+                            } else if input_count != 0 {
+                                let incr = recip_plus_one(input_count);
+                                let mut rest_pos = rank_sum + 1.0 - incr;
+                                for slot in slots {
+                                    let pid = slot.load(AtomicOrdering::Relaxed);
+                                    port_ranks[pid as usize] = f32t(rest_pos);
+                                    rest_pos -= incr;
+                                }
+                            }
+                            rank_sum += 1.0;
+                        }
+                    } else {
+                        for &flat in layer_flats {
+                            let input_count = snap.node_input_port_count(flat);
+                            if input_count != 0 {
+                                let incr = recip_plus_one(input_count);
+                                let mut rest_pos = rank_sum + 1.0 - incr;
+                                if side_clean && snap.node_is_pure_ew_io(flat) {
+                                    for slot in snap.live_node_west_ports(flat) {
+                                        let pid = slot.load(AtomicOrdering::Relaxed);
+                                        port_ranks[pid as usize] = f32t(rest_pos);
+                                        rest_pos -= incr;
+                                    }
+                                } else {
+                                    let slots = snap.live_node_ports(flat);
+                                    let north_input_count = snap.node_north_input_port_count(flat);
+                                    if north_input_count == 0 {
+                                        for slot in slots {
+                                            let pid = slot.load(AtomicOrdering::Relaxed);
+                                            if !snap.port_has_in(pid) {
+                                                continue;
+                                            }
+                                            port_ranks[pid as usize] = f32t(rest_pos);
+                                            rest_pos -= incr;
+                                        }
+                                    } else {
+                                        let mut north_pos =
+                                            rank_sum + (north_input_count as f64) * incr;
+                                        for slot in slots {
+                                            let pid = slot.load(AtomicOrdering::Relaxed);
+                                            if !snap.port_has_in(pid) {
+                                                continue;
+                                            }
+                                            if snap.port_side_of(pid) == PortSide::North {
+                                                port_ranks[pid as usize] = f32t(north_pos);
+                                                north_pos -= incr;
+                                            } else {
+                                                port_ranks[pid as usize] = f32t(rest_pos);
+                                                rest_pos -= incr;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            rank_sum += 1.0;
+                        }
+                    }
+                    return;
+                }
+                (PortRankStrategy::NodeRelative, PortType::Output) => {
+                    if all_pure_ew {
+                        for &flat in layer_flats {
+                            let slots = snap.live_node_east_ports(flat);
+                            let output_count = slots.len();
+                            if output_count == 1 {
+                                let pid = slots[0].load(AtomicOrdering::Relaxed);
+                                port_ranks[pid as usize] = f32t(rank_sum + 0.5);
+                            } else if output_count != 0 {
+                                let incr = recip_plus_one(output_count);
+                                let mut pos = rank_sum + incr;
+                                for slot in slots {
+                                    let pid = slot.load(AtomicOrdering::Relaxed);
                                     port_ranks[pid as usize] = f32t(pos);
                                     pos += incr;
                                 }
                             }
+                            rank_sum += 1.0;
                         }
-                        rank_sum += 1.0;
+                    } else {
+                        for &flat in layer_flats {
+                            let output_count = snap.node_output_port_count(flat);
+                            if output_count != 0 {
+                                let incr = recip_plus_one(output_count);
+                                let mut pos = rank_sum + incr;
+                                if side_clean && snap.node_is_pure_ew_io(flat) {
+                                    for slot in snap.live_node_east_ports(flat) {
+                                        let pid = slot.load(AtomicOrdering::Relaxed);
+                                        port_ranks[pid as usize] = f32t(pos);
+                                        pos += incr;
+                                    }
+                                } else {
+                                    for slot in snap.live_node_ports(flat) {
+                                        let pid = slot.load(AtomicOrdering::Relaxed);
+                                        if !snap.port_has_out(pid) {
+                                            continue;
+                                        }
+                                        port_ranks[pid as usize] = f32t(pos);
+                                        pos += incr;
+                                    }
+                                }
+                            }
+                            rank_sum += 1.0;
+                        }
                     }
                     return;
                 }
@@ -1006,38 +1149,85 @@ impl AbstractBarycenterPortDistributor {
                 && snap.node_ports_sorted_by_side(flat)
             {
                 // Zero-copy inline fast path: no N/S ports, no in-layer edges on this side,
-                // and side ports form a contiguous sub-slice in `snap.node_port_ids`.
+                // and side ports form a contiguous sub-slice in `snap.node_port_ids`/`live_port_ids`.
                 let n_ports = snap.n_ports() as usize;
                 if self.port_barycenter.len() < n_ports {
                     self.port_ranks.resize(n_ports, 0.0);
                     self.port_barycenter.resize(n_ports, 0.0);
                 }
+                if snap.deferred_port_sync()
+                    && !snap.live_ports_side_dirty()
+                    && !snap.live_ports_externally_written()
+                    && snap.node_has_only_ew_ports(flat)
+                {
+                    // Single-side fused barycenter + sortedness check + sort:
+                    // the opposite side's barycenters did not change and remain sorted.
+                    let side_slots = snap.live_node_side_ports(flat, side);
+                    let slen = side_slots.len();
+                    if slen <= 1 {
+                        return;
+                    }
+                    let port_ranks = &self.port_ranks;
+                    let port_barycenter = &mut self.port_barycenter;
+                    if slen == 2 {
+                        let p0 = side_slots[0].load(AtomicOrdering::Relaxed);
+                        let p1 = side_slots[1].load(AtomicOrdering::Relaxed);
+                        let b0 = compute_port_bary_inline(snap, port_ranks, port_barycenter, p0);
+                        let b1 = compute_port_bary_inline(snap, port_ranks, port_barycenter, p1);
+                        if b0 != 0.0 && (b1 == 0.0 || b0 > b1) {
+                            side_slots[0].store(p1, AtomicOrdering::Relaxed);
+                            side_slots[1].store(p0, AtomicOrdering::Relaxed);
+                        }
+                        return;
+                    }
+                    let p0 = side_slots[0].load(AtomicOrdering::Relaxed);
+                    let mut prev_b =
+                        compute_port_bary_inline(snap, port_ranks, port_barycenter, p0);
+                    let mut unsorted = false;
+                    for slot in &side_slots[1..] {
+                        let pid = slot.load(AtomicOrdering::Relaxed);
+                        let b = compute_port_bary_inline(snap, port_ranks, port_barycenter, pid);
+                        if prev_b != 0.0 && (b == 0.0 || prev_b > b) {
+                            unsorted = true;
+                        }
+                        prev_b = b;
+                    }
+                    if !unsorted {
+                        return;
+                    }
+                    if slen <= 16 {
+                        sort_live_ports_by_bary_unsorted(side_slots, port_barycenter);
+                        return;
+                    }
+                    let mut port_ids = std::mem::take(&mut self.sort_port_ids_buf);
+                    port_ids.clear();
+                    for slot in side_slots {
+                        port_ids.push(slot.load(AtomicOrdering::Relaxed));
+                    }
+                    port_ids.sort_by(|&a, &b| {
+                        let bary_a = port_barycenter[a as usize];
+                        let bary_b = port_barycenter[b as usize];
+                        if bary_a == 0.0 && bary_b == 0.0 {
+                            Ordering::Equal
+                        } else if bary_a == 0.0 {
+                            Ordering::Less
+                        } else if bary_b == 0.0 {
+                            Ordering::Greater
+                        } else {
+                            bary_a.partial_cmp(&bary_b).unwrap_or(Ordering::Equal)
+                        }
+                    });
+                    for (slot, &pid) in side_slots.iter().zip(port_ids.iter()) {
+                        slot.store(pid, AtomicOrdering::Relaxed);
+                    }
+                    self.sort_port_ids_buf = port_ids;
+                    return;
+                }
                 let side_slice = snap.node_side_ports(flat, side);
                 let port_ranks = &self.port_ranks;
                 let port_barycenter = &mut self.port_barycenter;
                 for &pid in side_slice {
-                    let enc = snap.port_single_non_in_layer_edge(pid);
-                    if enc != -1 {
-                        port_barycenter[pid as usize] = if enc >= 0 {
-                            (port_ranks[enc as usize] as f32) as f64
-                        } else {
-                            (-(port_ranks[(-enc - 2) as usize] as f32)) as f64
-                        };
-                    } else {
-                        let succs = snap.port_successors(pid);
-                        let preds = snap.port_predecessors(pid);
-                        let deg = succs.len() + preds.len();
-                        if deg > 0 {
-                            let mut sum: f32 = 0.0;
-                            for &tgt_pid in succs {
-                                sum += port_ranks.get(tgt_pid as usize).copied().unwrap_or(0.0) as f32;
-                            }
-                            for &src_pid in preds {
-                                sum -= port_ranks.get(src_pid as usize).copied().unwrap_or(0.0) as f32;
-                            }
-                            port_barycenter[pid as usize] = (sum / deg as f32) as f64;
-                        }
-                    }
+                    compute_port_bary_inline(snap, port_ranks, port_barycenter, pid);
                 }
                 self.sort_ports_flat(snap, node, flat);
                 return;
@@ -2037,7 +2227,7 @@ impl AbstractBarycenterPortDistributor {
                 .all(|w| cmp_ports(w[0], w[1]) != Ordering::Greater);
             if !already_sorted {
                 port_ids.sort_by(|&a, &b| cmp_ports(a, b));
-                snap.write_live_node_ports(flat, &port_ids);
+                snap.write_live_node_ports_unchecked(flat, &port_ids);
             }
             self.sort_port_ids_buf = port_ids;
             return;
@@ -2450,22 +2640,29 @@ fn sort_live_ports_by_bary(slots: &[AtomicU32], port_barycenter: &[f64]) {
         }
         return;
     }
-    let mut buf = [(0u32, 0.0f64); 16];
-    let p0 = slots[0].load(AtomicOrdering::Relaxed);
-    let mut prev_b = port_barycenter[p0 as usize];
-    buf[0] = (p0, prev_b);
+    let mut prev_b = port_barycenter[slots[0].load(AtomicOrdering::Relaxed) as usize];
     let mut unsorted = false;
-    for i in 1..len {
-        let p = slots[i].load(AtomicOrdering::Relaxed);
-        let b = port_barycenter[p as usize];
-        buf[i] = (p, b);
+    for slot in &slots[1..len] {
+        let b = port_barycenter[slot.load(AtomicOrdering::Relaxed) as usize];
         if prev_b != 0.0 && (b == 0.0 || prev_b > b) {
             unsorted = true;
+            break;
         }
         prev_b = b;
     }
     if !unsorted {
         return;
+    }
+    sort_live_ports_by_bary_unsorted(slots, port_barycenter);
+}
+
+#[inline]
+fn sort_live_ports_by_bary_unsorted(slots: &[AtomicU32], port_barycenter: &[f64]) {
+    let len = slots.len();
+    let mut buf = [(0u32, 0.0f64); 16];
+    for (dst, slot) in buf[..len].iter_mut().zip(slots.iter()) {
+        let p = slot.load(AtomicOrdering::Relaxed);
+        *dst = (p, port_barycenter[p as usize]);
     }
     for i in 1..len {
         let entry = buf[i];
@@ -2796,5 +2993,85 @@ mod tests {
                 .collect();
             assert_eq!(actual, expected);
         }
+    }
+
+    #[test]
+    fn fused_single_side_deferred_matches_non_deferred_and_respects_external_write() {
+        let build = || {
+            let graph = LGraph::new();
+            let layer0 = Layer::new(&graph);
+            let layer1 = Layer::new(&graph);
+            {
+                let mut g = graph.lock();
+                g.layers_mut().push(layer0.clone());
+                g.layers_mut().push(layer1.clone());
+            }
+            layer0.lock().graph_element().id = 0;
+            layer1.lock().graph_element().id = 1;
+
+            let l0_a = add_node(&graph, &layer0);
+            let l0_b = add_node(&graph, &layer0);
+            let l0_c = add_node(&graph, &layer0);
+            let e_a = add_port(&l0_a, PortSide::East);
+            let e_b = add_port(&l0_b, PortSide::East);
+            let e_c = add_port(&l0_c, PortSide::East);
+
+            let l1_n = add_node(&graph, &layer1);
+            let l1_e0 = add_port(&l1_n, PortSide::East);
+            let l1_e1 = add_port(&l1_n, PortSide::East);
+            let l1_w0 = add_port(&l1_n, PortSide::West);
+            let l1_w1 = add_port(&l1_n, PortSide::West);
+            let l1_w2 = add_port(&l1_n, PortSide::West);
+
+            // Reverse order connections so West ports must reorder [w2, w1, w0].
+            connect(&e_c, &l1_w0);
+            connect(&e_b, &l1_w1);
+            connect(&e_a, &l1_w2);
+
+            let order = vec![vec![l0_a, l0_b, l0_c], vec![l1_n.clone()]];
+            (order, l1_n, [l1_e0, l1_e1, l1_w0, l1_w1, l1_w2])
+        };
+
+        // Non-deferred reference
+        let (order_ref, n_ref, _) = build();
+        let mut dist_ref =
+            AbstractBarycenterPortDistributor::new(order_ref.len(), PortRankStrategy::NodeRelative);
+        {
+            let mut inits: [&mut dyn IInitializable; 1] = [&mut dist_ref];
+            init_initializables(&mut inits, &order_ref);
+        }
+        let n_ports = dist_ref.n_ports;
+        let snap_ref = Arc::new(CrossMinSnapshot::build(&order_ref, n_ports));
+        dist_ref.snapshot = Some(snap_ref);
+        dist_ref.distribute_ports_while_sweeping(&order_ref, 1, true);
+        let expected: Vec<u32> = n_ref
+            .lock()
+            .ports()
+            .iter()
+            .map(|p| p.lock().shape().graph_element().id as u32)
+            .collect();
+
+        // Deferred fused fast path
+        let (order_def, n_def, _) = build();
+        let mut dist_def =
+            AbstractBarycenterPortDistributor::new(order_def.len(), PortRankStrategy::NodeRelative);
+        {
+            let mut inits: [&mut dyn IInitializable; 1] = [&mut dist_def];
+            init_initializables(&mut inits, &order_def);
+        }
+        let mut snap_def = CrossMinSnapshot::build(&order_def, dist_def.n_ports);
+        snap_def.enable_deferred_port_sync();
+        assert!(!snap_def.live_ports_externally_written());
+        let snap_def = Arc::new(snap_def);
+        dist_def.snapshot = Some(snap_def.clone());
+        dist_def.distribute_ports_while_sweeping(&order_def, 1, true);
+        let flat = snap_def.node_flat_index(&n_def);
+        let mut actual = Vec::new();
+        snap_def.read_live_node_ports(flat, &mut actual);
+        assert_eq!(actual, expected);
+
+        // Public write_live_node_ports marks snapshot as externally written.
+        snap_def.write_live_node_ports(flat, &actual);
+        assert!(snap_def.live_ports_externally_written());
     }
 }

@@ -29,6 +29,7 @@ pub struct BarycenterHeuristic {
     /// Reusable scratch buffers for minimize_crossings_layer sort.
     barys_buf: Vec<Option<f64>>,
     indices_buf: Vec<usize>,
+    sort_pairs_buf: Vec<(f64, u32)>,
 }
 
 impl BarycenterHeuristic {
@@ -46,6 +47,7 @@ impl BarycenterHeuristic {
             flat_to_node_buf: FxHashMap::default(),
             barys_buf: Vec::new(),
             indices_buf: Vec::new(),
+            sort_pairs_buf: Vec::new(),
         }
     }
 
@@ -180,13 +182,20 @@ impl BarycenterHeuristic {
             }
         } else {
             let mut max_bary = 0.0;
+            let mut any_unknown = false;
             for (pos, node) in nodes.iter().enumerate() {
                 let (li, ni) = self.state_location(node, indices, pos);
                 if let Some(bary) = self.bary_state(li, ni).and_then(|s| s.barycenter) {
                     if bary > max_bary {
                         max_bary = bary;
                     }
+                } else {
+                    any_unknown = true;
                 }
+            }
+
+            if !any_unknown {
+                return;
             }
 
             max_bary += 2.0;
@@ -380,50 +389,72 @@ impl BarycenterHeuristic {
                 }
             }
         }
-        if local_deg != 0 || local_sum != 0.0 {
-            if let Some(state) = self.bary_state_mut(li, ni) {
-                state.summed_weight = local_sum;
-                state.degree = local_deg;
-            }
-        }
-
         // Handle BARYCENTER_ASSOCIATES — skip completely when graph has none
-        let associates = if snap.has_any_barycenter_associates() {
-            flat_to_node.get(&flat).and_then(|node| {
+        if snap.has_any_barycenter_associates() {
+            if local_deg != 0 || local_sum != 0.0 {
+                if let Some(state) = self.bary_state_mut(li, ni) {
+                    state.summed_weight = local_sum;
+                    state.degree = local_deg;
+                }
+            }
+            let associates = flat_to_node.get(&flat).and_then(|node| {
                 if let Some(ref sync) = self.arena_sync {
                     if let Some(nid) = sync.node_id(node) {
-                        return sync.arena().node_properties(nid)
+                        return sync
+                            .arena()
+                            .node_properties(nid)
                             .get_property(InternalProperties::BARYCENTER_ASSOCIATES)
-                            .map(|nodes| nodes.iter().filter_map(std::sync::Weak::upgrade).collect::<Vec<_>>());
+                            .map(|nodes| {
+                                nodes
+                                    .iter()
+                                    .filter_map(std::sync::Weak::upgrade)
+                                    .collect::<Vec<_>>()
+                            });
                     }
                 }
                 let node_guard = node.lock();
-                node_guard.get_property(InternalProperties::BARYCENTER_ASSOCIATES)
-                    .map(|nodes| nodes.iter().filter_map(std::sync::Weak::upgrade).collect::<Vec<_>>())
-            })
-        } else {
-            None
-        };
-        if let Some(associates) = associates {
-            for associate in associates {
-                let assoc_flat = snap.node_flat_index(&associate);
-                let assoc_li = snap.node_layer_of(assoc_flat) as usize;
-                if assoc_li == li {
-                    self.calculate_barycenter_snap(snap, assoc_flat, forward, port_ranks, random, flat_to_node);
-                    let assoc_ni = snap.node_graph_id_of(assoc_flat) as usize;
-                    let (degree, weight) = self.bary_state(assoc_li, assoc_ni)
-                        .map(|s| (s.degree, s.summed_weight))
-                        .unwrap_or((0, 0.0));
-                    if let Some(state) = self.bary_state_mut(li, ni) {
-                        state.degree += degree;
-                        state.summed_weight += weight;
+                node_guard
+                    .get_property(InternalProperties::BARYCENTER_ASSOCIATES)
+                    .map(|nodes| {
+                        nodes
+                            .iter()
+                            .filter_map(std::sync::Weak::upgrade)
+                            .collect::<Vec<_>>()
+                    })
+            });
+            if let Some(associates) = associates {
+                for associate in associates {
+                    let assoc_flat = snap.node_flat_index(&associate);
+                    let assoc_li = snap.node_layer_of(assoc_flat) as usize;
+                    if assoc_li == li {
+                        self.calculate_barycenter_snap(
+                            snap,
+                            assoc_flat,
+                            forward,
+                            port_ranks,
+                            random,
+                            flat_to_node,
+                        );
+                        let assoc_ni = snap.node_graph_id_of(assoc_flat) as usize;
+                        let (degree, weight) = self
+                            .bary_state(assoc_li, assoc_ni)
+                            .map(|s| (s.degree, s.summed_weight))
+                            .unwrap_or((0, 0.0));
+                        local_deg += degree;
+                        local_sum += weight;
+                        if let Some(state) = self.bary_state_mut(li, ni) {
+                            state.degree = local_deg;
+                            state.summed_weight = local_sum;
+                        }
                     }
                 }
             }
         }
 
-        // Final barycenter computation
+        // Final barycenter computation (single `bary_state_mut` write-back)
         if let Some(state) = self.bary_state_mut(li, ni) {
+            state.summed_weight = local_sum;
+            state.degree = local_deg;
             if state.degree > 0 {
                 let raw_f = random.next_float();
                 let raw_f = if random_trace::is_enabled() {
@@ -672,39 +703,83 @@ impl BarycenterHeuristic {
 
         if layer.len() > 1 {
             let sort_start = if trace { Some(Instant::now()) } else { None };
-            // Pre-extract barycenters into reusable parallel Vecs (no per-call allocations)
-            let mut barys = std::mem::take(&mut self.barys_buf);
-            barys.clear();
-            barys.extend(layer.iter().enumerate().map(|(pos, node)| {
+            // Fast path: pack finite `(barycenter, original_pos)` pairs into a cache-local buffer
+            // and short-circuit completely when the layer is already non-decreasing.
+            let mut pairs = std::mem::take(&mut self.sort_pairs_buf);
+            pairs.clear();
+            pairs.reserve(layer.len());
+            let mut all_some_finite = true;
+            let mut already_sorted = true;
+            let mut prev_bary = f64::NEG_INFINITY;
+            for (pos, node) in layer.iter().enumerate() {
                 let (li, ni) = self.state_location(node, indexed.as_deref(), pos);
-                self.bary_state(li, ni).and_then(|state| state.barycenter)
-            }));
-            let mut indices = std::mem::take(&mut self.indices_buf);
-            indices.clear();
-            indices.extend(0..layer.len());
-            indices.sort_by(|&a, &b| match (barys[a], barys[b]) {
-                (Some(lb), Some(rb)) => lb.partial_cmp(&rb).unwrap_or(Ordering::Equal),
-                (Some(_), None) => Ordering::Less,
-                (None, Some(_)) => Ordering::Greater,
-                _ => Ordering::Equal,
-            });
-            // Each entry maps a destination to its old position. Move the node
-            // handles around each permutation cycle without cloning them.
-            for start in 0..indices.len() {
-                let mut position = start;
-                while indices[position] != start {
-                    let source = indices[position];
-                    if let Some(ids) = indexed.as_deref_mut() {
-                        ids.swap(position, source);
+                if let Some(b) = self.bary_state(li, ni).and_then(|state| state.barycenter) {
+                    if b.is_nan() {
+                        all_some_finite = false;
+                        break;
                     }
-                    layer.swap(position, source);
-                    indices[position] = position;
-                    position = source;
+                    if prev_bary > b {
+                        already_sorted = false;
+                    }
+                    prev_bary = b;
+                    pairs.push((b, pos as u32));
+                } else {
+                    all_some_finite = false;
+                    break;
                 }
-                indices[position] = position;
             }
-            self.barys_buf = barys;
-            self.indices_buf = indices;
+            if all_some_finite {
+                if !already_sorted {
+                    pairs.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(Ordering::Equal));
+                    for start in 0..pairs.len() {
+                        let mut position = start;
+                        while pairs[position].1 as usize != start {
+                            let source = pairs[position].1 as usize;
+                            if let Some(ids) = indexed.as_deref_mut() {
+                                ids.swap(position, source);
+                            }
+                            layer.swap(position, source);
+                            pairs[position].1 = position as u32;
+                            position = source;
+                        }
+                        pairs[position].1 = position as u32;
+                    }
+                }
+                self.sort_pairs_buf = pairs;
+            } else {
+                self.sort_pairs_buf = pairs;
+                // Fallback for layers containing `None` or `NaN` barycenters.
+                let mut barys = std::mem::take(&mut self.barys_buf);
+                barys.clear();
+                barys.extend(layer.iter().enumerate().map(|(pos, node)| {
+                    let (li, ni) = self.state_location(node, indexed.as_deref(), pos);
+                    self.bary_state(li, ni).and_then(|state| state.barycenter)
+                }));
+                let mut indices = std::mem::take(&mut self.indices_buf);
+                indices.clear();
+                indices.extend(0..layer.len());
+                indices.sort_by(|&a, &b| match (barys[a], barys[b]) {
+                    (Some(lb), Some(rb)) => lb.partial_cmp(&rb).unwrap_or(Ordering::Equal),
+                    (Some(_), None) => Ordering::Less,
+                    (None, Some(_)) => Ordering::Greater,
+                    _ => Ordering::Equal,
+                });
+                for start in 0..indices.len() {
+                    let mut position = start;
+                    while indices[position] != start {
+                        let source = indices[position];
+                        if let Some(ids) = indexed.as_deref_mut() {
+                            ids.swap(position, source);
+                        }
+                        layer.swap(position, source);
+                        indices[position] = position;
+                        position = source;
+                    }
+                    indices[position] = position;
+                }
+                self.barys_buf = barys;
+                self.indices_buf = indices;
+            }
             self.constraint_resolver.process_constraints(layer);
             if let Some(sort_start) = sort_start {
                 eprintln!(

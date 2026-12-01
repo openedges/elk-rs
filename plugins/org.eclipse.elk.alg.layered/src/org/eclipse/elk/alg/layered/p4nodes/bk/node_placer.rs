@@ -1,13 +1,12 @@
 use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, LazyLock};
 
-use org_eclipse_elk_core::org::eclipse::elk::core::util::elk_trace::ElkTrace;
-
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_phase::ILayoutPhase;
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::layout_processor_configuration::LayoutProcessorConfiguration;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::elk_trace::ElkTrace;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::IElkProgressMonitor;
 
-use crate::org::eclipse::elk::alg::layered::graph::{ArenaSync, LGraph, LNodeRef, LayerRef, NodeType};
+use crate::org::eclipse::elk::alg::layered::graph::{LGraph, LNodeRef, NodeType};
 use crate::org::eclipse::elk::alg::layered::intermediate::IntermediateProcessorStrategy;
 use crate::org::eclipse::elk::alg::layered::options::{
     FixedAlignment, GraphProperties, InternalProperties, LayeredOptions,
@@ -19,10 +18,7 @@ use super::aligner::BKAligner;
 use super::compactor::BKCompactor;
 use super::i_compactor::ICompactor;
 use super::neighborhood_information::NeighborhoodInformation;
-use super::util::{
-    edge_key, get_blocks, node_id, node_margin_bottom_a, node_margin_top_a, node_size_y_a,
-    node_to_string,
-};
+use super::util::{get_blocks, node_to_string};
 
 static HIERARCHY_PROCESSING_ADDITIONS: LazyLock<
     LayoutProcessorConfiguration<LayeredPhases, LGraph>,
@@ -35,15 +31,14 @@ static HIERARCHY_PROCESSING_ADDITIONS: LazyLock<
     config
 });
 
-
 pub struct BKNodePlacer {
-    marked_edges: HashSet<usize>,
+    marked_edges: Vec<bool>,
 }
 
 impl BKNodePlacer {
     pub fn new() -> Self {
         BKNodePlacer {
-            marked_edges: HashSet::new(),
+            marked_edges: Vec::new(),
         }
     }
 }
@@ -62,12 +57,9 @@ impl ILayoutPhase<LayeredPhases, LGraph> for BKNodePlacer {
             eprintln!("bk: start");
         }
 
-        self.marked_edges.clear();
         let mut ni = NeighborhoodInformation::build_for(graph);
-        let layers = graph.layers().clone();
-        let nodes_by_id = build_nodes_by_id(&layers, ni.node_count);
-        // Build arena after NeighborhoodInformation has assigned sequential node IDs
-        let sync = Arc::new(ArenaSync::from_lgraph_geometry_only(graph));
+        self.marked_edges.clear();
+        self.marked_edges.resize(ni.edges.len(), false);
 
         let align = graph
             .get_property(LayeredOptions::NODE_PLACEMENT_BK_FIXED_ALIGNMENT)
@@ -78,7 +70,7 @@ impl ILayoutPhase<LayeredPhases, LGraph> for BKNodePlacer {
         let produce_balanced_layout =
             (align == FixedAlignment::None && !favor_straight) || align == FixedAlignment::Balanced;
 
-        self.mark_conflicts(&layers, &ni);
+        self.mark_conflicts(&ni);
         if trace {
             eprintln!("bk: conflicts marked");
         }
@@ -87,73 +79,58 @@ impl ILayoutPhase<LayeredPhases, LGraph> for BKNodePlacer {
             .get_property(InternalProperties::SPACINGS)
             .unwrap_or_else(|| panic!("Missing spacings configuration for BK node placement"));
 
-        let mut layouts: Vec<BKAlignedLayout> = Vec::new();
+        let node_count = ni.node_count;
+        let mut layouts: Vec<BKAlignedLayout> = Vec::with_capacity(4);
         match align {
             FixedAlignment::LeftDown => layouts.push(BKAlignedLayout::new(
-                layers.clone(),
-                nodes_by_id.clone(),
+                node_count,
                 spacings.clone(),
                 Some(VDirection::Down),
                 Some(HDirection::Left),
-                sync.clone(),
             )),
             FixedAlignment::LeftUp => layouts.push(BKAlignedLayout::new(
-                layers.clone(),
-                nodes_by_id.clone(),
+                node_count,
                 spacings.clone(),
                 Some(VDirection::Up),
                 Some(HDirection::Left),
-                sync.clone(),
             )),
             FixedAlignment::RightDown => layouts.push(BKAlignedLayout::new(
-                layers.clone(),
-                nodes_by_id.clone(),
+                node_count,
                 spacings.clone(),
                 Some(VDirection::Down),
                 Some(HDirection::Right),
-                sync.clone(),
             )),
             FixedAlignment::RightUp => layouts.push(BKAlignedLayout::new(
-                layers.clone(),
-                nodes_by_id.clone(),
+                node_count,
                 spacings.clone(),
                 Some(VDirection::Up),
                 Some(HDirection::Right),
-                sync.clone(),
             )),
             _ => {
                 // Order must match Java: RightDown, RightUp, LeftDown, LeftUp
                 layouts.push(BKAlignedLayout::new(
-                    layers.clone(),
-                    nodes_by_id.clone(),
+                    node_count,
                     spacings.clone(),
                     Some(VDirection::Down),
                     Some(HDirection::Right),
-                    sync.clone(),
                 ));
                 layouts.push(BKAlignedLayout::new(
-                    layers.clone(),
-                    nodes_by_id.clone(),
+                    node_count,
                     spacings.clone(),
                     Some(VDirection::Up),
                     Some(HDirection::Right),
-                    sync.clone(),
                 ));
                 layouts.push(BKAlignedLayout::new(
-                    layers.clone(),
-                    nodes_by_id.clone(),
+                    node_count,
                     spacings.clone(),
                     Some(VDirection::Down),
                     Some(HDirection::Left),
-                    sync.clone(),
                 ));
                 layouts.push(BKAlignedLayout::new(
-                    layers.clone(),
-                    nodes_by_id.clone(),
+                    node_count,
                     spacings.clone(),
                     Some(VDirection::Up),
                     Some(HDirection::Left),
-                    sync.clone(),
                 ));
             }
         }
@@ -161,7 +138,7 @@ impl ILayoutPhase<LayeredPhases, LGraph> for BKNodePlacer {
         let aligner = BKAligner::new();
         for bal in layouts.iter_mut() {
             aligner.vertical_alignment(bal, &ni, &self.marked_edges);
-            aligner.inside_block_shift(bal);
+            aligner.inside_block_shift(bal, &ni);
         }
         if trace {
             eprintln!("bk: alignment done");
@@ -177,20 +154,15 @@ impl ILayoutPhase<LayeredPhases, LGraph> for BKNodePlacer {
         if ElkTrace::global().bk_layouts {
             for bal in &layouts {
                 eprintln!("bk-layout: {}", bal);
-                for layer in &layers {
-                    let nodes = layer
-                        .lock().nodes().clone();
-                    for node in nodes {
-                        let id = node_id(&node);
-                        eprintln!(
-                            "bk-layout-node: layout={} id={} y={:.3} inner={:.3} final={:.3}",
-                            bal,
-                            id,
-                            bal.y[id].unwrap_or(0.0),
-                            bal.inner_shift[id],
-                            bal.y[id].unwrap_or(0.0) + bal.inner_shift[id]
-                        );
-                    }
+                for id in 0..ni.node_count {
+                    eprintln!(
+                        "bk-layout-node: layout={} id={} y={:.3} inner={:.3} final={:.3}",
+                        bal,
+                        id,
+                        bal.y[id].unwrap_or(0.0),
+                        bal.inner_shift[id],
+                        bal.y[id].unwrap_or(0.0) + bal.inner_shift[id]
+                    );
                 }
             }
         }
@@ -205,8 +177,8 @@ impl ILayoutPhase<LayeredPhases, LGraph> for BKNodePlacer {
         let mut balanced_layout: Option<BKAlignedLayout> = None;
 
         if produce_balanced_layout {
-            let balanced = create_balanced_layout(&layouts, &layers, &nodes_by_id, &sync);
-            let balanced_ok = check_order_constraint(&balanced, &layers, monitor);
+            let balanced = create_balanced_layout(&layouts, &ni);
+            let balanced_ok = check_order_constraint(&balanced, &ni, monitor);
             if trace {
                 eprintln!(
                     "bk: balanced candidate={} size={} order_ok={}",
@@ -229,7 +201,7 @@ impl ILayoutPhase<LayeredPhases, LGraph> for BKNodePlacer {
 
         if chosen_layout.is_none() {
             for bal in layouts.iter() {
-                let order_ok = check_order_constraint(bal, &layers, monitor);
+                let order_ok = check_order_constraint(bal, &ni, monitor);
                 if trace {
                     eprintln!(
                         "bk: candidate={} size={} order_ok={}",
@@ -260,56 +232,45 @@ impl ILayoutPhase<LayeredPhases, LGraph> for BKNodePlacer {
 
         if ElkTrace::global().bk_node_state {
             let filter = ElkTrace::global().bk_node_filter.as_deref();
-            for layer in &layers {
-                let nodes = layer
-                    .lock().nodes().clone();
-                for node in nodes {
-                    let node_id = node_id(&node);
-                    let (name, label_opt) = {
-                        let node_guard = node.lock();
-                        let name = node_guard.designation().to_string();
-                        let label_opt = node_guard.labels().first().map(|label| {
-                            label.lock().text().to_string()
-                        });
-                        (name, label_opt)
-                    };
+            for (node_id, node) in ni.nodes_by_id.iter().enumerate() {
+                let (name, label_opt) = {
+                    let node_guard = node.lock();
+                    let name = node_guard.designation().to_string();
+                    let label_opt = node_guard
+                        .labels()
+                        .first()
+                        .map(|label| label.lock().text().to_string());
+                    (name, label_opt)
+                };
 
-                    if let Some(filter) = &filter {
-                        if !name.contains(filter)
-                            && !label_opt
-                                .as_deref()
-                                .is_some_and(|label| label.contains(filter))
-                        {
-                            continue;
-                        }
+                if let Some(filter) = &filter {
+                    if !name.contains(filter)
+                        && !label_opt
+                            .as_deref()
+                            .is_some_and(|label| label.contains(filter))
+                    {
+                        continue;
                     }
-
-                    let root_id = chosen_layout.root[node_id];
-                    let align_id = chosen_layout.align[node_id];
-                    let sink_id = chosen_layout.sink[node_id];
-                    let y_root = chosen_layout.y[root_id].unwrap_or(0.0);
-                    let y_node = chosen_layout.y[node_id].unwrap_or(0.0);
-                    let inner = chosen_layout.inner_shift[node_id];
-                    let block_size = chosen_layout.block_size[root_id];
-                    eprintln!(
-                        "bk-node-state: node={} label={:?} id={} root={} align={} sink={} y_root={:.3} y_node={:.3} inner={:.3} block_size={:.3}",
-                        name, label_opt, node_id, root_id, align_id, sink_id, y_root, y_node, inner, block_size
-                    );
                 }
+
+                let root_id = chosen_layout.root[node_id];
+                let align_id = chosen_layout.align[node_id];
+                let sink_id = chosen_layout.sink[node_id];
+                let y_root = chosen_layout.y[root_id].unwrap_or(0.0);
+                let y_node = chosen_layout.y[node_id].unwrap_or(0.0);
+                let inner = chosen_layout.inner_shift[node_id];
+                let block_size = chosen_layout.block_size[root_id];
+                eprintln!(
+                    "bk-node-state: node={} label={:?} id={} root={} align={} sink={} y_root={:.3} y_node={:.3} inner={:.3} block_size={:.3}",
+                    name, label_opt, node_id, root_id, align_id, sink_id, y_root, y_node, inner, block_size
+                );
             }
         }
 
-        for layer in &layers {
-            let nodes = layer
-                .lock().nodes().clone();
-            for node in nodes {
-                let node_id = node_id(&node);
-                {
-                    let mut node_guard = node.lock();
-                    node_guard.shape().position().y = chosen_layout.y[node_id].unwrap_or(0.0)
-                        + chosen_layout.inner_shift[node_id];
-                }
-            }
+        for (node_id, node) in ni.nodes_by_id.iter().enumerate() {
+            let mut node_guard = node.lock();
+            node_guard.shape().position().y =
+                chosen_layout.y[node_id].unwrap_or(0.0) + chosen_layout.inner_shift[node_id];
         }
         if trace {
             eprintln!("bk: positions applied");
@@ -317,11 +278,12 @@ impl ILayoutPhase<LayeredPhases, LGraph> for BKNodePlacer {
 
         if monitor.is_logging_enabled() {
             monitor.log(&format!("Chosen node placement: {}", chosen_layout));
-            let blocks = get_blocks(chosen_layout);
+            let blocks = get_blocks(chosen_layout, &ni);
             monitor.log(&format!("Blocks: {}", format_blocks(&blocks)));
-            let classes = get_classes(chosen_layout, monitor);
+            let classes = get_classes(chosen_layout, &ni, monitor);
             monitor.log(&format!("Classes: {}", format_blocks(&classes)));
-            monitor.log(&format!("Marked edges: {}", self.marked_edges.len()));
+            let marked_count = self.marked_edges.iter().filter(|&&m| m).count();
+            monitor.log(&format!("Marked edges: {}", marked_count));
         }
 
         for bal in layouts.iter_mut() {
@@ -350,105 +312,58 @@ impl ILayoutPhase<LayeredPhases, LGraph> for BKNodePlacer {
     }
 }
 
-fn build_nodes_by_id(layers: &[LayerRef], node_count: usize) -> Vec<LNodeRef> {
-    let mut nodes: Vec<Option<LNodeRef>> = vec![None; node_count];
-    for layer in layers {
-        let layer_nodes = layer
-            .lock().nodes().clone();
-        for node in layer_nodes {
-            let id = node_id(&node);
-            if id < nodes.len() {
-                nodes[id] = Some(node);
-            }
-        }
-    }
-    nodes
-        .into_iter()
-        .map(|node| node.expect("Missing node for id"))
-        .collect()
-}
-
 impl BKNodePlacer {
-    fn mark_conflicts(&mut self, layers: &[LayerRef], ni: &NeighborhoodInformation) {
+    fn mark_conflicts(&mut self, ni: &NeighborhoodInformation) {
         const MIN_LAYERS_FOR_CONFLICTS: usize = 3;
         let trace_conflicts = ElkTrace::global().bk_conflicts;
-        if layers.len() < MIN_LAYERS_FOR_CONFLICTS {
+        if ni.layer_count < MIN_LAYERS_FOR_CONFLICTS {
             return;
         }
 
-        let layer_size: Vec<usize> = layers
-            .iter()
-            .map(|layer| layer.lock().nodes().len())
-            .collect();
-
-        for i in 1..layers.len() - 1 {
-            let current_layer = layers[i + 1].clone();
-            let nodes = current_layer
-                .lock().nodes().clone();
+        for i in 1..ni.layer_count - 1 {
+            let next_layer_range = ni.layer_range(i + 1);
+            let next_layer_len = next_layer_range.end - next_layer_range.start;
+            let cur_layer_len = ni.layer_size(i);
 
             let mut k_0 = 0usize;
             let mut l = 0usize;
 
-            for l_1 in 0..layer_size[i + 1] {
-                let v_l_i = nodes[l_1].clone();
-                if l_1 == layer_size[i + 1] - 1
-                    || self.incident_to_inner_segment(&v_l_i, i + 1, i, ni)
-                {
-                    let mut k_1 = layer_size[i].saturating_sub(1);
-                    if self.incident_to_inner_segment(&v_l_i, i + 1, i, ni) {
-                        if let Some(pair) = ni
-                            .left_neighbors
-                            .get(node_id(&v_l_i))
-                            .and_then(|list| list.first())
-                        {
-                            let neighbor_id = node_id(&pair.first);
-                            k_1 = *ni.node_index.get(neighbor_id).unwrap_or(&0);
+            for l_1 in 0..next_layer_len {
+                let v_l_i = next_layer_range.start + l_1;
+                let is_inner = self.incident_to_inner_segment(v_l_i, i + 1, i, ni);
+                if l_1 == next_layer_len - 1 || is_inner {
+                    let mut k_1 = cur_layer_len.saturating_sub(1);
+                    if is_inner {
+                        if let Some(&(neighbor_id, _)) = ni.left_neighbors(v_l_i).first() {
+                            k_1 = ni.node_index[neighbor_id as usize];
                         }
                     }
 
                     while l <= l_1 {
-                        let v_l = nodes[l].clone();
-                        if !self.incident_to_inner_segment(&v_l, i + 1, i, ni) {
-                            if let Some(neighbors) = ni.left_neighbors.get(node_id(&v_l)) {
-                                for neighbor in neighbors {
-                                    let neighbor_id = node_id(&neighbor.first);
-                                    let k = *ni.node_index.get(neighbor_id).unwrap_or(&0);
-                                    if k < k_0 || k > k_1 {
-                                        self.marked_edges.insert(edge_key(&neighbor.second));
-                                        if trace_conflicts {
-                                            let source = neighbor
-                                                .second
-                                                .lock().source()
-                                                .and_then(|port| {
-                                                    port.lock().node()
-                                                });
-                                            let target = neighbor
-                                                .second
-                                                .lock().target()
-                                                .and_then(|port| {
-                                                    port.lock().node()
-                                                });
-                                            let src_name = source
-                                                .as_ref()
-                                                .map(|node| {
-                                                    node.lock().designation().to_string()
-                                                })
-                                                .unwrap_or_else(|| "<none>".to_string());
-                                            let tgt_name = target
-                                                .as_ref()
-                                                .map(|node| {
-                                                    node.lock().designation().to_string()
-                                                })
-                                                .unwrap_or_else(|| "<none>".to_string());
-                                            let src_id =
-                                                source.as_ref().map(node_id).unwrap_or(usize::MAX);
-                                            let tgt_id =
-                                                target.as_ref().map(node_id).unwrap_or(usize::MAX);
-                                            eprintln!(
-                                                "bk-conflict: mark edge {}({src_name})->{}({tgt_name}) k={} k0={} k1={}",
-                                                src_id, tgt_id, k, k_0, k_1
-                                            );
-                                        }
+                        let v_l = next_layer_range.start + l;
+                        if !self.incident_to_inner_segment(v_l, i + 1, i, ni) {
+                            for &(neighbor_id, edge_id) in ni.left_neighbors(v_l) {
+                                let k = ni.node_index[neighbor_id as usize];
+                                if k < k_0 || k > k_1 {
+                                    self.marked_edges[edge_id as usize] = true;
+                                    if trace_conflicts {
+                                        let e = ni.edges[edge_id as usize];
+                                        let src_id = e.src_node as usize;
+                                        let tgt_id = e.tgt_node as usize;
+                                        let src_name = ni
+                                            .nodes_by_id
+                                            .get(src_id)
+                                            .map(|n| n.lock().designation().to_string())
+                                            .unwrap_or_else(|| "<none>".to_string());
+                                        let tgt_name = ni
+                                            .nodes_by_id
+                                            .get(tgt_id)
+                                            .map(|n| n.lock().designation().to_string())
+                                            .unwrap_or_else(|| "<none>".to_string());
+                                        eprintln!(
+                                            "bk-conflict: mark edge {}({src_name})->{}({tgt_name}) k={} k0={} k1={}",
+                                            src_id, tgt_id, k, k_0, k_1
+                                        );
                                     }
                                 }
                             }
@@ -462,50 +377,24 @@ impl BKNodePlacer {
         }
     }
 
+    #[inline]
     fn incident_to_inner_segment(
         &self,
-        node: &LNodeRef,
+        uid: usize,
         layer1: usize,
         layer2: usize,
         ni: &NeighborhoodInformation,
     ) -> bool {
-        if node
-            .lock().node_type()
-            != NodeType::LongEdge
-        {
+        if ni.node_type[uid] != NodeType::LongEdge || ni.node_layer[uid] != layer1 {
             return false;
         }
-
-        let incoming_edges = node
-            .lock().incoming_edges();
-        for edge in incoming_edges {
-            let source_node = edge
-                .lock().source()
-                .and_then(|port| port.lock().node());
-            if let Some(source_node) = source_node {
-                let is_long_edge = source_node.lock().node_type() == NodeType::LongEdge;
-                if !is_long_edge {
-                    continue;
-                }
-
-                let source_layer_id = source_node
-                    .lock().layer()
-                    .map(|layer| {
-                        layer.lock().graph_element().id as usize
-                    })
-                    .unwrap_or(0);
-                let node_layer_id = node
-                    .lock().layer()
-                    .map(|layer| {
-                        layer.lock().graph_element().id as usize
-                    })
-                    .unwrap_or(0);
-
-                if ni.layer_index.get(source_layer_id).copied().unwrap_or(0) == layer2
-                    && ni.layer_index.get(node_layer_id).copied().unwrap_or(0) == layer1
-                {
-                    return true;
-                }
+        for &eid in ni.in_edges(uid) {
+            let src = ni.edges[eid as usize].src_node as usize;
+            if src < ni.node_count
+                && ni.node_type[src] == NodeType::LongEdge
+                && ni.node_layer[src] == layer2
+            {
+                return true;
             }
         }
         false
@@ -514,21 +403,19 @@ impl BKNodePlacer {
 
 fn create_balanced_layout(
     layouts: &[BKAlignedLayout],
-    layers: &[LayerRef],
-    nodes_by_id: &[LNodeRef],
-    sync: &Arc<ArenaSync>,
+    ni: &NeighborhoodInformation,
 ) -> BKAlignedLayout {
     let spacings = layouts
         .first()
         .map(|layout| layout.spacings.clone())
         .expect("At least one BK layout required for balanced layout");
-    let mut balanced =
-        BKAlignedLayout::new(layers.to_vec(), nodes_by_id.to_vec(), spacings, None, None, sync.clone());
+    let node_count = ni.node_count;
+    let mut balanced = BKAlignedLayout::new(node_count, spacings, None, None);
 
     let no_of_layouts = layouts.len();
-    let mut width = vec![0.0; no_of_layouts];
-    let mut min = vec![f64::INFINITY; no_of_layouts];
-    let mut max = vec![f64::NEG_INFINITY; no_of_layouts];
+    let mut width = [0.0; 4];
+    let mut min = [f64::INFINITY; 4];
+    let mut max = [f64::NEG_INFINITY; 4];
     let mut min_width_layout = 0usize;
 
     for (i, layout) in layouts.iter().enumerate() {
@@ -537,19 +424,14 @@ fn create_balanced_layout(
             min_width_layout = i;
         }
 
-        for layer in layers {
-            let nodes = layer
-                .lock().nodes().clone();
-            for node in nodes {
-                let node_id = node_id(&node);
-                let node_pos = layout.y[node_id].unwrap_or(0.0) + layout.inner_shift[node_id];
-                min[i] = min[i].min(node_pos);
-                max[i] = max[i].max(node_pos + node_size_y_a(sync, &node));
-            }
+        for node_id in 0..node_count {
+            let node_pos = layout.y[node_id].unwrap_or(0.0) + layout.inner_shift[node_id];
+            min[i] = min[i].min(node_pos);
+            max[i] = max[i].max(node_pos + ni.node_size_y[node_id]);
         }
     }
 
-    let mut shift = vec![0.0; no_of_layouts];
+    let mut shift = [0.0; 4];
     for i in 0..no_of_layouts {
         if layouts[i].vdir == Some(VDirection::Down) {
             shift[i] = min[min_width_layout] - min[i];
@@ -558,25 +440,20 @@ fn create_balanced_layout(
         }
     }
 
-    let mut calculated = vec![0.0; no_of_layouts];
-    for layer in layers {
-        let nodes = layer
-            .lock().nodes().clone();
-        for node in nodes {
-            let node_id = node_id(&node);
-            for i in 0..no_of_layouts {
-                calculated[i] = layouts[i].y[node_id].unwrap_or(0.0)
-                    + layouts[i].inner_shift[node_id]
-                    + shift[i];
-            }
-            calculated.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-            if no_of_layouts >= 3 {
-                balanced.y[node_id] = Some((calculated[1] + calculated[2]) / 2.0);
-            } else if no_of_layouts > 0 {
-                balanced.y[node_id] = Some(calculated[no_of_layouts / 2]);
-            }
-            balanced.inner_shift[node_id] = 0.0;
+    let mut calculated = [0.0; 4];
+    for node_id in 0..node_count {
+        for i in 0..no_of_layouts {
+            calculated[i] =
+                layouts[i].y[node_id].unwrap_or(0.0) + layouts[i].inner_shift[node_id] + shift[i];
         }
+        let slice = &mut calculated[..no_of_layouts];
+        slice.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        if no_of_layouts >= 3 {
+            balanced.y[node_id] = Some((slice[1] + slice[2]) / 2.0);
+        } else if no_of_layouts > 0 {
+            balanced.y[node_id] = Some(slice[no_of_layouts / 2]);
+        }
+        balanced.inner_shift[node_id] = 0.0;
     }
 
     balanced
@@ -584,42 +461,32 @@ fn create_balanced_layout(
 
 fn check_order_constraint(
     bal: &BKAlignedLayout,
-    layers: &[LayerRef],
+    ni: &NeighborhoodInformation,
     monitor: &mut dyn IElkProgressMonitor,
 ) -> bool {
     let mut feasible = true;
 
-    for layer in layers {
-        let nodes = layer
-            .lock().nodes().clone();
+    for layer_idx in 0..ni.layer_count {
         let mut pos = f64::NEG_INFINITY;
-        let mut previous: Option<LNodeRef> = None;
+        let mut previous: Option<usize> = None;
 
-        for node in nodes {
-            let node_id = node_id(&node);
-            let top =
-                bal.y[node_id].unwrap_or(0.0) + bal.inner_shift[node_id] - node_margin_top_a(&bal.sync, &node);
-            let bottom = bal.y[node_id].unwrap_or(0.0)
-                + bal.inner_shift[node_id]
-                + node_size_y_a(&bal.sync, &node)
-                + node_margin_bottom_a(&bal.sync, &node);
+        for node_id in ni.layer_range(layer_idx) {
+            let y_plus_inner = bal.y[node_id].unwrap_or(0.0) + bal.inner_shift[node_id];
+            let top = y_plus_inner - ni.node_margin_top[node_id];
+            let bottom = y_plus_inner + ni.node_size_y[node_id] + ni.node_margin_bottom[node_id];
 
             if top > pos && bottom > pos {
-                pos = bal.y[node_id].unwrap_or(0.0)
-                    + bal.inner_shift[node_id]
-                    + node_size_y_a(&bal.sync, &node)
-                    + node_margin_bottom_a(&bal.sync, &node);
-                previous = Some(node);
+                pos = bottom;
+                previous = Some(node_id);
             } else {
                 feasible = false;
                 if monitor.is_logging_enabled() {
                     let prev_str = previous
-                        .as_ref()
-                        .map(node_to_string)
+                        .map(|pid| node_to_string(&ni.nodes_by_id[pid]))
                         .unwrap_or_else(|| "<none>".to_string());
                     monitor.log(&format!(
                         "bk node placement breaks on {} which should have been after {}",
-                        node_to_string(&node),
+                        node_to_string(&ni.nodes_by_id[node_id]),
                         prev_str
                     ));
                 }
@@ -641,6 +508,7 @@ fn check_order_constraint(
 
 fn get_classes(
     bal: &BKAlignedLayout,
+    ni: &NeighborhoodInformation,
     monitor: &mut dyn IElkProgressMonitor,
 ) -> BTreeMap<usize, Vec<LNodeRef>> {
     let mut classes: BTreeMap<usize, Vec<LNodeRef>> = BTreeMap::new();
@@ -658,7 +526,7 @@ fn get_classes(
         classes
             .entry(sink_id)
             .or_default()
-            .push(bal.nodes_by_id[root_id].clone());
+            .push(ni.nodes_by_id[root_id].clone());
     }
 
     classes

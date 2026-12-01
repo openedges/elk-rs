@@ -16,6 +16,7 @@ pub struct LPort {
     self_ref: Weak<Mutex<LPort>>,
     shape: LShape,
     owner: Option<LNodeWeak>,
+    owner_node_ptr: usize,
     side: PortSide,
     anchor: KVector,
     explicitly_supplied_port_anchor: bool,
@@ -33,6 +34,7 @@ impl LPort {
                 self_ref: weak.clone(),
                 shape: LShape::new(),
                 owner: None,
+                owner_node_ptr: 0,
                 side: PortSide::Undefined,
                 anchor: KVector::new(),
                 explicitly_supplied_port_anchor: false,
@@ -53,6 +55,11 @@ impl LPort {
         self.owner.as_ref().and_then(|owner| owner.upgrade())
     }
 
+    #[inline]
+    pub(crate) fn owner_node_ptr(&self) -> usize {
+        self.owner_node_ptr
+    }
+
     pub fn set_node(port: &LPortRef, node: Option<LNodeRef>) {
         let current_owner = port.lock().node();
         if let (Some(current_owner), Some(new_owner)) = (&current_owner, &node) {
@@ -68,11 +75,29 @@ impl LPort {
             }
         }
 
-        {
-            {
-                let mut port_guard = port.lock();
-                port_guard.owner = node.as_ref().map(Arc::downgrade);
-            }
+        let new_node_ptr = node.as_ref().map_or(0, |n| Arc::as_ptr(n) as usize);
+        let (outgoing_to_update, incoming_to_update) = {
+            let mut port_guard = port.lock();
+            port_guard.owner = node.as_ref().map(Arc::downgrade);
+            port_guard.owner_node_ptr = new_node_ptr;
+            let out = if port_guard.outgoing_edges.is_empty() {
+                Vec::new()
+            } else {
+                port_guard.outgoing_edges.clone()
+            };
+            let inc = if port_guard.incoming_edges.is_empty() {
+                Vec::new()
+            } else {
+                port_guard.incoming_edges.clone()
+            };
+            (out, inc)
+        };
+
+        for edge in outgoing_to_update {
+            edge.lock().set_source_node_ptr_cached(new_node_ptr);
+        }
+        for edge in incoming_to_update {
+            edge.lock().set_target_node_ptr_cached(new_node_ptr);
         }
 
         if let Some(new_owner) = node {

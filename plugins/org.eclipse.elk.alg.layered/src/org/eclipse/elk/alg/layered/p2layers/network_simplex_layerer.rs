@@ -2,9 +2,7 @@ use rustc_hash::FxHashMap;
 use std::sync::Arc;
 use std::sync::LazyLock;
 
-use org_eclipse_elk_alg_common::org::eclipse::elk::alg::common::networksimplex::{
-    NEdge, NGraph, NNode, NNodeRef, NetworkSimplex,
-};
+use org_eclipse_elk_alg_common::org::eclipse::elk::alg::common::networksimplex::FlatNetworkSimplex;
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_phase::ILayoutPhase;
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::layout_processor_configuration::LayoutProcessorConfiguration;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::IElkProgressMonitor;
@@ -38,186 +36,34 @@ const ITER_LIMIT_FACTOR: i32 = 4;
 
 pub struct NetworkSimplexLayerer {
     node_visited: Vec<bool>,
-    component_nodes: Vec<LNodeRef>,
+    component_indices: Vec<usize>,
 }
 
 impl NetworkSimplexLayerer {
     pub fn new() -> Self {
         NetworkSimplexLayerer {
             node_visited: Vec::new(),
-            component_nodes: Vec::new(),
+            component_indices: Vec::new(),
         }
     }
 
-    fn connected_components(&mut self, nodes: &[LNodeRef]) -> Vec<Vec<LNodeRef>> {
-        let num_nodes = nodes.len();
-        if self.node_visited.len() < num_nodes {
-            self.node_visited = vec![false; num_nodes];
-        } else {
-            self.node_visited.fill(false);
-        }
-        self.component_nodes.clear();
-
-        // Build ptr→idx map and set node IDs in single pass
-        let mut ptr_to_idx: FxHashMap<usize, usize> =
-            FxHashMap::with_capacity_and_hasher(num_nodes, Default::default());
-        for (index, node) in nodes.iter().enumerate() {
-            ptr_to_idx.insert(Arc::as_ptr(node) as usize, index);
-            {
-                let mut node_guard = node.lock();
-                node_guard.shape().graph_element().id = index as i32;
-            }
-        }
-
-        // Pre-build adjacency list — one lock chain per node, then DFS is lock-free
-        let mut adjacency: Vec<Vec<usize>> = vec![Vec::new(); num_nodes];
-        for (i, node) in nodes.iter().enumerate() {
-            let node_guard = node.lock();
-            for port in node_guard.ports() {
-                let port_guard = port.lock();
-                for edge in port_guard.incoming_edges() {
-                    let src_node = {
-                        let e = edge.lock();
-                        e.source().and_then(|p| {
-                            let pg = p.lock();
-                            pg.node()
-                        })
-                    };
-                    if let Some(src_node) = src_node {
-                        if let Some(&j) =
-                            ptr_to_idx.get(&(Arc::as_ptr(&src_node) as usize))
-                        {
-                            adjacency[i].push(j);
-                        }
-                    }
-                }
-                for edge in port_guard.outgoing_edges() {
-                    let tgt_node = {
-                        let e = edge.lock();
-                        e.target().and_then(|p| {
-                            let pg = p.lock();
-                            pg.node()
-                        })
-                    };
-                    if let Some(tgt_node) = tgt_node {
-                        if let Some(&j) =
-                            ptr_to_idx.get(&(Arc::as_ptr(&tgt_node) as usize))
-                        {
-                            adjacency[i].push(j);
-                        }
-                    }
-                }
-            }
-        }
-
-        // Lock-free DFS using pre-built adjacency
-        let mut components: Vec<Vec<LNodeRef>> = Vec::new();
-        for start in 0..num_nodes {
-            if self.node_visited[start] {
-                continue;
-            }
-            self.component_nodes.clear();
-            Self::dfs_flat(
-                start,
-                &adjacency,
-                nodes,
-                &mut self.node_visited,
-                &mut self.component_nodes,
-            );
-            if components.is_empty() || components[0].len() < self.component_nodes.len() {
-                components.insert(0, self.component_nodes.clone());
-            } else {
-                components.push(self.component_nodes.clone());
-            }
-        }
-        components
-    }
-
-    /// Lock-free recursive DFS over pre-built adjacency list.
+    /// Lock-free recursive DFS over pre-built flat CSR adjacency list.
     fn dfs_flat(
         idx: usize,
-        adjacency: &[Vec<usize>],
-        nodes: &[LNodeRef],
+        adj_off: &[usize],
+        adj_data: &[usize],
         visited: &mut [bool],
-        component: &mut Vec<LNodeRef>,
+        component: &mut Vec<usize>,
     ) {
         if visited[idx] {
             return;
         }
         visited[idx] = true;
-        component.push(nodes[idx].clone());
+        component.push(idx);
 
-        for &neighbor in &adjacency[idx] {
-            Self::dfs_flat(neighbor, adjacency, nodes, visited, component);
+        for &neighbor in &adj_data[adj_off[idx]..adj_off[idx + 1]] {
+            Self::dfs_flat(neighbor, adj_off, adj_data, visited, component);
         }
-    }
-
-    fn initialize_graph(&self, nodes: &[LNodeRef]) -> NGraph {
-        let mut graph = NGraph::new();
-        let mut node_map: FxHashMap<usize, NNodeRef> = FxHashMap::default();
-
-        for node in nodes {
-            let origin: Arc<dyn std::any::Any + Send + Sync> = Arc::new(node.clone());
-            let nnode = NNode::of().origin(origin).create(&mut graph);
-            node_map.insert(Arc::as_ptr(node) as usize, nnode);
-        }
-
-        for node in nodes {
-            let outgoing = {
-                let node_guard = node.lock();
-                node_guard.outgoing_edges()
-            };
-            for edge in outgoing {
-                let is_self_loop = {
-                    let edge_guard = edge.lock();
-                    edge_guard.is_self_loop()
-                };
-                if is_self_loop {
-                    continue;
-                }
-                let source_node = {
-                    let edge_guard = edge.lock();
-                    edge_guard.source().and_then(|port| {
-                        let port_guard = port.lock();
-                        port_guard.node()
-                    })
-                };
-                let target_node = {
-                    let edge_guard = edge.lock();
-                    edge_guard.target().and_then(|port| {
-                        let port_guard = port.lock();
-                        port_guard.node()
-                    })
-                };
-                let (Some(source_node), Some(target_node)) = (source_node, target_node) else {
-                    continue;
-                };
-                let source_nnode = match node_map.get(&(Arc::as_ptr(&source_node) as usize)) {
-                    Some(node) => node.clone(),
-                    None => continue,
-                };
-                let target_nnode = match node_map.get(&(Arc::as_ptr(&target_node) as usize)) {
-                    Some(node) => node.clone(),
-                    None => continue,
-                };
-
-                let priority = {
-                    let edge_guard = edge.lock();
-                    edge_guard.get_property(LayeredOptions::PRIORITY_SHORTNESS)
-                        .unwrap_or(1)
-                };
-                let weight = (priority.max(1)) as f64;
-                let origin: Arc<dyn std::any::Any + Send + Sync> = Arc::new(edge.clone());
-                NEdge::of_origin(origin)
-                    .weight(weight)
-                    .delta(1)
-                    .source(source_nnode)
-                    .target(target_nnode)
-                    .create();
-            }
-        }
-
-        graph
     }
 }
 
@@ -236,48 +82,143 @@ impl ILayoutPhase<LayeredPhases, LGraph> for NetworkSimplexLayerer {
             .unwrap_or(7)
             * ITER_LIMIT_FACTOR;
         let nodes = layered_graph.layerless_nodes().clone();
-        if nodes.is_empty() {
+        let num_nodes = nodes.len();
+        if num_nodes == 0 {
             monitor.done();
             return;
         }
 
-        let connected_components = self.connected_components(&nodes);
+        // Single pass: set node IDs and map node Arc pointer -> dense index.
+        let mut ptr_to_idx: FxHashMap<usize, usize> =
+            FxHashMap::with_capacity_and_hasher(num_nodes, Default::default());
+        for (index, node) in nodes.iter().enumerate() {
+            ptr_to_idx.insert(Arc::as_ptr(node) as usize, index);
+            node.lock().shape().graph_element().id = index as i32;
+        }
+
+        // Single pass: build flat undirected adjacency CSR (for connected components) AND
+        // flat directed outgoing edge CSR (for FlatNetworkSimplex), preserving exact port/edge order.
+        let mut adj_off = Vec::with_capacity(num_nodes + 1);
+        let mut adj_data = Vec::with_capacity(num_nodes * 4);
+        let mut out_off = Vec::with_capacity(num_nodes + 1);
+        let mut out_edges: Vec<(usize, f64)> = Vec::with_capacity(num_nodes * 2);
+        adj_off.push(0);
+        out_off.push(0);
+
+        for (i, node) in nodes.iter().enumerate() {
+            let node_guard = node.lock();
+            for port in node_guard.ports() {
+                let port_guard = port.lock();
+                for edge in port_guard.incoming_edges() {
+                    let src_ptr = edge.lock().source_node_ptr_cached();
+                    if src_ptr != 0 {
+                        if let Some(&j) = ptr_to_idx.get(&src_ptr) {
+                            adj_data.push(j);
+                        }
+                    }
+                }
+                for edge in port_guard.outgoing_edges() {
+                    let (src_ptr, tgt_ptr, priority) = {
+                        let e = edge.lock();
+                        (
+                            e.source_node_ptr_cached(),
+                            e.target_node_ptr_cached(),
+                            e.get_property(LayeredOptions::PRIORITY_SHORTNESS)
+                                .unwrap_or(1),
+                        )
+                    };
+                    if tgt_ptr != 0 {
+                        if let Some(&j) = ptr_to_idx.get(&tgt_ptr) {
+                            adj_data.push(j);
+                            if src_ptr != tgt_ptr && i != j {
+                                let weight = (priority.max(1)) as f64;
+                                out_edges.push((j, weight));
+                            }
+                        }
+                    }
+                }
+            }
+            adj_off.push(adj_data.len());
+            out_off.push(out_edges.len());
+        }
+
+        // Find connected components via lock-free DFS (largest component first, Java parity).
+        if self.node_visited.len() < num_nodes {
+            self.node_visited = vec![false; num_nodes];
+        } else {
+            self.node_visited.fill(false);
+        }
+        let mut connected_components: Vec<Vec<usize>> = Vec::new();
+        for start in 0..num_nodes {
+            if self.node_visited[start] {
+                continue;
+            }
+            self.component_indices.clear();
+            Self::dfs_flat(
+                start,
+                &adj_off,
+                &adj_data,
+                &mut self.node_visited,
+                &mut self.component_indices,
+            );
+            if connected_components.is_empty()
+                || connected_components[0].len() < self.component_indices.len()
+            {
+                connected_components.insert(0, self.component_indices.clone());
+            } else {
+                connected_components.push(self.component_indices.clone());
+            }
+        }
+
+        let mut global_to_local = vec![usize::MAX; num_nodes];
         let mut previous_layering_node_counts: Option<Vec<i32>> = None;
 
         for (idx, component) in connected_components.iter().enumerate() {
+            let comp_len = component.len();
             // Java parity: (int) Math.sqrt(connComp.size()) -> floor(sqrt(n)) for n >= 1
-            let iter_limit = thoroughness * (component.len() as f64).sqrt() as i32;
-            let mut graph = self.initialize_graph(component);
+            let iter_limit = thoroughness * (comp_len as f64).sqrt() as i32;
 
-            let mut simplex = NetworkSimplex::for_graph(&mut graph);
-            simplex.with_iteration_limit(iter_limit);
-            simplex.with_previous_layering(previous_layering_node_counts.as_deref());
-            simplex.with_balancing(true);
+            for (local_i, &global_u) in component.iter().enumerate() {
+                global_to_local[global_u] = local_i;
+            }
+
+            let mut simplex_edges = Vec::with_capacity(comp_len * 2);
+            for (local_u, &global_u) in component.iter().enumerate() {
+                for &(global_v, weight) in &out_edges[out_off[global_u]..out_off[global_u + 1]] {
+                    let local_v = global_to_local[global_v];
+                    if local_v != usize::MAX {
+                        simplex_edges.push((local_u, local_v, 1, weight));
+                    }
+                }
+            }
+
+            let mut simplex = FlatNetworkSimplex::new(comp_len, simplex_edges);
+            simplex
+                .with_iteration_limit(iter_limit)
+                .with_previous_layering(previous_layering_node_counts.as_deref())
+                .with_balancing(true);
 
             let mut sub_monitor = monitor.sub_task(1.0 / connected_components.len() as f32);
-            simplex.execute_with_monitor(sub_monitor.as_mut());
+            sub_monitor.begin("Network simplex", 1.0);
+            let result = simplex.execute();
+            sub_monitor.done();
 
-            for nnode in &graph.nodes {
-                let (layer, origin) = {
-                    let node_guard = nnode.lock();
-                    (node_guard.layer, node_guard.origin.clone())
-                };
-                let Some(origin) = origin else {
-                    continue;
-                };
-                let Some(l_node) = origin.as_ref().downcast_ref::<LNodeRef>() else {
-                    continue;
-                };
+            // Clear global_to_local entries for next component.
+            for &global_u in component {
+                global_to_local[global_u] = usize::MAX;
+            }
 
-                while layered_graph.layers().len() <= layer as usize {
-                    let graph_ref = {
-                        let node_guard = l_node.lock();
-                        node_guard.graph()
-                    }.unwrap_or_default();
+            // Assign layers in exact post-reattachment node order (preserving intra-layer node order).
+            for &local_u in &result.node_order {
+                let layer = result.layers[local_u] as usize;
+                let l_node: &LNodeRef = &nodes[component[local_u]];
+
+                while layered_graph.layers().len() <= layer {
+                    let graph_ref = l_node.lock().graph().unwrap_or_default();
                     layered_graph.layers_mut().push(Layer::new(&graph_ref));
                 }
 
-                if let Some(layer_ref) = layered_graph.layers().get(layer as usize).cloned() {
+                if let Some(layer_ref) = layered_graph.layers().get(layer).cloned() {
                     crate::org::eclipse::elk::alg::layered::graph::LNode::set_layer(
                         l_node,
                         Some(layer_ref),

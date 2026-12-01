@@ -1,23 +1,43 @@
 use std::fmt;
 use std::ops::{Deref, DerefMut};
 
-/// A Mutex wrapper around `parking_lot::Mutex` with a simplified API.
+/// A Mutex wrapper around `parking_lot::Mutex` (or `RefCell` on single-threaded `wasm32`)
+/// with a simplified API.
 ///
 /// Unlike `std::sync::Mutex`, `lock()` returns `MutexGuard` directly (not
-/// `Result`) because parking_lot never poisons.
+/// `Result`) because neither `parking_lot` nor single-threaded `RefCell` poisons.
 ///
-/// parking_lot::Mutex advantages:
-/// - No poisoning (lock() never fails)
-/// - Faster uncontended lock/unlock (~2-5x on macOS)
-/// - Smaller size (1 byte vs 40+ bytes for pthread-based)
+/// On `wasm32` without `target_feature = "atomics"`, WebAssembly execution is
+/// strictly single-threaded, so `RefCell` avoids `parking_lot`'s lock state
+/// machine and cold-path branches while preserving non-reentrant semantics.
+#[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
 pub struct Mutex<T: ?Sized>(parking_lot::Mutex<T>);
 
+#[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
 pub struct MutexGuard<'a, T: ?Sized>(parking_lot::MutexGuard<'a, T>);
+
+#[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
+pub struct Mutex<T: ?Sized>(std::cell::RefCell<T>);
+
+#[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
+pub struct MutexGuard<'a, T: ?Sized>(std::cell::RefMut<'a, T>);
+
+// SAFETY: `wasm32` without `target_feature = "atomics"` has no shared-memory threads,
+// so a `Mutex<T>` can never be accessed concurrently from multiple threads.
+#[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
+unsafe impl<T: ?Sized + Send> Sync for Mutex<T> {}
 
 impl<T> Mutex<T> {
     #[inline]
     pub fn new(val: T) -> Self {
-        Mutex(parking_lot::Mutex::new(val))
+        #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
+        {
+            Mutex(parking_lot::Mutex::new(val))
+        }
+        #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
+        {
+            Mutex(std::cell::RefCell::new(val))
+        }
     }
 }
 
@@ -25,7 +45,14 @@ impl<T: ?Sized> Mutex<T> {
     /// Acquires the mutex, returning a guard. Always succeeds (no poisoning).
     #[inline]
     pub fn lock(&self) -> MutexGuard<'_, T> {
-        MutexGuard(self.0.lock())
+        #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
+        {
+            MutexGuard(self.0.lock())
+        }
+        #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
+        {
+            MutexGuard(self.0.borrow_mut())
+        }
     }
 
     /// Compatibility helper: returns `Some(guard)`.
@@ -40,7 +67,14 @@ impl<T: ?Sized> Mutex<T> {
     /// Returns `Some(MutexGuard)` if successful, `None` otherwise.
     #[inline]
     pub fn try_lock(&self) -> Option<MutexGuard<'_, T>> {
-        self.0.try_lock().map(MutexGuard)
+        #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
+        {
+            self.0.try_lock().map(MutexGuard)
+        }
+        #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
+        {
+            self.0.try_borrow_mut().ok().map(MutexGuard)
+        }
     }
 }
 
@@ -62,7 +96,8 @@ impl<T: ?Sized> DerefMut for MutexGuard<'_, T> {
 
 impl<T: ?Sized + fmt::Debug> fmt::Debug for Mutex<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.0.try_lock() {            Some(guard) => f.debug_tuple("Mutex").field(&&*guard).finish(),
+        match self.try_lock() {
+            Some(guard) => f.debug_tuple("Mutex").field(&&*guard).finish(),
             None => f.debug_tuple("Mutex").field(&"<locked>").finish(),
         }
     }

@@ -268,14 +268,14 @@ describe('Binary Protocol & WASM Linear I/O', () => {
     };
     const graphStr = JSON.stringify(graph);
 
-    // Warm up allocator bins and IO scratch buffers.
-    for (let i = 0; i < 5; i++) {
+    // Warm up allocator bins, dlmalloc free-chunk layout, and IO scratch buffers.
+    for (let i = 0; i < 15; i++) {
       await elkWasm.layout(graph);
       wasmBackend.layout_json(graphStr, '{}');
     }
 
     const memBefore = wasmBackend.wasm_memory().buffer.byteLength;
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 30; i++) {
       const res = await elkWasm.layout(graph);
       expect(res.children.length).toBe(120);
       wasmBackend.layout_json(graphStr, '{}');
