@@ -5,6 +5,13 @@
 
 ## 0.13.0 성능 최적화 (2026-12-01)
 
+### Track A Phase 2. Force·Stress 단일 스레드 SIMD·CSR 최적화 (2026-12-01)
+
+- `FruchtermanReingoldModel`에 `O(E log E)` 상삼각 희소 CSR 구축(`initialize_without_adjacency` + 지연 `calc_adjacency`)과 100% 비트 일치 4× 언롤 NEON·WASM `simd128` / 2× 언롤 SSE2(스택 `_mm_storeu_pd` 제거) + `[ax, ay]` 패킹 벡터 누산을 적용했다. Coincident fallback의 bendpoint 아레나 동기화 및 `Inf` 좌표 비교도 Java 동작에 맞췄다.
+- `StressMajorization`의 인접 리스트를 평탄 CSR로 전환하고, 균일 간선 BFS 홉별 거리·가중치 조회 테이블(`O(diameter)` 나눗셈), 미도달 거리 `Integer.MAX_VALUE` Java 일치, 불변 `weight_sums` 사전 계산, 단일 `0..n` 정렬 패스, 단일 `fdiv`(`s = d / sd`) + 병렬 벡터 누산기(`ax0/1`, `ay0/1`, `vs0..3`)를 NEON·SSE2·WASM `simd128`에 적용했다. `StressLayoutProvider`의 불필요한 `properties().clone()`을 제거하고 회귀 테스트 4건을 추가했다.
+- Mac mini `Macmini9,1` (Apple M1, 8 GB RAM, macOS 27.2, Rust 1.97.1, `mimalloc-alloc`) 5라운드 교대 A/B (`7ad5463f` → Phase 2, 전 6시나리오 5/5 승): `force_medium` -5.16%, `force_large` -3.92%, `force_xlarge` `31.421 → 30.442 ms` (-3.12%), `stress_medium` -9.44%, `stress_large` -6.44%, `stress_xlarge` `46.042 → 41.255 ms` (-10.40%, StressMajorization 단독 -26.0%).
+- 검증: build/Clippy(`aarch64`·`x86_64` `-D warnings`)/WASM(기본·`+simd128`) 경고 0건, `cargo test --workspace` 1,197 passed / 0 failed / 2 ignored, Model parity 1,989/1,989 (`drift=0`, `skipped=9`, `errors=0`), Strict phase-step trace 1,997 정상(`byte_certified=1,996` + `directly_compared=1`) + 1 예상 예외 · 196,407단계 일치 (`failed_models=0`), 릴리스 `memory_allocations` 잔존 0B·0건, 2라운드 코드리뷰(`pro`) CLEAN.
+
 ### Track A Phase 1. Layered P3·P5 심화 최적화 (2026-12-01)
 
 - `CrossMinSnapshot`에 선택적 N/S 메타데이터 수집(`build_with_options`), `hyperedges_self_contained`, `ns_metadata_complete`, `node_output_port_count`, `node_is_pure_ew_io`, `live_ports_side_dirty` 추적을 도입하고 `port_owner` 센티넬을 `u32::MAX`로 보정했다. Barycenter에서 하이퍼에지·N/S 포함 그래프까지 `deferred_port_sync`를 확장하고 불필요한 `ArenaSync` 구축을 생략했다.

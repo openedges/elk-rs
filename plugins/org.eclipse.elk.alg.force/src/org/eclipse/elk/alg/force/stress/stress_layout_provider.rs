@@ -39,35 +39,27 @@ impl IGraphLayoutEngine for StressLayoutProvider {
     ) {
         progress_monitor.begin("ELK Stress", 1.0);
 
-        let interactive = {
-            let mut root = layout_graph.borrow_mut();
-            let props = root
-                .connectable()
-                .shape()
-                .graph_element()
-                .properties()
-                .clone();
-            props
-                .get_property(StressOptions::INTERACTIVE)
-                .unwrap_or(false)
-        };
+        let interactive = layout_graph
+            .borrow_mut()
+            .connectable()
+            .shape()
+            .graph_element()
+            .properties()
+            .get_property(StressOptions::INTERACTIVE)
+            .unwrap_or(false);
 
         if !interactive {
             let mut force = ForceLayoutProvider::new();
             force.layout(layout_graph, progress_monitor.sub_task(1.0).as_mut());
         } else {
-            let omit_micro = {
-                let mut root = layout_graph.borrow_mut();
-                let props = root
-                    .connectable()
-                    .shape()
-                    .graph_element()
-                    .properties()
-                    .clone();
-                props
-                    .get_property(StressOptions::OMIT_NODE_MICRO_LAYOUT)
-                    .unwrap_or(false)
-            };
+            let omit_micro = layout_graph
+                .borrow_mut()
+                .connectable()
+                .shape()
+                .graph_element()
+                .properties()
+                .get_property(StressOptions::OMIT_NODE_MICRO_LAYOUT)
+                .unwrap_or(false);
             if !omit_micro {
                 NodeMicroLayout::for_graph(layout_graph.clone()).execute();
             }

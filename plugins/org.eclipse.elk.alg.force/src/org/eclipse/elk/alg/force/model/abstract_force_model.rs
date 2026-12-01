@@ -76,11 +76,21 @@ impl AbstractForceModel {
     }
 
     pub fn initialize(&mut self, graph: &mut FGraph) {
+        self.initialize_impl(graph, true);
+    }
+
+    pub(crate) fn initialize_without_adjacency(&mut self, graph: &mut FGraph) {
+        self.initialize_impl(graph, false);
+    }
+
+    fn initialize_impl(&mut self, graph: &mut FGraph, compute_adjacency: bool) {
         self.random = graph
             .get_property(InternalProperties::RANDOM)
             .unwrap_or_else(|| Random::new(1));
 
-        graph.calc_adjacency();
+        if compute_adjacency {
+            graph.calc_adjacency();
+        }
 
         let disp_bound =
             (graph.nodes.len() as f64 * DISP_BOUND_FACTOR) + graph.edges.len() as f64;
