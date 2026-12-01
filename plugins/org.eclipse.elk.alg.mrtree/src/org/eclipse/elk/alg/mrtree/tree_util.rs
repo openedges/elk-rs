@@ -1,5 +1,6 @@
-use std::collections::HashSet;
 use std::sync::Arc;
+
+use rustc_hash::FxHashSet;
 
 use org_eclipse_elk_core::org::eclipse::elk::core::math::kvector::KVector;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::direction::Direction;
@@ -29,7 +30,7 @@ impl TreeUtil {
     }
 
     pub fn get_children(node: &TNodeRef) -> Vec<TNodeRef> {
-        let mut seen: HashSet<usize> = HashSet::new();
+        let mut seen: FxHashSet<usize> = FxHashSet::default();
         let mut children = Vec::new();
         let outgoing = node.lock().outgoing_edges().clone();
         for edge in outgoing {
@@ -58,7 +59,7 @@ impl TreeUtil {
     pub fn get_all_incoming_edges(node: &TNodeRef, graph: &TGraphRef) -> Vec<TEdgeRef> {
         let node_id = node.lock().id();
         let edges = graph.lock().edges().clone();
-        let mut seen = HashSet::new();
+        let mut seen = FxHashSet::default();
         let mut result = Vec::new();
         for edge in edges {
             let (source, target) = {
@@ -127,7 +128,7 @@ impl TreeUtil {
     pub fn get_all_outgoing_edges(node: &TNodeRef, graph: &TGraphRef) -> Vec<TEdgeRef> {
         let node_id = node.lock().id();
         let edges = graph.lock().edges().clone();
-        let mut seen = HashSet::new();
+        let mut seen = FxHashSet::default();
         let mut result = Vec::new();
         for edge in edges {
             let (source, target) = {

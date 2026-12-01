@@ -73,7 +73,11 @@ where
         self.process_node_with_spacing(node, spacing);
     }
 
-    fn process_node_with_spacing(&mut self, node: &G::NodeAdapter, label_spacing: f64) {
+    pub(crate) fn process_node_with_spacing(
+        &mut self,
+        node: &G::NodeAdapter,
+        label_spacing: f64,
+    ) {
         let node_pos = node.get_position();
         let node_size = node.get_size();
         let mut bounding_box =

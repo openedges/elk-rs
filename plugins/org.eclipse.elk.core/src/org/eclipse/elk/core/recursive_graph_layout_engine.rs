@@ -72,14 +72,16 @@ impl RecursiveGraphLayoutEngine {
         let inside_self_loops = self.gather_inside_self_loops(layout_node);
         let has_inside_self_loops = !inside_self_loops.is_empty();
         let has_children = !children.is_empty();
-        recursive_trace(
-            layout_node,
-            &format!(
-                "state children={} inside_self_loops={}",
-                children.len(),
-                inside_self_loops.len()
-            ),
-        );
+        if recursive_trace_enabled() {
+            recursive_trace(
+                layout_node,
+                &format!(
+                    "state children={} inside_self_loops={}",
+                    children.len(),
+                    inside_self_loops.len()
+                ),
+            );
+        }
 
         if !has_children && !has_inside_self_loops {
             recursive_trace(layout_node, "exit leaf without inside self loops");
@@ -106,14 +108,16 @@ impl RecursiveGraphLayoutEngine {
         let include_children = hierarchy_handling == HierarchyHandling::IncludeChildren
             && (algorithm_data.supports_feature(GraphFeature::Compound)
                 || algorithm_data.supports_feature(GraphFeature::Clusters));
-        recursive_trace(
-            layout_node,
-            &format!(
-                "config hierarchy_handling={hierarchy_handling:?} include_children={} algorithm={}",
-                include_children,
-                algorithm_data.id()
-            ),
-        );
+        if recursive_trace_enabled() {
+            recursive_trace(
+                layout_node,
+                &format!(
+                    "config hierarchy_handling={hierarchy_handling:?} include_children={} algorithm={}",
+                    include_children,
+                    algorithm_data.id()
+                ),
+            );
+        }
 
         let topdown_layout = read_node_prop(layout_node, CoreOptions::TOPDOWN_LAYOUT)
             .unwrap_or(false);
@@ -144,13 +148,15 @@ impl RecursiveGraphLayoutEngine {
                     .unwrap_or(false);
 
                 if stop_hierarchy || algorithm_switch {
-                    recursive_trace(
-                        &node,
-                        &format!(
-                            "recurse include_children stop_hierarchy={} algorithm_switch={}",
-                            stop_hierarchy, algorithm_switch
-                        ),
-                    );
+                    if recursive_trace_enabled() {
+                        recursive_trace(
+                            &node,
+                            &format!(
+                                "recurse include_children stop_hierarchy={} algorithm_switch={}",
+                                stop_hierarchy, algorithm_switch
+                            ),
+                        );
+                    }
                     let mut sub_monitor = progress_monitor.sub_task(1.0);
                     let child_loops =
                         self.layout_recursively(&node, test_controller, sub_monitor.as_mut());
@@ -169,13 +175,15 @@ impl RecursiveGraphLayoutEngine {
                         let mut node_mut = node.borrow_mut();
                         node_mut.children().iter().cloned().collect()
                     };
-                    recursive_trace(
-                        &node,
-                        &format!(
-                            "include_children queue grandchildren={}",
-                            grandchildren.len()
-                        ),
-                    );
+                    if recursive_trace_enabled() {
+                        recursive_trace(
+                            &node,
+                            &format!(
+                                "include_children queue grandchildren={}",
+                                grandchildren.len()
+                            ),
+                        );
+                    }
                     for child in grandchildren {
                         queue.push_back(child);
                     }
@@ -216,15 +224,17 @@ impl RecursiveGraphLayoutEngine {
         }
 
         if !topdown_layout {
-            recursive_trace(
-                layout_node,
-                &format!(
-                    "execute algorithm={} node_count={} include_children={}",
-                    algorithm_data.id(),
-                    node_count,
-                    include_children
-                ),
-            );
+            if recursive_trace_enabled() {
+                recursive_trace(
+                    layout_node,
+                    &format!(
+                        "execute algorithm={} node_count={} include_children={}",
+                        algorithm_data.id(),
+                        node_count,
+                        include_children
+                    ),
+                );
+            }
             let mut sub_monitor = progress_monitor.sub_task(node_count as f32);
             self.execute_algorithm(
                 layout_node,
@@ -241,10 +251,12 @@ impl RecursiveGraphLayoutEngine {
         } else {
             Vec::new()
         };
-        recursive_trace(
-            layout_node,
-            &format!("exit returning_inside_self_loops={}", result.len()),
-        );
+        if recursive_trace_enabled() {
+            recursive_trace(
+                layout_node,
+                &format!("exit returning_inside_self_loops={}", result.len()),
+            );
+        }
         result
     }
 
@@ -796,22 +808,22 @@ impl RecursiveGraphLayoutEngine {
             Self::count_layout_graph::<true>(layout_graph, _allow_parallel);
         progress_monitor.begin("Recursive Graph Layout", node_count as f32);
 
+        let (validate_graph, validate_options) = with_node_properties_mut(layout_graph, |props| {
+            (
+                props
+                    .get_property(CoreOptions::VALIDATE_GRAPH)
+                    .unwrap_or(false),
+                props
+                    .get_property(CoreOptions::VALIDATE_OPTIONS)
+                    .unwrap_or(false),
+            )
+        });
+
         let mut deprecated_replacer = DeprecatedLayoutOptionReplacer::new();
-        ElkUtil::apply_visitors(layout_graph, &mut [&mut deprecated_replacer]);
-
-        let validate_graph = with_node_properties_mut(layout_graph, |props| {
-            props
-                .get_property(CoreOptions::VALIDATE_GRAPH)
-                .unwrap_or(false)
-        });
-        let validate_options = with_node_properties_mut(layout_graph, |props| {
-            props
-                .get_property(CoreOptions::VALIDATE_OPTIONS)
-                .unwrap_or(false)
-        });
-
         let mut resolver = LayoutAlgorithmResolver::new();
-        {
+        if validate_graph {
+            ElkUtil::apply_visitors(layout_graph, &mut [&mut deprecated_replacer]);
+
             let mut option_validator = LayoutOptionValidator::new();
             let mut graph_validator = GraphValidator::new();
             let mut visitors: Vec<
@@ -821,23 +833,37 @@ impl RecursiveGraphLayoutEngine {
             if validate_options {
                 visitors.push(&mut option_validator);
             }
-            if validate_graph {
-                visitors.push(&mut graph_validator);
-            }
+            visitors.push(&mut graph_validator);
 
-            if validate_graph || validate_options {
-                if let Err(error) =
-                    ElkUtil::apply_visitors_with_validation(layout_graph, &mut visitors)
-                {
-                    panic!("{}", error);
-                }
-            } else {
-                ElkUtil::apply_visitors(layout_graph, &mut visitors);
+            ElkUtil::apply_visitors(layout_graph, &mut visitors);
+            let validation_result = ElkUtil::check_visitor_issues(&visitors);
+            drop(visitors);
+            if let Some(error) = resolver.errors().first() {
+                panic!("{}", error);
             }
-        }
-
-        if let Some(error) = resolver.errors().first() {
-            panic!("{}", error);
+            if let Err(error) = validation_result {
+                panic!("{}", error);
+            }
+        } else if validate_options {
+            let mut option_validator = LayoutOptionValidator::new();
+            ElkUtil::apply_visitors(
+                layout_graph,
+                &mut [&mut deprecated_replacer, &mut resolver, &mut option_validator],
+            );
+            if let Some(error) = resolver.errors().first() {
+                panic!("{}", error);
+            }
+            if let Err(error) = ElkUtil::check_visitor_issues(&[&mut option_validator]) {
+                panic!("{}", error);
+            }
+        } else {
+            ElkUtil::apply_visitors(
+                layout_graph,
+                &mut [&mut deprecated_replacer, &mut resolver],
+            );
+            if let Some(error) = resolver.errors().first() {
+                panic!("{}", error);
+            }
         }
 
         // Build layout-scoped arena for lock-free ElkGraph reads (D-2.3).

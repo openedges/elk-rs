@@ -1217,7 +1217,12 @@ impl ElkUtil {
         visitors: &mut [&mut dyn IGraphElementVisitor],
     ) -> Result<(), GraphValidationException> {
         Self::apply_visitors(graph, visitors);
+        Self::check_visitor_issues(visitors)
+    }
 
+    pub fn check_visitor_issues(
+        visitors: &[&mut dyn IGraphElementVisitor],
+    ) -> Result<(), GraphValidationException> {
         let mut all_issues: Vec<GraphIssue> = Vec::new();
         for visitor in visitors.iter() {
             if let Some(issues) = visitor.issues() {
@@ -1258,20 +1263,37 @@ impl ElkUtil {
             visitor.visit(element);
         }
 
-        let labels = Self::labels_for_element(element);
-        for label in labels {
-            Self::apply_visitors_to_element(&ElkGraphElementRef::Label(label), visitors);
-        }
-
         if let ElkGraphElementRef::Node(node) = element {
-            // Single borrow: extract ports, children, edges
-            let (ports, children, edges) = {
+            // Fast path: when a node has no labels, extract ports/children/edges in one borrow.
+            let (labels, fast_children) = {
+                let mut node_mut = node.borrow_mut();
+                let labels: Vec<ElkLabelRef> = node_mut
+                    .connectable()
+                    .shape()
+                    .graph_element()
+                    .labels()
+                    .iter()
+                    .cloned()
+                    .collect();
+                if labels.is_empty() {
+                    let p: Vec<ElkPortRef> = node_mut.ports().iter().cloned().collect();
+                    let c: Vec<ElkNodeRef> = node_mut.children().iter().cloned().collect();
+                    let e: Vec<ElkEdgeRef> = node_mut.contained_edges().iter().cloned().collect();
+                    (labels, Some((p, c, e)))
+                } else {
+                    (labels, None)
+                }
+            };
+            for label in labels {
+                Self::apply_visitors_to_element(&ElkGraphElementRef::Label(label), visitors);
+            }
+            let (ports, children, edges) = fast_children.unwrap_or_else(|| {
                 let mut node_mut = node.borrow_mut();
                 let p: Vec<ElkPortRef> = node_mut.ports().iter().cloned().collect();
                 let c: Vec<ElkNodeRef> = node_mut.children().iter().cloned().collect();
                 let e: Vec<ElkEdgeRef> = node_mut.contained_edges().iter().cloned().collect();
                 (p, c, e)
-            };
+            });
             for port in ports {
                 Self::apply_visitors_to_element(&ElkGraphElementRef::Port(port), visitors);
             }
@@ -1281,6 +1303,12 @@ impl ElkUtil {
             for edge in edges {
                 Self::apply_visitors_to_element(&ElkGraphElementRef::Edge(edge), visitors);
             }
+            return;
+        }
+
+        let labels = Self::labels_for_element(element);
+        for label in labels {
+            Self::apply_visitors_to_element(&ElkGraphElementRef::Label(label), visitors);
         }
     }
 

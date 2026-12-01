@@ -7,10 +7,12 @@ static NODE_DIM_FULL_FOR_FIXED: LazyLock<bool> =
 static NODE_DIM_USE_FULL_PROCESS: LazyLock<bool> =
     LazyLock::new(|| std::env::var_os("ELK_NODE_DIM_SKIP_FULL_PROCESS").is_none());
 
-use org_eclipse_elk_core::org::eclipse::elk::core::math::KVector;
+use org_eclipse_elk_core::org::eclipse::elk::core::math::{ElkMargin, KVector};
 use org_eclipse_elk_core::org::eclipse::elk::core::options::{
     CoreOptions, Direction, NodeLabelPlacement, PortLabelPlacement, PortSide, SizeConstraint,
+    SizeOptions,
 };
+use org_eclipse_elk_core::org::eclipse::elk::core::util::elk_trace::ElkTrace;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::EnumSet;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::adapters::{
     ElkGraphAdapter, ElkLabelAdapter, ElkNodeAdapter, ElkPortAdapter, GraphAdapter,
@@ -101,7 +103,56 @@ impl NodeDimensionCalculation {
             .get_property(CoreOptions::DIRECTION)
             .unwrap_or(Direction::Undefined);
         let use_full_process_for_fixed = *NODE_DIM_FULL_FOR_FIXED;
+        let trace_sizing = ElkTrace::global().sizing || ElkTrace::global().sizing_labels;
         for node in adapter.get_nodes() {
+            let (skip_all, has_ports) = {
+                let element = node.element();
+                let mut node_mut = element.borrow_mut();
+                let has_ports = !node_mut.ports().is_empty();
+                if !has_ports && !use_full_process_for_fixed && !trace_sizing {
+                    let is_hierarchical = node_mut.is_hierarchical();
+                    let graph_elem = node_mut.connectable().shape().graph_element();
+                    let has_labels = !graph_elem.labels().is_empty();
+                    if !is_hierarchical && !has_labels {
+                        let props = graph_elem.properties();
+                        if props.is_empty() {
+                            (true, false)
+                        } else {
+                            let fixed_constraints =
+                                !props.has_property(CoreOptions::NODE_SIZE_CONSTRAINTS)
+                                    || props
+                                        .get_property(CoreOptions::NODE_SIZE_CONSTRAINTS)
+                                        .is_none_or(|sc| {
+                                            sc.is_empty()
+                                                || (sc.len() == 1
+                                                    && sc.contains(&SizeConstraint::PortLabels))
+                                        });
+                            let compute_padding =
+                                props.has_property(CoreOptions::NODE_SIZE_OPTIONS)
+                                    && props
+                                        .get_property(CoreOptions::NODE_SIZE_OPTIONS)
+                                        .is_some_and(|so| so.contains(&SizeOptions::ComputePadding));
+                            let inside_self_loops =
+                                props.has_property(CoreOptions::INSIDE_SELF_LOOPS_ACTIVATE)
+                                    && props
+                                        .get_property(CoreOptions::INSIDE_SELF_LOOPS_ACTIVATE)
+                                        .unwrap_or(false);
+                            (
+                                fixed_constraints && !compute_padding && !inside_self_loops,
+                                false,
+                            )
+                        }
+                    } else {
+                        (false, false)
+                    }
+                } else {
+                    (false, has_ports)
+                }
+            };
+            if skip_all {
+                continue;
+            }
+
             let placement = node
                 .get_property(CoreOptions::PORT_LABELS_PLACEMENT)
                 .unwrap_or_default();
@@ -112,7 +163,7 @@ impl NodeDimensionCalculation {
 
             NodeLabelAndSizeCalculator::process_node(&node, layout_direction);
 
-            if PortLabelPlacement::is_fixed(&placement) {
+            if !has_ports || PortLabelPlacement::is_fixed(&placement) {
                 continue;
             }
 
@@ -1151,6 +1202,59 @@ impl NodeDimensionCalculation {
     {
         let mut calculator = NodeMarginCalculator::new(adapter);
         calculator.process();
+    }
+
+    pub fn calculate_node_margins_for_elk(adapter: &ElkGraphAdapter) {
+        let spacing = adapter
+            .get_property(CoreOptions::SPACING_LABEL_NODE)
+            .unwrap_or(0.0);
+        let mut calculator = NodeMarginCalculator::new(adapter);
+        for node in adapter.get_nodes() {
+            let can_skip = {
+                let element = node.element();
+                let mut node_mut = element.borrow_mut();
+                let has_ports = !node_mut.ports().is_empty();
+                let (has_labels, finite_shape) = {
+                    let shape = node_mut.connectable().shape();
+                    let finite = shape.x().is_finite()
+                        && shape.y().is_finite()
+                        && shape.width().is_finite()
+                        && shape.height().is_finite();
+                    let has_labels = !shape.graph_element().labels().is_empty();
+                    (has_labels, finite)
+                };
+                if !has_ports && !has_labels && finite_shape {
+                    let any_edge_labels = node_mut
+                        .connectable()
+                        .outgoing_edges()
+                        .iter()
+                        .any(|edge| !edge.borrow_mut().element().labels().is_empty())
+                        || node_mut
+                            .connectable()
+                            .incoming_edges()
+                            .iter()
+                            .any(|edge| !edge.borrow_mut().element().labels().is_empty());
+                    if !any_edge_labels {
+                        let props = node_mut
+                            .connectable()
+                            .shape()
+                            .graph_element()
+                            .properties_mut();
+                        if props.has_property(CoreOptions::MARGINS) {
+                            props.set_property(CoreOptions::MARGINS, Some(ElkMargin::new()));
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            };
+            if !can_skip {
+                calculator.process_node_with_spacing(&node, spacing);
+            }
+        }
     }
 
     pub fn get_node_margin_calculator<T, G>(adapter: &G) -> NodeMarginCalculator<'_, G, T>

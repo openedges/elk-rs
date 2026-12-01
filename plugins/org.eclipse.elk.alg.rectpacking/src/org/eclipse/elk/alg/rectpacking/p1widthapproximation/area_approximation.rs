@@ -1,5 +1,6 @@
-use std::collections::HashSet;
 use std::rc::Rc;
+
+use rustc_hash::FxHashSet;
 
 use org_eclipse_elk_core::org::eclipse::elk::core::math::ElkPadding;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef;
@@ -42,7 +43,8 @@ impl AreaApproximation {
         let mut placed_rects = self.lp_shift.then(|| {
             let mut borders = PlacedRects::with_capacity(rectangles.len());
             borders.push(0.0 + initial_width, 0.0 + initial_height);
-            let mut nodes = HashSet::with_capacity(rectangles.len());
+            let mut nodes =
+                FxHashSet::with_capacity_and_hasher(rectangles.len(), Default::default());
             nodes.insert(Rc::as_ptr(first_rect));
             (borders, nodes)
         });

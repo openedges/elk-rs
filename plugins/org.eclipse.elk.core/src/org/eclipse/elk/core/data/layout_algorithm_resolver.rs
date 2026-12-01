@@ -30,19 +30,22 @@ impl LayoutAlgorithmResolver {
     fn resolve_algorithm(
         &self,
         node: &ElkNodeRef,
+        algorithm_id: Option<String>,
+        has_children: bool,
+        props_empty: bool,
     ) -> Result<(), UnsupportedConfigurationException> {
-        let algorithm_id =
-            with_node_properties_mut(node, |props| props.get_property(CoreOptions::ALGORITHM))
-                .map(|value| value.trim().to_string())
-                .filter(|value| !value.is_empty());
-
         if let Some(id) = algorithm_id.as_deref() {
             if self.resolve_and_set_algorithm(id, node) {
                 return Ok(());
             }
         }
 
-        if !self.must_resolve(node) {
+        let must_resolve = if props_empty {
+            has_children
+        } else {
+            self.must_resolve(node)
+        };
+        if !must_resolve {
             return Ok(());
         }
 
@@ -113,14 +116,42 @@ impl IGraphElementVisitor for LayoutAlgorithmResolver {
             return;
         };
 
-        let no_layout = with_node_properties_mut(node, |props| {
-            props.get_property(CoreOptions::NO_LAYOUT).unwrap_or(false)
-        });
+        let (no_layout, algorithm_id, has_children, props_empty) = {
+            let mut node_mut = node.borrow_mut();
+            let has_children = !node_mut.children().is_empty();
+            let props = node_mut
+                .connectable()
+                .shape()
+                .graph_element()
+                .properties();
+            if props.is_empty() {
+                if !has_children {
+                    return;
+                }
+                (false, None, true, true)
+            } else {
+                let no_layout = props.has_property(CoreOptions::NO_LAYOUT)
+                    && props.get_property(CoreOptions::NO_LAYOUT).unwrap_or(false);
+                if no_layout {
+                    (true, None, has_children, false)
+                } else {
+                    let algorithm_id = if props.has_property(CoreOptions::ALGORITHM) {
+                        props
+                            .get_property(CoreOptions::ALGORITHM)
+                            .map(|value| value.trim().to_string())
+                            .filter(|value| !value.is_empty())
+                    } else {
+                        None
+                    };
+                    (false, algorithm_id, has_children, false)
+                }
+            }
+        };
         if no_layout {
             return;
         }
 
-        if let Err(error) = self.resolve_algorithm(node) {
+        if let Err(error) = self.resolve_algorithm(node, algorithm_id, has_children, props_empty) {
             self.errors.push(error);
         }
     }

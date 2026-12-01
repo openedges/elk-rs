@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_processor::ILayoutProcessor;
 use org_eclipse_elk_core::org::eclipse::elk::core::math::kvector::KVector;
@@ -55,9 +55,12 @@ impl ILayoutProcessor<TGraphRef> for CompactionProcessor {
         let dir_vec = TreeUtil::get_direction_vector(direction);
         // Pre-extract sort keys and node data — O(n) locks instead of O(n log n)
         // Also pre-extract is_root and size to avoid per-node locks in main loop
-        let mut sort_keys: HashMap<usize, f64> = HashMap::with_capacity(nodes.len());
-        let mut node_is_root: HashMap<usize, bool> = HashMap::with_capacity(nodes.len());
-        let mut node_sizes: HashMap<usize, KVector> = HashMap::with_capacity(nodes.len());
+        let mut sort_keys: FxHashMap<usize, f64> =
+            FxHashMap::with_capacity_and_hasher(nodes.len(), Default::default());
+        let mut node_is_root: FxHashMap<usize, bool> =
+            FxHashMap::with_capacity_and_hasher(nodes.len(), Default::default());
+        let mut node_sizes: FxHashMap<usize, KVector> =
+            FxHashMap::with_capacity_and_hasher(nodes.len(), Default::default());
         for n in &nodes {
             let key = node_key(n);
             let guard = n.lock();
@@ -287,7 +290,8 @@ impl CompactionProcessor {
             .collect();
 
         // Pre-extract positions into a map for insert_sorted — single lock per node
-        let mut pos_cache: HashMap<usize, KVector> = HashMap::with_capacity(actual_nodes.len());
+        let mut pos_cache: FxHashMap<usize, KVector> =
+            FxHashMap::with_capacity_and_hasher(actual_nodes.len(), Default::default());
         let mut points: Vec<Triple<TNodeRef, KVector, bool>> = Vec::with_capacity(actual_nodes.len() * 2);
 
         for node in &actual_nodes {
@@ -319,7 +323,7 @@ impl CompactionProcessor {
 
         let dir_vec = TreeUtil::get_direction_vector(direction);
         let mut active: Vec<TNodeRef> = Vec::new();
-        let mut candidates: HashMap<usize, TNodeRef> = HashMap::new();
+        let mut candidates: FxHashMap<usize, TNodeRef> = FxHashMap::default();
 
         for point in points {
             let node = point.first().clone();
@@ -411,7 +415,7 @@ fn insert_sorted_cached(
     active: &mut Vec<TNodeRef>,
     node: &TNodeRef,
     dir_vec: &KVector,
-    pos_cache: &HashMap<usize, KVector>,
+    pos_cache: &FxHashMap<usize, KVector>,
 ) {
     let node_pos = pos_cache
         .get(&node_key(node))

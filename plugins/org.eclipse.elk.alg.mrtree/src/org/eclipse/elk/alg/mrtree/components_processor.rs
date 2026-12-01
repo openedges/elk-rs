@@ -1,5 +1,7 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::sync::Arc;
+
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_processor::ILayoutProcessor;
 use org_eclipse_elk_core::org::eclipse::elk::core::math::KVector;
@@ -34,13 +36,10 @@ impl ComponentsProcessor {
             return vec![graph.clone()];
         }
 
-        let mut id_to_index: HashMap<i32, usize> = HashMap::new();
+        let mut ptr_to_index: FxHashMap<usize, usize> =
+            FxHashMap::with_capacity_and_hasher(nodes.len(), Default::default());
         for (idx, node) in nodes.iter().enumerate() {
-            let id = {
-                let guard = node.lock();
-                guard.id()
-            };
-            id_to_index.insert(id, idx);
+            ptr_to_index.insert(Arc::as_ptr(node) as usize, idx);
         }
 
         let mut adjacency: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
@@ -52,10 +51,10 @@ impl ComponentsProcessor {
             let (Some(source), Some(target)) = (source, target) else {
                 continue;
             };
-            let source_id = { let guard = source.lock(); guard.id() };
-            let target_id = { let guard = target.lock(); guard.id() };
+            let source_key = Arc::as_ptr(&source) as usize;
+            let target_key = Arc::as_ptr(&target) as usize;
             if let (Some(&s_idx), Some(&t_idx)) =
-                (id_to_index.get(&source_id), id_to_index.get(&target_id))
+                (ptr_to_index.get(&source_key), ptr_to_index.get(&target_key))
             {
                 adjacency[s_idx].push(t_idx);
                 adjacency[t_idx].push(s_idx);
@@ -64,11 +63,14 @@ impl ComponentsProcessor {
 
         let mut visited = vec![false; nodes.len()];
         let mut components: Vec<TGraphRef> = Vec::new();
+        let mut ptr_to_comp: FxHashMap<usize, usize> =
+            FxHashMap::with_capacity_and_hasher(nodes.len(), Default::default());
 
         for start_idx in 0..nodes.len() {
             if visited[start_idx] {
                 continue;
             }
+            let comp_id = components.len();
             let mut queue = VecDeque::new();
             let mut comp_indices: Vec<usize> = Vec::new();
             visited[start_idx] = true;
@@ -76,6 +78,7 @@ impl ComponentsProcessor {
 
             while let Some(idx) = queue.pop_front() {
                 comp_indices.push(idx);
+                ptr_to_comp.insert(Arc::as_ptr(&nodes[idx]) as usize, comp_id);
                 for &neighbor in &adjacency[idx] {
                     if !visited[neighbor] {
                         visited[neighbor] = true;
@@ -88,41 +91,44 @@ impl ComponentsProcessor {
             {
                 let mut comp_guard = comp_graph.lock();
                 comp_guard.properties_mut().copy_properties(&properties);
+                comp_guard.nodes_mut().reserve(comp_indices.len());
                 for &idx in &comp_indices {
                     comp_guard.nodes_mut().push(nodes[idx].clone());
                 }
             }
 
-            let comp_node_keys: HashSet<usize> = comp_indices
-                .iter()
-                .map(|&idx| Arc::as_ptr(&nodes[idx]) as usize)
-                .collect();
-            let mut comp_edges: Vec<TEdgeRef> = Vec::new();
-            let mut seen_edges: HashSet<usize> = HashSet::new();
-            for edge in &edges {
-                let (source, target) = {
-                    let guard = edge.lock();
-                    (guard.source(), guard.target())
-                };
-                let (Some(source), Some(target)) = (source, target) else {
-                    continue;
-                };
-                let source_key = Arc::as_ptr(&source) as usize;
-                let target_key = Arc::as_ptr(&target) as usize;
-                if comp_node_keys.contains(&source_key) && comp_node_keys.contains(&target_key) {
+            components.push(comp_graph);
+        }
+
+        let mut comp_edges: Vec<Vec<TEdgeRef>> = vec![Vec::new(); components.len()];
+        let mut seen_edges: FxHashSet<usize> =
+            FxHashSet::with_capacity_and_hasher(edges.len(), Default::default());
+        for edge in &edges {
+            let (source, target) = {
+                let guard = edge.lock();
+                (guard.source(), guard.target())
+            };
+            let (Some(source), Some(target)) = (source, target) else {
+                continue;
+            };
+            let source_key = Arc::as_ptr(&source) as usize;
+            let target_key = Arc::as_ptr(&target) as usize;
+            if let (Some(&sc), Some(&tc)) =
+                (ptr_to_comp.get(&source_key), ptr_to_comp.get(&target_key))
+            {
+                if sc == tc {
                     let edge_key = Arc::as_ptr(edge) as usize;
                     if seen_edges.insert(edge_key) {
-                        comp_edges.push(edge.clone());
+                        comp_edges[sc].push(edge.clone());
                     }
                 }
             }
-
-            {
+        }
+        for (comp_graph, edges_for_comp) in components.iter().zip(comp_edges) {
+            if !edges_for_comp.is_empty() {
                 let mut comp_guard = comp_graph.lock();
-                comp_guard.edges_mut().extend(comp_edges);
+                comp_guard.edges_mut().extend(edges_for_comp);
             }
-
-            components.push(comp_graph);
         }
 
         if components.len() > 1 {
@@ -269,31 +275,54 @@ impl ComponentsProcessor {
     }
 
     fn apply_padding_and_normalize_positions(&self, graph: &TGraphRef) {
-        let padding = {
-            let g = graph.lock();
-            g.get_property(MrTreeOptions::PADDING).unwrap_or_default()
-        };
-
-        {
+        let (padding, xmin, ymin) = {
             let mut graph_guard = graph.lock();
+            let padding = graph_guard
+                .get_property(MrTreeOptions::PADDING)
+                .unwrap_or_default();
             graph_guard.set_property(
                 InternalProperties::BB_UPLEFT,
                 Some(KVector::with_values(0.0, 0.0)),
             );
-        }
-
-        let xmin = {
-            let g = graph.lock();
-            g.get_property(InternalProperties::GRAPH_XMIN).unwrap_or(0.0)
-        };
-        let ymin = {
-            let g = graph.lock();
-            g.get_property(InternalProperties::GRAPH_YMIN).unwrap_or(0.0)
+            let xmin = graph_guard
+                .get_property(InternalProperties::GRAPH_XMIN)
+                .unwrap_or(0.0);
+            let ymin = graph_guard
+                .get_property(InternalProperties::GRAPH_YMIN)
+                .unwrap_or(0.0);
+            (padding, xmin, ymin)
         };
 
         let offset_x = padding.left - xmin;
         let offset_y = padding.top - ymin;
-        self.move_graph(&TGraph::new(), graph, offset_x, offset_y);
+        self.shift_graph_in_place(graph, offset_x, offset_y);
+    }
+
+    fn shift_graph_in_place(&self, source_graph: &TGraphRef, offsetx: f64, offsety: f64) {
+        let source_guard = source_graph.lock();
+        let source_min = source_guard
+            .get_property(InternalProperties::BB_UPLEFT)
+            .unwrap_or_default();
+        let mut graph_offset = KVector::with_values(offsetx, offsety);
+        graph_offset.sub(&source_min);
+
+        for node in source_guard.nodes() {
+            let mut node_guard = node.lock();
+            node_guard.position().add(&graph_offset);
+        }
+
+        let mut seen_edges: FxHashSet<usize> =
+            FxHashSet::with_capacity_and_hasher(source_guard.edges().len(), Default::default());
+        for edge in source_guard.edges() {
+            let edge_key = Arc::as_ptr(edge) as usize;
+            if !seen_edges.insert(edge_key) {
+                continue;
+            }
+            let mut edge_guard = edge.lock();
+            for bendpoint in edge_guard.bend_points().iter_mut() {
+                bendpoint.add(&graph_offset);
+            }
+        }
     }
 
     fn move_graph(
@@ -326,7 +355,8 @@ impl ComponentsProcessor {
                 dest_guard.nodes_mut().push(node.clone());
             }
 
-            let mut seen_edges: HashSet<usize> = HashSet::new();
+            let mut seen_edges: FxHashSet<usize> =
+                FxHashSet::with_capacity_and_hasher(edges.len(), Default::default());
             for edge in edges {
                 let edge_key = Arc::as_ptr(&edge) as usize;
                 if !seen_edges.insert(edge_key) {
@@ -361,4 +391,34 @@ fn component_sort_values(graph: &TGraphRef) -> (i32, f64) {
         .unwrap_or_default();
     size.sub(&min);
     (priority, size.x * size.y)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::org::eclipse::elk::alg::mrtree::graph::{TEdge, TNode};
+
+    #[test]
+    fn split_preserves_components_and_edges_with_duplicate_node_ids() {
+        let graph = TGraph::new();
+        let a = TNode::new(0, Some(graph.clone()));
+        let b = TNode::new(0, Some(graph.clone()));
+        let c = TNode::new(0, Some(graph.clone()));
+        let e1 = TEdge::new(&a, &b);
+        graph.lock().edges_mut().push(e1);
+
+        let comps = ComponentsProcessor::new().split(&graph);
+        assert_eq!(comps.len(), 2);
+        let mut sizes: Vec<(usize, usize)> = comps
+            .iter()
+            .map(|g| {
+                let guard = g.lock();
+                (guard.nodes().len(), guard.edges().len())
+            })
+            .collect();
+        sizes.sort();
+        assert_eq!(sizes, vec![(1, 0), (2, 1)]);
+        // Verify node c is isolated and (a, b) share one component
+        drop((a, b, c));
+    }
 }

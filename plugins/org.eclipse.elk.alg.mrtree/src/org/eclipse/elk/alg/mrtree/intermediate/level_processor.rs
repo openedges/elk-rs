@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_processor::ILayoutProcessor;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::IElkProgressMonitor;
@@ -10,7 +10,7 @@ use crate::org::eclipse::elk::alg::mrtree::options::{InternalProperties, MrTreeO
 pub struct LevelProcessor {
     levels: Vec<i32>,
     // Public TGraphs can also contain sparse or negative IDs.
-    other_levels: HashMap<i32, i32>,
+    other_levels: FxHashMap<i32, i32>,
 }
 
 impl ILayoutProcessor<TGraphRef> for LevelProcessor {
@@ -41,7 +41,7 @@ impl ILayoutProcessor<TGraphRef> for LevelProcessor {
                 } else {
                     self.other_levels.insert(id, level);
                 }
-                next.extend_from_slice(guard.children_ref());
+                guard.extend_children(&mut next);
             }
             std::mem::swap(&mut current, &mut next);
             level += 1;

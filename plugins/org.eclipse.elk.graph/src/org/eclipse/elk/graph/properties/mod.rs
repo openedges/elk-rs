@@ -403,15 +403,28 @@ impl MapPropertyHolder {
         property.get_default()
     }
 
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.property_map.is_empty()
+    }
+
     pub fn has_property<T: Clone + Send + Sync + 'static>(&self, property: &Property<T>) -> bool {
         self.property_map.contains_key(property.id())
     }
 
     pub fn copy_properties(&mut self, other: &MapPropertyHolder) -> &mut Self {
+        if other.property_map.is_empty() {
+            return self;
+        }
         if self.property_map.is_empty() {
             self.property_map = other.property_map.clone();
         } else {
-            self.property_map.extend(other.property_map.clone());
+            self.property_map.extend(
+                other
+                    .property_map
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone())),
+            );
         }
         self
     }

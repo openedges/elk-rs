@@ -1,6 +1,7 @@
-use std::collections::{HashMap, HashSet};
-use smallvec::SmallVec;
 use std::sync::Arc;
+
+use rustc_hash::{FxHashMap, FxHashSet};
+use smallvec::SmallVec;
 
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_phase::ILayoutPhase;
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::layout_processor_configuration::LayoutProcessorConfiguration;
@@ -120,8 +121,8 @@ impl ILayoutPhase<TreeLayoutPhases, TGraphRef> for EdgeRouter {
 /// Build SoA node data map and aggregate graph stats from all nodes — single lock per node.
 fn build_node_data(
     nodes: &[TNodeRef],
-) -> (HashMap<usize, NodeData>, GraphStats) {
-    let mut data = HashMap::with_capacity(nodes.len());
+) -> (FxHashMap<usize, NodeData>, GraphStats) {
+    let mut data = FxHashMap::with_capacity_and_hasher(nodes.len(), Default::default());
     let mut sum_h = 0.0_f64;
     let mut sum_v = 0.0_f64;
     let mut max_h = f64::MIN;
@@ -208,35 +209,35 @@ fn build_node_data(
 }
 
 #[inline]
-fn nd_level(nd: &HashMap<usize, NodeData>, node: &TNodeRef) -> i32 {
+fn nd_level(nd: &FxHashMap<usize, NodeData>, node: &TNodeRef) -> i32 {
     nd.get(&(Arc::as_ptr(node) as usize))
         .map(|d| d.level)
         .unwrap_or(0)
 }
 
 #[inline]
-fn nd_pos(nd: &HashMap<usize, NodeData>, node: &TNodeRef) -> KVector {
+fn nd_pos(nd: &FxHashMap<usize, NodeData>, node: &TNodeRef) -> KVector {
     nd.get(&(Arc::as_ptr(node) as usize))
         .map(|d| d.pos)
         .unwrap_or_default()
 }
 
 #[inline]
-fn nd_size(nd: &HashMap<usize, NodeData>, node: &TNodeRef) -> KVector {
+fn nd_size(nd: &FxHashMap<usize, NodeData>, node: &TNodeRef) -> KVector {
     nd.get(&(Arc::as_ptr(node) as usize))
         .map(|d| d.size)
         .unwrap_or_default()
 }
 
 #[inline]
-fn nd_level_min(nd: &HashMap<usize, NodeData>, node: &TNodeRef) -> f64 {
+fn nd_level_min(nd: &FxHashMap<usize, NodeData>, node: &TNodeRef) -> f64 {
     nd.get(&(Arc::as_ptr(node) as usize))
         .map(|d| d.level_min)
         .unwrap_or(0.0)
 }
 
 #[inline]
-fn nd_level_max(nd: &HashMap<usize, NodeData>, node: &TNodeRef) -> f64 {
+fn nd_level_max(nd: &FxHashMap<usize, NodeData>, node: &TNodeRef) -> f64 {
     nd.get(&(Arc::as_ptr(node) as usize))
         .map(|d| d.level_max)
         .unwrap_or(0.0)
@@ -256,7 +257,8 @@ struct SpecialEdge<'a> {
 
 #[derive(Default)]
 struct IncidentEdges<'a> {
-    outgoing: Vec<(IncidentEdge<'a>, f64)>,
+    /// `(edge, primary_sort_coord, secondary_x_tie_breaker)`
+    outgoing: Vec<(IncidentEdge<'a>, f64, f64)>,
     incoming: SmallVec<[IncidentEdge<'a>; 1]>,
 }
 
@@ -267,7 +269,7 @@ struct RoutingEdges<'a> {
 
 fn classify_edges<'a>(
     edges: &'a [TEdgeRef],
-    nd: &HashMap<usize, NodeData>,
+    nd: &FxHashMap<usize, NodeData>,
     node_count: usize,
     direction: Direction,
 ) -> RoutingEdges<'a> {
@@ -277,7 +279,7 @@ fn classify_edges<'a>(
         .collect();
     let mut special = Vec::new();
     let mut check_names = false;
-    let mut seen = HashSet::with_capacity(edges.len());
+    let mut seen = FxHashSet::with_capacity_and_hasher(edges.len(), Default::default());
 
     for edge in edges {
         if !seen.insert(Arc::as_ptr(edge)) {
@@ -314,7 +316,9 @@ fn classify_edges<'a>(
                 } else {
                     target_pos.x
                 };
-                incident[data.index].outgoing.push((entry, target_coord));
+                incident[data.index]
+                    .outgoing
+                    .push((entry, target_coord, target_pos.x));
             }
             if let Some(data) = target_data.filter(|data| !data.is_super_root) {
                 incident[data.index].incoming.push(entry);
@@ -328,11 +332,12 @@ fn classify_edges<'a>(
         }
     }
     if check_names {
-        let mut names = HashSet::new();
+        let mut names = FxHashSet::default();
         for node in &mut incident {
             if node.outgoing.len() > 1 {
                 names.clear();
-                node.outgoing.retain(|(entry, _)| names.insert(entry.edge.lock().to_string()));
+                node.outgoing
+                    .retain(|(entry, _, _)| names.insert(entry.edge.lock().to_string()));
             }
             if node.incoming.len() > 1 {
                 names.clear();
@@ -347,7 +352,7 @@ fn classify_edges<'a>(
 /// Replaces O(N) filtering per level in avoid_overlap_special_edges.
 fn build_level_nodes(
     nodes: &[TNodeRef],
-    nd: &HashMap<usize, NodeData>,
+    nd: &FxHashMap<usize, NodeData>,
     direction: Direction,
 ) -> Vec<Vec<TNodeRef>> {
     let max_level = nodes.iter().map(|n| nd_level(nd, n)).max().unwrap_or(0);
@@ -486,7 +491,7 @@ impl EdgeRouter {
         direction: Direction,
         node_bendpoint_padding: f64,
         edge_end_texture_padding: f64,
-        nd: &HashMap<usize, NodeData>,
+        nd: &FxHashMap<usize, NodeData>,
         stats: &GraphStats,
         graph_bounds: (f64, f64, f64, f64),
         level_nodes: &[Vec<TNodeRef>],
@@ -494,7 +499,7 @@ impl EdgeRouter {
     ) {
         let mut side_one_edges = 0;
         let mut side_two_edges = 0;
-        let mut node_gaps: HashMap<u64, MultiLevelEdgeNodeNodeGap> = HashMap::new();
+        let mut node_gaps: FxHashMap<u64, MultiLevelEdgeNodeNodeGap> = FxHashMap::default();
 
         let max_level = level_nodes.len() as i32;
         let mut outs_per_level = vec![0_i32; max_level.max(0) as usize];
@@ -709,7 +714,7 @@ impl EdgeRouter {
         node_bendpoint_padding: f64,
         edge_end_texture_padding: f64,
         in_outs: Pair<i32, i32>,
-        nd: &HashMap<usize, NodeData>,
+        nd: &FxHashMap<usize, NodeData>,
         stats: &GraphStats,
     ) -> Pair<i32, i32>
     {
@@ -836,7 +841,7 @@ impl EdgeRouter {
         &self,
         direction: Direction,
         node_bendpoint_padding: f64,
-        nd: &HashMap<usize, NodeData>,
+        nd: &FxHashMap<usize, NodeData>,
         incident: &mut [IncidentEdges],
         nodes: &[TNodeRef],
     ) {
@@ -846,12 +851,37 @@ impl EdgeRouter {
                 continue;
             }
             let outs = &mut incident[data.index].outgoing;
-            outs.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-            let compact_level_ascension = node.lock()
-                .get_property(InternalProperties::COMPACT_LEVEL_ASCENSION)
-                .unwrap_or(false);
+            if outs.len() > 1 {
+                if direction.is_horizontal() {
+                    outs.sort_by(|a, b| {
+                        a.1.partial_cmp(&b.1)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                            .then_with(|| {
+                                a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal)
+                            })
+                    });
+                } else {
+                    outs.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+                }
+            }
+            let compact_level_ascension = {
+                let guard = node.lock();
+                if guard
+                    .properties()
+                    .has_property(InternalProperties::COMPACT_LEVEL_ASCENSION)
+                {
+                    guard
+                        .get_property(InternalProperties::COMPACT_LEVEL_ASCENSION)
+                        .unwrap_or(false)
+                } else {
+                    false
+                }
+            };
+            if outs.is_empty() {
+                continue;
+            }
             let num = outs.len();
-            for (i, (entry, _)) in outs.iter().enumerate() {
+            for (i, (entry, _, _)) in outs.iter().enumerate() {
                 if compact_level_ascension && !entry.cycle_inducing {
                     continue;
                 }
@@ -900,34 +930,43 @@ impl EdgeRouter {
         direction: Direction,
         node_bendpoint_padding: f64,
         edge_end_texture_padding: f64,
-        nd: &HashMap<usize, NodeData>,
+        nd: &FxHashMap<usize, NodeData>,
         incident: &[IncidentEdges],
         nodes: &[TNodeRef],
     ) {
         let mut ins = Vec::new();
         for node in nodes {
             let data = &nd[&(Arc::as_ptr(node) as usize)];
-            ins.clear();
-            ins.extend_from_slice(&incident[data.index].incoming);
-            // Sort by last bend point (bends may exist from start_points/special_edges)
-            if direction.is_horizontal() {
-                ins.sort_by(|a, b| {
-                    TreeUtil::get_last_point(a.edge)
-                        .y
-                        .partial_cmp(&TreeUtil::get_last_point(b.edge).y)
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                });
-            } else {
-                ins.sort_by(|a, b| {
-                    TreeUtil::get_last_point(a.edge)
-                        .x
-                        .partial_cmp(&TreeUtil::get_last_point(b.edge).x)
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                });
+            let incoming = &incident[data.index].incoming;
+            if incoming.is_empty() {
+                continue;
             }
+            let slice: &[IncidentEdge<'_>] = if incoming.len() == 1 {
+                incoming.as_slice()
+            } else {
+                ins.clear();
+                ins.extend_from_slice(incoming);
+                // Sort by last bend point (bends may exist from start_points/special_edges)
+                if direction.is_horizontal() {
+                    ins.sort_by(|a, b| {
+                        TreeUtil::get_last_point(a.edge)
+                            .y
+                            .partial_cmp(&TreeUtil::get_last_point(b.edge).y)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    });
+                } else {
+                    ins.sort_by(|a, b| {
+                        TreeUtil::get_last_point(a.edge)
+                            .x
+                            .partial_cmp(&TreeUtil::get_last_point(b.edge).x)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    });
+                }
+                ins.as_slice()
+            };
 
-            let num = ins.len();
-            for (i, entry) in ins.iter().enumerate() {
+            let num = slice.len();
+            for (i, entry) in slice.iter().enumerate() {
                 let edge = entry.edge;
                 let is_cycle_inducing = entry.cycle_inducing;
                 let interpolation = if num == 1 {

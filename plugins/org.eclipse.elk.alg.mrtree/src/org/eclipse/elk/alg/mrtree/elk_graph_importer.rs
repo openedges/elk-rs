@@ -1,5 +1,6 @@
-use std::collections::HashMap;
 use std::rc::Rc;
+
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use org_eclipse_elk_core::org::eclipse::elk::core::math::{ElkPadding, KVector, KVectorChain};
 use org_eclipse_elk_core::org::eclipse::elk::core::options::core_options::CoreOptions;
@@ -16,15 +17,15 @@ use crate::org::eclipse::elk::alg::mrtree::options::InternalProperties;
 use crate::org::eclipse::elk::alg::mrtree::options::MrTreeOptions;
 
 pub struct ElkGraphImporter {
-    node_map: HashMap<OriginId, ElkNodeRef>,
-    edge_map: HashMap<OriginId, ElkEdgeRef>,
+    node_map: FxHashMap<OriginId, ElkNodeRef>,
+    edge_map: FxHashMap<OriginId, ElkEdgeRef>,
 }
 
 impl ElkGraphImporter {
     pub fn new() -> Self {
         ElkGraphImporter {
-            node_map: HashMap::new(),
-            edge_map: HashMap::new(),
+            node_map: FxHashMap::default(),
+            edge_map: FxHashMap::default(),
         }
     }
 
@@ -48,72 +49,49 @@ impl IGraphImporter<ElkNodeRef> for ElkGraphImporter {
     fn import_graph(&mut self, elkgraph: &ElkNodeRef) -> Option<TGraphRef> {
         let t_graph = TGraph::new();
 
-        let graph_props = {
-            let mut root = elkgraph.borrow_mut();
-            root.connectable()
-                .shape()
-                .graph_element()
-                .properties()
-                .clone()
-        };
-        {
-            let mut graph_guard = t_graph.lock();
-            graph_guard.properties_mut().copy_properties(&graph_props);
-        }
-
         let origin_id = Self::origin_id(&ElkGraphElementRef::Node(elkgraph.clone()));
-        {
-            let mut graph_guard = t_graph.lock();
-            graph_guard.set_property(InternalProperties::ORIGIN, Some(Origin::ElkNode(origin_id)));
-        }
-        self.node_map.insert(origin_id, elkgraph.clone());
-
         let children: Vec<ElkNodeRef> = {
             let mut root = elkgraph.borrow_mut();
-            root.children().iter().cloned().collect()
+            let children: Vec<ElkNodeRef> = root.children().iter().cloned().collect();
+            let root_props = root
+                .connectable()
+                .shape()
+                .graph_element()
+                .properties();
+            {
+                let mut graph_guard = t_graph.lock();
+                graph_guard.properties_mut().copy_properties(root_props);
+                graph_guard.set_property(InternalProperties::ORIGIN, Some(Origin::ElkNode(origin_id)));
+                graph_guard.nodes_mut().reserve(children.len());
+            }
+            children
         };
-        let mut elem_map: HashMap<
+        self.node_map.reserve(children.len() + 1);
+        self.node_map.insert(origin_id, elkgraph.clone());
+
+        let mut elem_map: FxHashMap<
             OriginId,
             crate::org::eclipse::elk::alg::mrtree::graph::TNodeRef,
-        > = HashMap::new();
+        > = FxHashMap::with_capacity_and_hasher(children.len(), Default::default());
 
         for (index, elknode) in children.iter().enumerate() {
-            let label = {
-                let mut node_mut = elknode.borrow_mut();
-                let labels: Vec<_> = node_mut
-                    .connectable()
-                    .shape()
-                    .graph_element()
-                    .labels()
-                    .iter()
-                    .cloned()
-                    .collect();
-                labels
-                    .first()
-                    .map(|label| label.borrow().text().to_string())
-                    .unwrap_or_default()
-            };
-
-            let t_node = TNode::new_with_label(index as i32, Some(t_graph.clone()), label);
-
-            let node_props = {
-                let mut node_mut = elknode.borrow_mut();
-                node_mut
-                    .connectable()
-                    .shape()
-                    .graph_element()
-                    .properties()
-                    .clone()
-            };
-
+            let node_origin = Self::origin_id(&ElkGraphElementRef::Node(elknode.clone()));
+            let t_node = TNode::new(index as i32, Some(t_graph.clone()));
             {
+                let mut node_mut = elknode.borrow_mut();
+                let shape = node_mut.connectable().shape();
+                let (x, y, w, h) = (shape.x(), shape.y(), shape.width(), shape.height());
+                let graph_elem = shape.graph_element();
+                let label = graph_elem
+                    .labels()
+                    .get(0)
+                    .map(|label| label.borrow().text().to_string())
+                    .unwrap_or_default();
+                let elk_props = graph_elem.properties();
+
                 let mut node_guard = t_node.lock();
-                node_guard.properties_mut().copy_properties(&node_props);
-                let (x, y, w, h) = {
-                    let mut node_mut = elknode.borrow_mut();
-                    let shape = node_mut.connectable().shape();
-                    (shape.x(), shape.y(), shape.width(), shape.height())
-                };
+                node_guard.set_label(label);
+                node_guard.properties_mut().copy_properties(elk_props);
                 {
                     let pos = node_guard.position();
                     pos.x = x + w / 2.0;
@@ -124,11 +102,6 @@ impl IGraphImporter<ElkNodeRef> for ElkGraphImporter {
                     size.x = w.max(1.0);
                     size.y = h.max(1.0);
                 }
-            }
-
-            let node_origin = Self::origin_id(&ElkGraphElementRef::Node(elknode.clone()));
-            {
-                let mut node_guard = t_node.lock();
                 node_guard.set_property(
                     InternalProperties::ORIGIN,
                     Some(Origin::ElkNode(node_origin)),
@@ -138,49 +111,43 @@ impl IGraphImporter<ElkNodeRef> for ElkGraphImporter {
             elem_map.insert(node_origin, t_node);
         }
 
-        let mut seen_edges: HashMap<OriginId, ()> = HashMap::new();
+        let mut seen_edges: FxHashSet<OriginId> =
+            FxHashSet::with_capacity_and_hasher(children.len(), Default::default());
         for elknode in &children {
+            let source_node = Self::origin_id(&ElkGraphElementRef::Node(elknode.clone()));
             for elkedge in ElkGraphUtil::all_outgoing_edges(elknode) {
-                let edge_guard = elkedge.borrow();
-                if edge_guard.is_hierarchical()
-                    || edge_guard.is_selfloop()
-                    || edge_guard.is_hyperedge()
-                {
-                    continue;
-                }
                 let origin_id = Self::origin_id(&ElkGraphElementRef::Edge(elkedge.clone()));
-                if seen_edges.contains_key(&origin_id) {
-                    continue;
-                }
-                drop(edge_guard);
-
-                let source_node = Self::origin_id(&ElkGraphElementRef::Node(elknode.clone()));
                 let target_node = {
-                    let edge_borrow = elkedge.borrow();
-                    let target_shape = edge_borrow.targets_ro().get(0);
+                    let edge_guard = elkedge.borrow();
+                    if edge_guard.is_hierarchical()
+                        || edge_guard.is_selfloop()
+                        || edge_guard.is_hyperedge()
+                        || seen_edges.contains(&origin_id)
+                    {
+                        continue;
+                    }
+                    let target_shape = edge_guard.targets_ro().get(0);
                     target_shape.and_then(|shape| ElkGraphUtil::connectable_shape_to_node(&shape))
                 };
 
                 let Some(target_node) = target_node else {
                     continue;
                 };
-                let target_origin = Self::origin_id(&ElkGraphElementRef::Node(target_node.clone()));
+                let target_origin = Self::origin_id(&ElkGraphElementRef::Node(target_node));
 
                 let source = elem_map.get(&source_node).cloned();
                 let target = elem_map.get(&target_origin).cloned();
 
                 if let (Some(source), Some(target)) = (source, target) {
                     let t_edge = TEdge::new(&source, &target);
-                    let edge_props = {
-                        let mut edge_mut = elkedge.borrow_mut();
-                        edge_mut.element().properties().clone()
-                    };
                     {
+                        let mut edge_mut = elkedge.borrow_mut();
+                        let elk_props = edge_mut.element().properties();
                         let mut edge_guard = t_edge.lock();
                         edge_guard
                             .element_mut()
                             .properties_mut()
-                            .copy_properties(&edge_props);
+                            .copy_properties(elk_props);
                         edge_guard.set_property(
                             InternalProperties::ORIGIN,
                             Some(Origin::ElkEdge(origin_id)),
@@ -193,7 +160,7 @@ impl IGraphImporter<ElkNodeRef> for ElkGraphImporter {
                     }
 
                     self.edge_map.insert(origin_id, elkedge.clone());
-                    seen_edges.insert(origin_id, ());
+                    seen_edges.insert(origin_id);
                 }
             }
         }
@@ -244,89 +211,84 @@ impl IGraphImporter<ElkNodeRef> for ElkGraphImporter {
         };
 
         for node in &nodes {
-            let origin = {
-                let guard = node.lock();
-                guard.get_property(InternalProperties::ORIGIN)
-            };
-            let Some(Origin::ElkNode(node_id)) = origin else {
+            let node_guard = node.lock();
+            let Some(Origin::ElkNode(node_id)) = node_guard.get_property(InternalProperties::ORIGIN)
+            else {
                 continue;
             };
             let Some(elk_node) = self.node_map.get(&node_id) else {
                 continue;
             };
-            {
-                let node_guard = node.lock();
-                let pos = node_guard.position_ref();
-                let props = node_guard.properties().clone();
-                let mut elk_node_mut = elk_node.borrow_mut();
-                elk_node_mut
-                    .connectable()
-                    .shape()
-                    .set_location(pos.x, pos.y);
-                elk_node_mut
-                    .connectable()
-                    .shape()
-                    .graph_element()
-                    .properties_mut()
-                    .copy_properties(&props);
-            }
+            let pos = node_guard.position_ref();
+            let mut elk_node_mut = elk_node.borrow_mut();
+            let shape = elk_node_mut.connectable().shape();
+            shape.set_location(pos.x, pos.y);
+            shape
+                .graph_element()
+                .properties_mut()
+                .copy_properties(node_guard.properties());
         }
 
-        let edges = tgraph
-            .lock().edges().clone();
+        let edges = tgraph.lock().edges().clone();
         for edge in edges {
-            let origin = {
-                let guard = edge.lock();
-                guard.get_property(InternalProperties::ORIGIN)
-            };
-            let Some(Origin::ElkEdge(edge_id)) = origin else {
+            let guard = edge.lock();
+            let Some(Origin::ElkEdge(edge_id)) = guard.get_property(InternalProperties::ORIGIN)
+            else {
                 continue;
             };
             let Some(elk_edge) = self.edge_map.get(&edge_id) else {
                 continue;
             };
-            let mut bend_points_value = {
-                let guard = edge.lock();
-                guard.bend_points_ref().clone()
-            };
-
-            if bend_points_value.size() < 2 {
-                let endpoints = {
-                    let guard = edge.lock();
-                    match (guard.source(), guard.target()) {
-                        (Some(source), Some(target)) => {
+            if guard.bend_points_ref().size() >= 2 {
+                let section = {
+                    let mut edge_mut = elk_edge.borrow_mut();
+                    if let Some(section) = edge_mut.sections().get(0) {
+                        section
+                    } else {
+                        let section = ElkEdgeSection::new();
+                        edge_mut.sections().add(section.clone());
+                        section
+                    }
+                };
+                ElkUtil::apply_vector_chain(guard.bend_points_ref(), &section);
+            } else {
+                let endpoints = match (guard.source(), guard.target()) {
+                    (Some(source), Some(target)) => {
+                        let source_center = {
                             let source_guard = source.lock();
                             let pos = source_guard.position_ref();
                             let size = source_guard.size_ref();
-                            let source_center = KVector::with_values(pos.x + size.x / 2.0, pos.y + size.y / 2.0);
+                            KVector::with_values(pos.x + size.x / 2.0, pos.y + size.y / 2.0)
+                        };
+                        let target_center = {
                             let target_guard = target.lock();
                             let pos = target_guard.position_ref();
                             let size = target_guard.size_ref();
-                            let target_center = KVector::with_values(pos.x + size.x / 2.0, pos.y + size.y / 2.0);
-                            Some((source_center, target_center))
-                        }
-                        _ => None,
+                            KVector::with_values(pos.x + size.x / 2.0, pos.y + size.y / 2.0)
+                        };
+                        Some((source_center, target_center))
                     }
+                    _ => None,
                 };
+                drop(guard);
                 let Some((source_center, target_center)) = endpoints else {
                     continue;
                 };
-                bend_points_value = KVectorChain::new();
+                let mut bend_points_value = KVectorChain::new();
                 bend_points_value.add_vector(source_center);
                 bend_points_value.add_vector(target_center);
+                let section = {
+                    let mut edge_mut = elk_edge.borrow_mut();
+                    if let Some(section) = edge_mut.sections().get(0) {
+                        section
+                    } else {
+                        let section = ElkEdgeSection::new();
+                        edge_mut.sections().add(section.clone());
+                        section
+                    }
+                };
+                ElkUtil::apply_vector_chain(&bend_points_value, &section);
             }
-
-            let section = {
-                let mut edge_mut = elk_edge.borrow_mut();
-                if let Some(section) = edge_mut.sections().get(0) {
-                    section
-                } else {
-                    let section = ElkEdgeSection::new();
-                    edge_mut.sections().add(section.clone());
-                    section
-                }
-            };
-            ElkUtil::apply_vector_chain(&bend_points_value, &section);
         }
 
         let padding_horizontal = padding.left + padding.right;

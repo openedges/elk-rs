@@ -20,48 +20,42 @@ impl Default for DeprecatedLayoutOptionReplacer {
 
 impl IGraphElementVisitor for DeprecatedLayoutOptionReplacer {
     fn visit(&mut self, element: &ElkGraphElementRef) {
-        // Replace PORT_LABELS_NEXT_TO_PORT_IF_POSSIBLE with PortLabelPlacement::NextToPortIfPossible.
-        let has_next_to_port = with_properties_mut(element, |props| {
-            props.has_property(CoreOptions::PORT_LABELS_NEXT_TO_PORT_IF_POSSIBLE)
-        });
-        if has_next_to_port {
-            let mut placement = with_properties_mut(element, |props| {
-                props
+        with_properties_mut(element, |props| {
+            if props.is_empty() {
+                return;
+            }
+
+            // Replace PORT_LABELS_NEXT_TO_PORT_IF_POSSIBLE with PortLabelPlacement::NextToPortIfPossible.
+            if props.has_property(CoreOptions::PORT_LABELS_NEXT_TO_PORT_IF_POSSIBLE) {
+                let mut placement = props
                     .get_property(CoreOptions::PORT_LABELS_PLACEMENT)
-                    .unwrap_or_else(PortLabelPlacement::outside)
-            });
-            placement.insert(PortLabelPlacement::NextToPortIfPossible);
-            with_properties_mut(element, |props| {
+                    .unwrap_or_else(PortLabelPlacement::outside);
+                placement.insert(PortLabelPlacement::NextToPortIfPossible);
                 props.set_property(CoreOptions::PORT_LABELS_PLACEMENT, Some(placement));
                 props.set_property(CoreOptions::PORT_LABELS_NEXT_TO_PORT_IF_POSSIBLE, None);
-            });
-        }
-
-        // Move SizeOptions::SpaceEfficientPortLabels to PortLabelPlacement::SpaceEfficient.
-        let mut size_options = with_properties_mut(element, |props| {
-            props.get_property(CoreOptions::NODE_SIZE_OPTIONS)
-        });
-        if let Some(size_options_value) = size_options.as_mut() {
-            if size_options_value.contains(&SizeOptions::SpaceEfficientPortLabels) {
-                size_options_value.remove(&SizeOptions::SpaceEfficientPortLabels);
-                with_properties_mut(element, |props| {
-                    props.set_property(
-                        CoreOptions::NODE_SIZE_OPTIONS,
-                        Some(size_options_value.clone()),
-                    );
-                });
-
-                let mut placement = with_properties_mut(element, |props| {
-                    props
-                        .get_property(CoreOptions::PORT_LABELS_PLACEMENT)
-                        .unwrap_or_else(PortLabelPlacement::outside)
-                });
-                placement.insert(PortLabelPlacement::SpaceEfficient);
-                with_properties_mut(element, |props| {
-                    props.set_property(CoreOptions::PORT_LABELS_PLACEMENT, Some(placement));
-                });
             }
-        }
+
+            // Move SizeOptions::SpaceEfficientPortLabels to PortLabelPlacement::SpaceEfficient.
+            if props.has_property(CoreOptions::NODE_SIZE_OPTIONS) {
+                if let Some(mut size_options_value) =
+                    props.get_property(CoreOptions::NODE_SIZE_OPTIONS)
+                {
+                    if size_options_value.contains(&SizeOptions::SpaceEfficientPortLabels) {
+                        size_options_value.remove(&SizeOptions::SpaceEfficientPortLabels);
+                        props.set_property(
+                            CoreOptions::NODE_SIZE_OPTIONS,
+                            Some(size_options_value),
+                        );
+
+                        let mut placement = props
+                            .get_property(CoreOptions::PORT_LABELS_PLACEMENT)
+                            .unwrap_or_else(PortLabelPlacement::outside);
+                        placement.insert(PortLabelPlacement::SpaceEfficient);
+                        props.set_property(CoreOptions::PORT_LABELS_PLACEMENT, Some(placement));
+                    }
+                }
+            }
+        });
     }
 }
 

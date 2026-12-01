@@ -12,4 +12,5 @@ categories.workspace = true
 org-eclipse-elk-core = { workspace = true }
 org-eclipse-elk-graph = { workspace = true }
 org-eclipse-elk-alg-common = { workspace = true }
+rustc-hash = "2"
 smallvec = "1"

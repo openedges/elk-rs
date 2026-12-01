@@ -1,6 +1,6 @@
-use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
+use rustc_hash::{FxHashMap, FxHashSet};
 use org_eclipse_elk_graph::org::eclipse::elk::graph::util::elk_mutex::Mutex;
 
 use org_eclipse_elk_alg_common::org::eclipse::elk::alg::common::nodespacing::NodeLabelAndSizeCalculator;
@@ -38,9 +38,9 @@ use crate::org::eclipse::elk::alg::layered::options::{
 
 pub struct ElkGraphImporter<'a> {
     origin_store: &'a mut OriginStore,
-    node_map: HashMap<OriginId, LNodeRef>,
-    port_map: HashMap<OriginId, LPortRef>,
-    label_map: HashMap<OriginId, LLabelRef>,
+    node_map: FxHashMap<OriginId, LNodeRef>,
+    port_map: FxHashMap<OriginId, LPortRef>,
+    label_map: FxHashMap<OriginId, LLabelRef>,
     top_level_elkgraph: Option<ElkNodeRef>,
     top_level_lgraph: Option<LGraphRef>,
 }
@@ -49,9 +49,9 @@ impl<'a> ElkGraphImporter<'a> {
     pub fn new(origin_store: &'a mut OriginStore) -> Self {
         ElkGraphImporter {
             origin_store,
-            node_map: HashMap::new(),
-            port_map: HashMap::new(),
-            label_map: HashMap::new(),
+            node_map: FxHashMap::default(),
+            port_map: FxHashMap::default(),
+            label_map: FxHashMap::default(),
             top_level_elkgraph: None,
             top_level_lgraph: None,
         }
@@ -137,20 +137,26 @@ impl<'a> ElkGraphImporter<'a> {
 
     fn import_hierarchical_graph(&mut self, elkgraph: &ElkNodeRef, lgraph: &LGraphRef) {
         let parent_graph_direction = LGraphUtil::get_direction(lgraph);
+        let parent_needs_model_order = self.needs_model_order_based_on_parent(elkgraph);
         let mut model_order_index = 0i32;
-        let mut cb_group_model_orders: HashSet<i32> = HashSet::new();
+        let mut cb_group_model_orders: FxHashSet<i32> = FxHashSet::default();
 
         let children: Vec<ElkNodeRef> = {
             let mut graph_mut = elkgraph.borrow_mut();
             graph_mut.children().iter().cloned().collect()
         };
+        self.node_map.reserve(children.len());
 
         for child in children {
             if self.should_skip_node(&child) {
                 continue;
             }
 
-            if self.needs_model_order(&child) {
+            let child_needs_model_order = parent_needs_model_order
+                && !self
+                    .graph_property(&child, LayeredOptions::CONSIDER_MODEL_ORDER_NO_MODEL_ORDER)
+                    .unwrap_or(false);
+            if child_needs_model_order {
                 self.set_element_model_order_for_node(&child, model_order_index);
                 model_order_index += 1;
                 if self.has_graph_property(&child, LayeredOptions::GROUP_MODEL_ORDER_CYCLE_BREAKING_ID) {
@@ -167,47 +173,53 @@ impl<'a> ElkGraphImporter<'a> {
                 !child_ref.children().is_empty()
             };
             let has_inside_self_loops = self.has_inside_self_loop_edge(&child);
-            let child_hierarchy_handling = self
-                .graph_property(&child, LayeredOptions::HIERARCHY_HANDLING)
-                .unwrap_or(HierarchyHandling::Inherit);
-            // Java resolves child INHERIT against the parent's INCLUDE_CHILDREN mode.
-            // This importer already recurses only under INCLUDE_CHILDREN, so treat INHERIT
-            // as enabled here to mirror Java nested-graph creation.
-            let has_hierarchy_handling_enabled = matches!(
-                child_hierarchy_handling,
-                HierarchyHandling::IncludeChildren | HierarchyHandling::Inherit
-            );
-            let uses_elk_layered = self
-                .graph_property(&child, CoreOptions::ALGORITHM)
-                .map(|algorithm_id: String| {
-                    LayeredOptions::ALGORITHM_ID.ends_with(algorithm_id.trim())
-                })
-                .unwrap_or(true);
 
             let mut nested_graph: Option<LGraphRef> = None;
-            if uses_elk_layered
-                && has_hierarchy_handling_enabled
-                && (has_children || has_inside_self_loops)
-            {
-                let created_nested = self.create_lgraph(&child);
-                {
-                    let mut nested_guard = created_nested.lock();
-                    nested_guard.set_property(LayeredOptions::DIRECTION, Some(parent_graph_direction));
-                }
-                if self.should_calculate_minimum_graph_size(&child) {
-                    let child_ports: Vec<ElkPortRef> = {
-                        let mut child_mut = child.borrow_mut();
-                        child_mut.ports().iter().cloned().collect()
-                    };
-                    for port in &child_ports {
-                        self.ensure_defined_port_side(&created_nested, port);
+            if has_children || has_inside_self_loops {
+                let child_hierarchy_handling = self
+                    .graph_property(&child, LayeredOptions::HIERARCHY_HANDLING)
+                    .unwrap_or(HierarchyHandling::Inherit);
+                // Java resolves child INHERIT against the parent's INCLUDE_CHILDREN mode.
+                // This importer already recurses only under INCLUDE_CHILDREN, so treat INHERIT
+                // as enabled here to mirror Java nested-graph creation.
+                let has_hierarchy_handling_enabled = matches!(
+                    child_hierarchy_handling,
+                    HierarchyHandling::IncludeChildren | HierarchyHandling::Inherit
+                );
+                let uses_elk_layered = has_hierarchy_handling_enabled
+                    && self
+                        .graph_property(&child, CoreOptions::ALGORITHM)
+                        .map(|algorithm_id: String| {
+                            LayeredOptions::ALGORITHM_ID.ends_with(algorithm_id.trim())
+                        })
+                        .unwrap_or(true);
+                if uses_elk_layered {
+                    let created_nested = self.create_lgraph(&child);
+                    {
+                        let mut nested_guard = created_nested.lock();
+                        nested_guard
+                            .set_property(LayeredOptions::DIRECTION, Some(parent_graph_direction));
                     }
-                    self.calculate_minimum_graph_size(&child, &created_nested);
+                    if self.should_calculate_minimum_graph_size(&child) {
+                        let child_ports: Vec<ElkPortRef> = {
+                            let mut child_mut = child.borrow_mut();
+                            child_mut.ports().iter().cloned().collect()
+                        };
+                        for port in &child_ports {
+                            self.ensure_defined_port_side(&created_nested, port);
+                        }
+                        self.calculate_minimum_graph_size(&child, &created_nested);
+                    }
+                    nested_graph = Some(created_nested);
                 }
-                nested_graph = Some(created_nested);
             }
 
-            let Some(lnode) = self.transform_node(&child, lgraph) else {
+            let Some(lnode) = self.transform_node(
+                &child,
+                lgraph,
+                parent_graph_direction,
+                child_needs_model_order,
+            ) else {
                 continue;
             };
 
@@ -238,7 +250,7 @@ impl<'a> ElkGraphImporter<'a> {
             );
         }
 
-        self.import_flat_graph_edges(elkgraph, lgraph);
+        self.import_flat_graph_edges(elkgraph, lgraph, parent_needs_model_order);
     }
 
     fn ensure_no_model_order_strategies(
@@ -380,25 +392,37 @@ impl<'a> ElkGraphImporter<'a> {
     }
 
     fn import_flat_graph(&mut self, elkgraph: &ElkNodeRef, lgraph: &LGraphRef) {
-        self.import_flat_graph_nodes(elkgraph, lgraph);
-        self.import_flat_graph_edges(elkgraph, lgraph);
+        let parent_needs_model_order = self.needs_model_order_based_on_parent(elkgraph);
+        self.import_flat_graph_nodes(elkgraph, lgraph, parent_needs_model_order);
+        self.import_flat_graph_edges(elkgraph, lgraph, parent_needs_model_order);
     }
 
-    fn import_flat_graph_nodes(&mut self, elkgraph: &ElkNodeRef, lgraph: &LGraphRef) {
+    fn import_flat_graph_nodes(
+        &mut self,
+        elkgraph: &ElkNodeRef,
+        lgraph: &LGraphRef,
+        parent_needs_model_order: bool,
+    ) {
+        let direction = LGraphUtil::get_direction(lgraph);
         let mut model_order_index = 0i32;
-        let mut cb_group_model_orders: HashSet<i32> = HashSet::new();
+        let mut cb_group_model_orders: FxHashSet<i32> = FxHashSet::default();
 
         let children: Vec<ElkNodeRef> = {
             let mut graph_mut = elkgraph.borrow_mut();
             graph_mut.children().iter().cloned().collect()
         };
+        self.node_map.reserve(children.len());
 
         for child in children {
             if self.should_skip_node(&child) {
                 continue;
             }
 
-            if self.needs_model_order(&child) {
+            let child_needs_model_order = parent_needs_model_order
+                && !self
+                    .graph_property(&child, LayeredOptions::CONSIDER_MODEL_ORDER_NO_MODEL_ORDER)
+                    .unwrap_or(false);
+            if child_needs_model_order {
                 self.set_element_model_order_for_node(&child, model_order_index);
                 model_order_index += 1;
                 if self
@@ -412,7 +436,7 @@ impl<'a> ElkGraphImporter<'a> {
                 }
             }
 
-            self.transform_node(&child, lgraph);
+            self.transform_node(&child, lgraph, direction, child_needs_model_order);
         }
 
         {
@@ -428,8 +452,12 @@ impl<'a> ElkGraphImporter<'a> {
         }
     }
 
-    fn import_flat_graph_edges(&mut self, elkgraph: &ElkNodeRef, lgraph: &LGraphRef) {
-        let needs_model_order = self.needs_model_order_based_on_parent(elkgraph);
+    fn import_flat_graph_edges(
+        &mut self,
+        elkgraph: &ElkNodeRef,
+        lgraph: &LGraphRef,
+        needs_model_order: bool,
+    ) {
         let edges: Vec<ElkEdgeRef> = {
             let mut graph_mut = elkgraph.borrow_mut();
             graph_mut.contained_edges().iter().cloned().collect()
@@ -769,30 +797,110 @@ impl<'a> ElkGraphImporter<'a> {
         lgraph
     }
 
-    fn transform_node(&mut self, elknode: &ElkNodeRef, lgraph: &LGraphRef) -> Option<LNodeRef> {
+    fn transform_node(
+        &mut self,
+        elknode: &ElkNodeRef,
+        lgraph: &LGraphRef,
+        direction: Direction,
+        assign_port_model_order: bool,
+    ) -> Option<LNodeRef> {
         let lnode = LNode::new(lgraph);
         let origin_id = self
             .origin_store
             .store(ElkGraphElementRef::Node(elknode.clone()));
 
-        let (properties, position, size, labels, ports, node_is_hierarchical) = {
+        let (
+            labels,
+            ports,
+            node_is_hierarchical,
+            check_inside_self_loops,
+            port_constraints,
+            is_comment_box,
+            is_hypernode,
+        ) = {
             let mut node_mut = elknode.borrow_mut();
+            let node_is_hierarchical = node_mut.is_hierarchical();
+            let ports: Vec<ElkPortRef> = node_mut.ports().iter().cloned().collect();
             let shape = node_mut.connectable().shape();
-            let props = shape.graph_element().properties().clone();
             let position = (shape.x(), shape.y());
             let size = (shape.width(), shape.height());
-            let labels: Vec<ElkLabelRef> = shape.graph_element().labels().iter().cloned().collect();
-            let ports: Vec<ElkPortRef> = node_mut.ports().iter().cloned().collect();
+            let graph_elem = shape.graph_element();
+            let labels: Vec<ElkLabelRef> = graph_elem.labels().iter().cloned().collect();
+            let elk_props = graph_elem.properties();
+
+            let mut node_guard = lnode.lock();
+            let (check_inside_self_loops, port_constraints, is_comment_box, is_hypernode) =
+                if elk_props.is_empty() {
+                    node_guard.set_property(
+                        LayeredOptions::PORT_CONSTRAINTS,
+                        Some(PortConstraints::Free),
+                    );
+                    (false, PortConstraints::Free, false, false)
+                } else {
+                    node_guard
+                        .shape()
+                        .graph_element()
+                        .properties_mut()
+                        .copy_properties(elk_props);
+                    let check_inside_self_loops = elk_props
+                        .get_property(CoreOptions::INSIDE_SELF_LOOPS_ACTIVATE)
+                        .unwrap_or(false);
+                    if let Some(partition) =
+                        elk_props.get_property(CoreOptions::PARTITIONING_PARTITION)
+                    {
+                        node_guard
+                            .set_property(CoreOptions::PARTITIONING_PARTITION, Some(partition));
+                    }
+                    let mut port_constraints = elk_props
+                        .get_property(LayeredOptions::PORT_CONSTRAINTS)
+                        .unwrap_or(PortConstraints::Undefined);
+                    if port_constraints == PortConstraints::Undefined {
+                        node_guard.set_property(
+                            LayeredOptions::PORT_CONSTRAINTS,
+                            Some(PortConstraints::Free),
+                        );
+                        port_constraints = PortConstraints::Free;
+                    }
+                    let is_comment_box = elk_props
+                        .get_property(LayeredOptions::COMMENT_BOX)
+                        .unwrap_or(false);
+                    let is_hypernode = elk_props
+                        .get_property(LayeredOptions::HYPERNODE)
+                        .unwrap_or(false);
+                    (
+                        check_inside_self_loops,
+                        port_constraints,
+                        is_comment_box,
+                        is_hypernode,
+                    )
+                };
+
+            let pos = node_guard.shape().position();
+            pos.x = position.0;
+            pos.y = position.1;
+            let size_vec = node_guard.shape().size();
+            size_vec.x = size.0;
+            size_vec.y = size.1;
+            node_guard.set_property(InternalProperties::ORIGIN, Some(Origin::ElkNode(origin_id)));
+            if node_is_hierarchical {
+                node_guard.set_property(InternalProperties::COMPOUND_NODE, Some(true));
+            }
             (
-                props,
-                position,
-                size,
                 labels,
                 ports,
-                node_mut.is_hierarchical(),
+                node_is_hierarchical,
+                check_inside_self_loops,
+                port_constraints,
+                is_comment_box,
+                is_hypernode,
             )
         };
-        let is_hierarchical = node_is_hierarchical || self.has_inside_self_loop_edge(elknode);
+        if !node_is_hierarchical && check_inside_self_loops && self.has_inside_self_loop_edge(elknode)
+        {
+            lnode
+                .lock()
+                .set_property(InternalProperties::COMPOUND_NODE, Some(true));
+        }
 
         if ElkTrace::global().import_port_order {
             let node_id = elknode
@@ -822,68 +930,27 @@ impl<'a> ElkGraphImporter<'a> {
             );
         }
 
-        {
-            let mut node_guard = lnode.lock();
-            node_guard
-                .shape()
-                .graph_element()
-                .properties_mut()
-                .copy_properties(&properties);
-            let pos = node_guard.shape().position();
-            pos.x = position.0;
-            pos.y = position.1;
-            let size_vec = node_guard.shape().size();
-            size_vec.x = size.0;
-            size_vec.y = size.1;
-            node_guard.set_property(InternalProperties::ORIGIN, Some(Origin::ElkNode(origin_id)));
-            if is_hierarchical {
-                node_guard.set_property(InternalProperties::COMPOUND_NODE, Some(true));
-            }
-
-            // Explicitly transfer PARTITIONING_PARTITION property with correct type
-            if let Some(partition) =
-                self.graph_property(elknode, CoreOptions::PARTITIONING_PARTITION)
-            {
-                node_guard.set_property(CoreOptions::PARTITIONING_PARTITION, Some(partition));
-            }
-        }
-
-        {
+        let initial_graph_properties = {
             let mut graph_guard = lgraph.lock();
             graph_guard.layerless_nodes_mut().push(lnode.clone());
-        }
-        self.node_map.insert(origin_id, lnode.clone());
-
-        let direction = LGraphUtil::get_direction(lgraph);
-        let mut graph_properties = {
-            let graph_guard = lgraph.lock();
-            graph_guard.get_property(InternalProperties::GRAPH_PROPERTIES)
+            graph_guard
+                .get_property(InternalProperties::GRAPH_PROPERTIES)
                 .unwrap_or_else(EnumSet::none_of)
         };
+        let mut graph_properties = initial_graph_properties.clone();
+        self.node_map.insert(origin_id, lnode.clone());
 
-        let mut port_constraints = {
-            let node_guard = lnode.lock();
-            node_guard.get_property(LayeredOptions::PORT_CONSTRAINTS)
-                .unwrap_or(PortConstraints::Undefined)
-        };
-        if port_constraints == PortConstraints::Undefined {
-            {
-                let mut node_guard = lnode.lock();
-                node_guard.set_property(LayeredOptions::PORT_CONSTRAINTS, Some(PortConstraints::Free));
-            }
-            port_constraints = PortConstraints::Free;
-        } else if port_constraints != PortConstraints::Free {
+        if port_constraints != PortConstraints::Free {
             graph_properties.insert(GraphProperties::NonFreePorts);
         }
 
-        let assign_port_model_order = self.needs_model_order(elknode);
         for (port_index, port) in ports.into_iter().enumerate() {
             if assign_port_model_order {
                 self.set_element_model_order_for_port(&port, port_index as i32);
             }
             if self
                 .graph_property(&port, CoreOptions::NO_LAYOUT)
-                    .unwrap_or(false)
+                .unwrap_or(false)
             {
                 continue;
             }
@@ -918,30 +985,23 @@ impl<'a> ElkGraphImporter<'a> {
             }
         }
 
-        let is_comment_box = {
-            let node_guard = lnode.lock();
-            node_guard.get_property(LayeredOptions::COMMENT_BOX)
-                .unwrap_or(false)
-        };
         if is_comment_box {
             graph_properties.insert(GraphProperties::Comments);
         }
 
-        let is_hypernode = {
-            let node_guard = lnode.lock();
-            node_guard.get_property(LayeredOptions::HYPERNODE)
-                .unwrap_or(false)
-        };
         if is_hypernode {
             graph_properties.insert(GraphProperties::Hypernodes);
             graph_properties.insert(GraphProperties::Hyperedges);
             {
                 let mut node_guard = lnode.lock();
-                node_guard.set_property(LayeredOptions::PORT_CONSTRAINTS, Some(PortConstraints::Free));
+                node_guard.set_property(
+                    LayeredOptions::PORT_CONSTRAINTS,
+                    Some(PortConstraints::Free),
+                );
             }
         }
 
-        {
+        if graph_properties != initial_graph_properties {
             let mut graph_guard = lgraph.lock();
             graph_guard.set_property(InternalProperties::GRAPH_PROPERTIES, Some(graph_properties));
         }
@@ -2020,16 +2080,6 @@ impl<'a> ElkGraphImporter<'a> {
             .graph_element()
             .properties_mut()
             .set_property(InternalProperties::MODEL_ORDER, Some(model_order));
-    }
-
-    fn needs_model_order(&self, child: &ElkNodeRef) -> bool {
-        let parent = child.borrow().parent();
-        parent
-            .as_ref()
-            .is_some_and(|graph| self.needs_model_order_based_on_parent(graph))
-            && !self
-                .graph_property(child, LayeredOptions::CONSIDER_MODEL_ORDER_NO_MODEL_ORDER)
-                .unwrap_or(false)
     }
 
     fn needs_model_order_based_on_parent(&self, elkgraph: &ElkNodeRef) -> bool {

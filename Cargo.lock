@@ -341,6 +341,7 @@ dependencies = [
  "org-eclipse-elk-alg-common",
  "org-eclipse-elk-core",
  "org-eclipse-elk-graph",
+ "rustc-hash",
  "smallvec",
 ]
 
@@ -361,6 +362,7 @@ dependencies = [
  "org-eclipse-elk-alg-common",
  "org-eclipse-elk-core",
  "org-eclipse-elk-graph",
+ "rustc-hash",
 ]
 
 [[package]]

@@ -93,6 +93,27 @@ impl Default for LayoutOptionValidator {
 impl IGraphElementVisitor for LayoutOptionValidator {
     fn visit(&mut self, element: &ElkGraphElementRef) {
         with_element_properties_mut(element, |properties| {
+            if properties.is_empty() {
+                return;
+            }
+            let has_proxy = properties
+                .get_all_properties()
+                .values()
+                .any(|v| matches!(v, PropertyValue::Proxy(_)));
+            if !has_proxy {
+                let service = LayoutMetaDataService::get_instance();
+                for (property_id, value) in properties.get_all_properties() {
+                    let PropertyValue::Resolved(value) = value else {
+                        continue;
+                    };
+                    let Some(option_data) = service.get_option_data(property_id.as_str()) else {
+                        continue;
+                    };
+                    self.check_property(&option_data, value, element);
+                }
+                return;
+            }
+
             let entries: Vec<_> = properties
                 .get_all_properties()
                 .iter()

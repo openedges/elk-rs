@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_processor::ILayoutProcessor;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::IElkProgressMonitor;
@@ -8,8 +8,8 @@ use crate::org::eclipse::elk::alg::mrtree::options::InternalProperties;
 
 #[derive(Default)]
 pub struct FanProcessor {
-    glo_fan_map: HashMap<String, i32>,
-    glo_desc_map: HashMap<String, i32>,
+    glo_fan_map: FxHashMap<String, i32>,
+    glo_desc_map: FxHashMap<String, i32>,
 }
 
 impl ILayoutProcessor<TGraphRef> for FanProcessor {
@@ -107,7 +107,7 @@ impl FanProcessor {
         }
 
         // Prefix computation using cached IDs (zero locks)
-        let mut local_fan_map: HashMap<String, i32> = HashMap::new();
+        let mut local_fan_map: FxHashMap<String, i32> = FxHashMap::default();
         if digits > 0 && last_id.len() >= digits {
             for i in 0..(last_id.len().saturating_sub(digits)) {
                 for id in &cached_ids {

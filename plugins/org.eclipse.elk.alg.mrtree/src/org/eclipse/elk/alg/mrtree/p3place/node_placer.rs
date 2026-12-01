@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_phase::ILayoutPhase;
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::layout_processor_configuration::LayoutProcessorConfiguration;
@@ -37,7 +37,7 @@ impl TreeSoA {
     /// Replaces LevelHeightProcessor and NeighborsProcessor entirely.
     fn build(root: &TNodeRef, is_vertical: bool) -> Self {
         let mut nodes: Vec<TNodeRef> = Vec::new();
-        let mut index_map: HashMap<usize, usize> = HashMap::new();
+        let mut index_map: FxHashMap<usize, usize> = FxHashMap::default();
         let mut children_vec: Vec<Vec<usize>> = Vec::new();
         let mut parent_vec: Vec<Option<usize>> = Vec::new();
         let mut is_leaf_vec: Vec<bool> = Vec::new();

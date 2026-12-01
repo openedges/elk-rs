@@ -326,6 +326,22 @@ impl NodePortList {
     {
         self.items.sort_by(|a, b| comparator(a, b));
     }
+
+    pub fn reorder_by_indices(&mut self, order: &[usize]) {
+        let len = self.items.len();
+        if order.len() != len {
+            return;
+        }
+        let mut seen = vec![false; len];
+        for &i in order {
+            if i >= len || seen[i] {
+                return;
+            }
+            seen[i] = true;
+        }
+        let reordered: Vec<ElkPortRef> = order.iter().map(|&i| self.items[i].clone()).collect();
+        self.items = reordered;
+    }
 }
 
 pub struct NodeEdgeList {

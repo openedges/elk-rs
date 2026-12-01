@@ -5,6 +5,17 @@
 
 ## 0.13.0 성능 최적화 (2026-12-01)
 
+### Track A Phase 3. RectPacking·MRTree·공통 고정 오버헤드 최적화 (2026-12-01)
+
+- `RectPacking`: `PlacedRects::shifted_coordinate`를 16원소 리프 블록 바텀업 이진 세그먼트 최대값 트리(`O(log N)`)로 전환하고(부동소수점 반올림 동률 `idx < closest_idx` 및 비유한값 정확 선형 폴백 유지, 단위 테스트 3건 추가) `area_approximation` 노드 집합을 `FxHashSet`으로 교체했다.
+- 공통 고정 비용 (`org.eclipse.elk.graph`, `org.eclipse.elk.core`, `org.eclipse.elk.alg.common`, `org.eclipse.elk.alg.layered`):
+  - `NodeDimensionCalculation::calculate_label_and_node_sizes_for_elk` 및 `calculate_node_margins_for_elk`에 포트·레이블·하위 노드가 없는 단순 리프 노드 fast path를 도입하고, `ElkNodeAdapter::sort_port_list_by`의 0/1포트 조기 반환 및 `NodePortList::reorder_by_indices`를 통한 대여 안전 정렬을 적용했다.
+  - `RecursiveGraphLayoutEngine`의 `recursive_trace` `format!` 가드와 기본 경로(`!validate_graph`) 단일 방문자 순회 융합(`DeprecatedLayoutOptionReplacer` + `LayoutAlgorithmResolver` + `LayoutOptionValidator`, 리졸버 오류 우선), `LayoutOptionValidator` 비-프록시 무할당 순회, `DeprecatedLayoutOptionReplacer`/`LayoutAlgorithmResolver` 빈 속성맵 조기 반환, `ElkUtil::apply_visitors_to_element` 단일 노드 대여, `MapPropertyHolder::copy_properties` 임시 맵 복제 제거 및 `is_empty()`를 반영했다.
+  - `Layered::ElkGraphImporter`에 `FxHashMap`/`FxHashSet`, 그래프당 1회 `parent_needs_model_order` 캐싱, `transform_node` 임시 속성 복제 제거·빈 속성맵 fast path·`GRAPH_PROPERTIES` 변경 시 쓰기·리프 노드 중첩 그래프 조회 생략을 적용했다.
+- `MRTree`: `TNode::direct_children`을 `Weak<Mutex<TNode>>` + `TEdge::set_target`/`outgoing_edges_mut()` dirty 추적으로 전환해 재귀 `Arc::drop_slow`와 강한 순환 참조를 제거했다. `ElkGraphImporter` 임시 속성/`KVectorChain` 복제 제거 및 자가루프 잠금 해제, `ComponentsProcessor::split` 포인터 키 `O(E)` 단일 패스 간선 분할 + `shift_graph_in_place`, `EdgeRouter` 수평 2차 `x` 동률 기준 보존·단일 수신 간선 정렬 생략, 크레이트 전반 `FxHashMap`/`FxHashSet` 전환 및 회귀 테스트 2건을 추가했다.
+- Mac mini `Macmini9,1` (Apple M1, 8 GB RAM, macOS 27.2, Rust 1.97.1, `mimalloc-alloc`) 5라운드 교대 A/B (`802ad89e` → Phase 3, `rust_native` 26/26 개선): `rectpacking_xlarge` `2.093 → 0.533 ms` (**-74.54%**, 3.93×), `rectpacking_large` -70.45%, `rectpacking_medium` -69.44%, `mrtree_xlarge` `2.945 → 1.264 ms` (**-57.07%**, 2.33×), `mrtree_large` -55.88%, `mrtree_medium` -52.95%, `radial_xlarge` `1.361 → 0.654 ms` (**-51.94%**, 2.08×), `layered_small` -30.81%, `layered_medium` -22.68%, `layered_large` -14.74%, `layered_xlarge` `69.921 → 65.207 ms` (-6.74%), 26개 평균 `6.735 → 6.198 ms` (**-7.98%**).
+- 검증: build/Clippy(`-D warnings`)/WASM(기본·`+simd128`) 경고 0건, `cargo test --workspace` **1,202 passed / 0 failed / 2 ignored**, Model parity **1,989/1,989** (`drift=0`, `skipped=9`, `errors=0`), Strict phase-step trace **1,997 정상(`byte_certified=1,996` + `directly_compared=1`) + 1 예상 예외 · 196,407단계 일치** (`failed_models=0`), 전체 1,998모델 릴리스 `memory_allocations` 잔존 0B·0건(78.53s), recursive 60 ms 예산 8/8 통과(최대 3.40 ms), 2라운드 독립 코드리뷰(`pro`) CLEAN.
+
 ### Track A Phase 2. Force·Stress 단일 스레드 SIMD·CSR 최적화 (2026-12-01)
 
 - `FruchtermanReingoldModel`에 `O(E log E)` 상삼각 희소 CSR 구축(`initialize_without_adjacency` + 지연 `calc_adjacency`)과 100% 비트 일치 4× 언롤 NEON·WASM `simd128` / 2× 언롤 SSE2(스택 `_mm_storeu_pd` 제거) + `[ax, ay]` 패킹 벡터 누산을 적용했다. Coincident fallback의 bendpoint 아레나 동기화 및 `Inf` 좌표 비교도 Java 동작에 맞췄다.

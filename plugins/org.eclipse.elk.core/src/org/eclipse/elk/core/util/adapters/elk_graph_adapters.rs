@@ -495,13 +495,16 @@ impl NodeAdapter<ElkNodeRef> for ElkNodeAdapter {
     where
         F: FnMut(&Self::Port, &Self::Port) -> Ordering,
     {
+        let trace = ElkTrace::global().core_port_sort;
+        if !trace && self.inner.element.borrow_mut().ports().len() <= 1 {
+            return;
+        }
         let constraints = with_node_properties_mut(&self.inner.element, |props| {
             props
                 .get_property(CoreOptions::PORT_CONSTRAINTS)
                 .unwrap_or(PortConstraints::Undefined)
         });
         if constraints.is_order_fixed() {
-            let trace = ElkTrace::global().core_port_sort;
             let node_id = if trace {
                 with_node_shape_mut(&self.inner.element, |shape| {
                     shape
@@ -532,9 +535,18 @@ impl NodeAdapter<ElkNodeRef> for ElkNodeAdapter {
             } else {
                 String::new()
             };
-            let mut node_mut = self.inner.element.borrow_mut();
-            node_mut.ports().sort_by(|a, b| comparator(a, b));
+            let ports: Vec<ElkPortRef> = {
+                let mut node_mut = self.inner.element.borrow_mut();
+                node_mut.ports().iter().cloned().collect()
+            };
+            if ports.len() > 1 {
+                let mut order: Vec<usize> = (0..ports.len()).collect();
+                order.sort_by(|&a, &b| comparator(&ports[a], &ports[b]));
+                let mut node_mut = self.inner.element.borrow_mut();
+                node_mut.ports().reorder_by_indices(&order);
+            }
             if trace {
+                let mut node_mut = self.inner.element.borrow_mut();
                 let after = node_mut
                     .ports()
                     .iter()

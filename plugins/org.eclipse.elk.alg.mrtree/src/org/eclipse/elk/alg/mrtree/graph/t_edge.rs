@@ -64,6 +64,10 @@ impl TEdge {
         self.target.as_ref().and_then(|node| node.upgrade())
     }
 
+    pub(crate) fn target_weak(&self) -> Option<&Weak<Mutex<super::TNode>>> {
+        self.target.as_ref()
+    }
+
     pub fn set_source(edge: &TEdgeRef, source: Option<TNodeRef>) {
         let current = edge.lock().source();
         if let (Some(current), Some(source)) = (&current, &source) {
@@ -93,7 +97,10 @@ impl TEdge {
     }
 
     pub fn set_target(edge: &TEdgeRef, target: Option<TNodeRef>) {
-        let current = edge.lock().target();
+        let (current, old_weak, source) = {
+            let guard = edge.lock();
+            (guard.target(), guard.target.clone(), guard.source())
+        };
         if let (Some(current), Some(target)) = (&current, &target) {
             if Arc::ptr_eq(current, target) {
                 return;
@@ -114,9 +121,15 @@ impl TEdge {
             }
         }
 
+        let new_weak = target.as_ref().map(Arc::downgrade);
         {
             let mut edge_guard = edge.lock();
-            edge_guard.target = target.map(|node| Arc::downgrade(&node));
+            edge_guard.target = new_weak.clone();
+        }
+
+        if let Some(source) = source {
+            let mut source_guard = source.lock();
+            source_guard.update_outgoing_target(old_weak.as_ref(), new_weak.as_ref());
         }
     }
 
