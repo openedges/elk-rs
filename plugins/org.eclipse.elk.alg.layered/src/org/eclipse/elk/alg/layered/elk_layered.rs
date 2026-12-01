@@ -1,7 +1,7 @@
 use std::any::TypeId;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_processor::ILayoutProcessor;
@@ -32,6 +32,7 @@ use crate::org::eclipse::elk::alg::layered::trace_recorder;
 
 thread_local! {
     static TRACE_STEP_COUNTER: Cell<usize> = const { Cell::new(0) };
+    static TRACE_DIRECTORY: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
     static TRACE_LAYOUT_DEPTH: Cell<usize> = const { Cell::new(0) };
 }
 
@@ -42,21 +43,26 @@ impl TraceLayoutScope {
         let previous = TRACE_LAYOUT_DEPTH.get();
         TRACE_LAYOUT_DEPTH.set(previous + 1);
         if previous == 0 {
-            ElkLayered::prepare_trace_directory_for_run();
+            // The parity runner selects a fresh directory per model.
+            let directory = std::env::var("ELK_TRACE_DIR").ok().map(PathBuf::from);
+            if TRACE_STEP_COUNTER.get() == 0 {
+                if let Some(path) = directory.as_deref() {
+                    ElkLayered::clear_trace_directory(path);
+                }
+            }
+            TRACE_DIRECTORY.set(directory);
         }
         Self
     }
 }
 impl Drop for TraceLayoutScope {
     fn drop(&mut self) {
-        TRACE_LAYOUT_DEPTH.set(TRACE_LAYOUT_DEPTH.get() - 1);
+        let remaining = TRACE_LAYOUT_DEPTH.get() - 1;
+        TRACE_LAYOUT_DEPTH.set(remaining);
+        if remaining == 0 {
+            TRACE_DIRECTORY.set(None);
+        }
     }
-}
-
-/// Read ELK_TRACE_DIR fresh each time (not cached) so the parity runner
-/// can change it per model via `env::set_var`.
-fn trace_dir() -> Option<String> {
-    std::env::var("ELK_TRACE_DIR").ok()
 }
 
 #[cfg(debug_assertions)]
@@ -142,9 +148,6 @@ fn trace_edge_wiring(graph: &LGraph, stage: &str) {
         }
     }
 }
-
-#[cfg(not(debug_assertions))]
-fn trace_edge_wiring(_graph: &LGraph, _stage: &str) {}
 
 #[cfg(debug_assertions)]
 fn trace_node_positions(graph: &LGraph, stage: &str) {
@@ -248,9 +251,6 @@ fn trace_node_positions(graph: &LGraph, stage: &str) {
     }
 }
 
-#[cfg(not(debug_assertions))]
-fn trace_node_positions(_graph: &LGraph, _stage: &str) {}
-
 pub struct ElkLayered {
     graph_configurator: GraphConfigurator,
     components_processor: ComponentsProcessor,
@@ -313,30 +313,18 @@ impl ElkLayered {
     }
 
     /// Remove all `step_*.json` files from the ELK_TRACE_DIR directory.
-    fn clear_trace_directory() {
-        if let Some(ref trace_dir) = trace_dir() {
-            if let Ok(entries) = std::fs::read_dir(trace_dir) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    if path.extension().is_some_and(|e| e == "json") {
-                        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                            if name.starts_with("step_") {
-                                let _ = std::fs::remove_file(&path);
-                            }
+    fn clear_trace_directory(trace_dir: &Path) {
+        if let Ok(entries) = std::fs::read_dir(trace_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().is_some_and(|e| e == "json") {
+                    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                        if name.starts_with("step_") {
+                            let _ = std::fs::remove_file(&path);
                         }
                     }
                 }
             }
-        }
-    }
-
-    /// Clear stale step snapshots once at the beginning of a traced model run.
-    fn prepare_trace_directory_for_run() {
-        if trace_dir().is_none() {
-            return;
-        }
-        if TRACE_STEP_COUNTER.get() == 0 {
-            Self::clear_trace_directory();
         }
     }
 
@@ -345,18 +333,15 @@ impl ElkLayered {
         if TRACE_LAYOUT_DEPTH.get() != 1 || graph.parent_node().is_some() {
             return;
         }
-        let Some(ref trace_dir) = trace_dir() else {
-            return;
-        };
-
-        let step = TRACE_STEP_COUNTER.get();
-        TRACE_STEP_COUNTER.set(step + 1);
-        let trace_path = PathBuf::from(trace_dir);
-        if let Err(e) =
-            trace_recorder::serialize_lgraph_snapshot(graph, step, processor_name, &trace_path)
-        {
-            panic!("failed to write trace snapshot step={step} proc={processor_name}: {e}");
-        }
+        TRACE_DIRECTORY.with_borrow(|directory| {
+            if let Some(path) = directory {
+                let step = TRACE_STEP_COUNTER.get();
+                TRACE_STEP_COUNTER.set(step + 1);
+                if let Err(e) = trace_recorder::serialize_lgraph_snapshot(graph, step, processor_name, path) {
+                    panic!("failed to write trace snapshot step={step} proc={processor_name}: {e}");
+                }
+            }
+        });
     }
 
     fn do_layout_with_monitor(
@@ -678,13 +663,25 @@ impl ElkLayered {
                     proc_name
                 );
             }
-            trace_step(&format!("processor start: {proc_name}"));
+            #[cfg(debug_assertions)]
+            if ElkTrace::global().trace {
+                trace_step(&format!("processor start: {proc_name}"));
+            }
             self.notify_processor_ready_with_graph(&graph_guard, proc_guard.as_ref());
             proc_guard.process(&mut *graph_guard, monitor);
             self.notify_processor_finished_with_graph(&graph_guard, proc_guard.as_ref());
-            trace_edge_wiring(&graph_guard, &format!("after {proc_name}"));
-            trace_node_positions(&graph_guard, &format!("after {proc_name}"));
-            trace_step(&format!("processor done: {proc_name}"));
+            #[cfg(debug_assertions)]
+            {
+                let flags = ElkTrace::global();
+                if flags.edge_wiring || flags.nodes {
+                    let stage = format!("after {proc_name}");
+                    trace_edge_wiring(&graph_guard, &stage);
+                    trace_node_positions(&graph_guard, &stage);
+                }
+                if flags.trace {
+                    trace_step(&format!("processor done: {proc_name}"));
+                }
+            }
             // Trace recording: serialize LGraph snapshot to JSON after each step.
             // Only trace the outermost layout (depth==1) to match Java behavior.
             if is_root {
@@ -954,16 +951,21 @@ mod trace_scope_tests {
     use super::*;
 
     #[test]
-    fn trace_scope_restores_depth_after_unwinding() {
+    fn trace_scope_restores_thread_state_after_unwinding() {
         assert_eq!(TRACE_LAYOUT_DEPTH.get(), 0);
         let result = std::panic::catch_unwind(|| {
             let _outer = TraceLayoutScope::enter();
+            TRACE_DIRECTORY.set(Some(PathBuf::from("outer-trace")));
             let _inner = TraceLayoutScope::enter();
+            TRACE_DIRECTORY.with_borrow(|path| {
+                assert_eq!(path.as_deref(), Some(Path::new("outer-trace")));
+            });
             assert_eq!(TRACE_LAYOUT_DEPTH.get(), 2);
             panic!("simulated layout failure");
         });
         assert!(result.is_err());
         assert_eq!(TRACE_LAYOUT_DEPTH.get(), 0);
+        TRACE_DIRECTORY.with_borrow(|path| assert!(path.is_none()));
         let _next = TraceLayoutScope::enter();
         assert_eq!(TRACE_LAYOUT_DEPTH.get(), 1);
     }

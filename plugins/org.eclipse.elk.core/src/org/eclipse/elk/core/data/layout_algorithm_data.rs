@@ -12,6 +12,10 @@ use crate::org::eclipse::elk::core::validation::IValidatingGraphElementVisitor;
 
 pub type ValidatorFactory = Arc<dyn Fn() -> Box<dyn IValidatingGraphElementVisitor> + Send + Sync>;
 
+// Resolution clones algorithm metadata for each layout node. Keep the registered
+// option/default table shared until a caller actually edits a metadata snapshot.
+type KnownOptions = HashMap<String, Option<Arc<dyn Any + Send + Sync>>>;
+
 #[derive(Clone)]
 pub struct LayoutAlgorithmData {
     id: String,
@@ -24,7 +28,7 @@ pub struct LayoutAlgorithmData {
     validator_factory: Option<ValidatorFactory>,
     provider_pool: Option<Arc<InstancePool<Box<dyn AbstractLayoutProvider>>>>,
     supported_features: HashSet<GraphFeature>,
-    known_options: HashMap<String, Option<Arc<dyn Any + Send + Sync>>>,
+    known_options: Arc<KnownOptions>,
 }
 
 impl LayoutAlgorithmData {
@@ -40,7 +44,7 @@ impl LayoutAlgorithmData {
             validator_factory: None,
             provider_pool: None,
             supported_features: HashSet::new(),
-            known_options: HashMap::new(),
+            known_options: Arc::default(),
         }
     }
 
@@ -56,7 +60,7 @@ impl LayoutAlgorithmData {
             validator_factory: Some(factory),
             provider_pool: None,
             supported_features: HashSet::new(),
-            known_options: HashMap::new(),
+            known_options: Arc::default(),
         }
     }
 
@@ -154,7 +158,7 @@ impl LayoutAlgorithmData {
     }
 
     pub fn add_known_option_id(&mut self, option_id: impl Into<String>) {
-        self.known_options.insert(option_id.into(), None);
+        Arc::make_mut(&mut self.known_options).insert(option_id.into(), None);
     }
 
     pub fn add_known_option_default(
@@ -162,7 +166,7 @@ impl LayoutAlgorithmData {
         option_id: impl Into<String>,
         default_value: Option<Arc<dyn Any + Send + Sync>>,
     ) {
-        self.known_options.insert(option_id.into(), default_value);
+        Arc::make_mut(&mut self.known_options).insert(option_id.into(), default_value);
     }
 
     pub fn knows_option(&self, option_id: &str) -> bool {
@@ -231,5 +235,23 @@ impl Eq for LayoutAlgorithmData {}
 impl Hash for LayoutAlgorithmData {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.id.hash(state);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn editing_a_clone_preserves_registered_option_defaults() {
+        let mut registered = LayoutAlgorithmData::new("algorithm");
+        registered.add_known_option_default("spacing", Some(Arc::new(12_i32)));
+        let mut copy = registered.clone();
+        copy.add_known_option_default("spacing", Some(Arc::new(24_i32)));
+        copy.add_known_option_id("new");
+
+        assert!(!registered.knows_option("new"));
+        assert_eq!(*registered.default_value_any("spacing").unwrap().downcast::<i32>().unwrap(), 12);
+        assert_eq!(*copy.default_value_any("spacing").unwrap().downcast::<i32>().unwrap(), 24);
     }
 }

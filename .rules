@@ -45,7 +45,7 @@
 8. 불가/예외 사항은 `HISTORY.md`에 사유와 대안을 기록
 
 ## 현재 핵심 스냅샷 (2026-12-01, 0.13.0 성능 최적화)
-- **0.13.0 최적화 진행** (RectPacking 경계 탐색) — Java ELK 0.12.2 Model parity 1,989/1,989, 건너뜀 9, 오류 0. Strict phase 1,997개 정상·예상 예외 1개, 196,407단계 일치. workspace 테스트 1,180개 통과, 실패 0, 무시 2. 측정 환경과 단계별 결과는 `tests/optimization_0_13_0.md`, `HISTORY.md`에 기록했다.
+- **0.13.0 최적화 진행** (작은 그래프의 고정 비용) — Java ELK 0.12.2 Model parity 1,989/1,989, 건너뜀 9, 오류 0. Strict phase 1,997개 정상·예상 예외 1개, 196,407단계 일치. workspace 테스트 1,181개 통과, 실패 0, 무시 2. 측정 환경과 단계별 결과는 `tests/optimization_0_13_0.md`, `HISTORY.md`에 기록했다.
 - **ELK v0.12.1 + v0.12.2 / elkjs 0.12.2 포팅 및 API 호환 최종 최적화 (`port/0.12.2`, 패키지 버전 `0.12.3`)**:
   - `VERSIONING.md` § 1에 따라 기존 `0.12.1`/`0.12.2`가 ELK `0.12.0` 기반 Rust 패치로 이미 게시되었으므로 작업 트리 패키지 버전을 **`0.12.3`**으로 설정(`scripts/bump_version.py --check` = `0.12.3`). 서브모듈 고정: `external/elk` → `v0.12.2` (`cd287dc2`), `external/elkjs` → `0.12.2` (`4ef2a1de`), `external/elk-models` → `ac5af2ba`. `0.12.3`은 공개 API 100% 호환 범위 최적화까지 완료하며, Zero-Copy Arena 전환은 **`0.13.0`**으로 계획한다.
   - Upstream `v0.12.1` + `v0.12.2` 전체 프로덕션 변경(self-loop `#1188/#1225/#1227/#1230/#1232`, layered `#1210/#1216/#1217/#1219/#1221/#1223/#1229/#1234/#1241/#1245`, rectpacking `#1215/#1237/#1239`, SPOrE `#1242/#1244/#1247`, `elk-worker.js` `default` export `#378`)과 회귀 테스트, 포팅·프로파일링 중 발견한 잠재 Rust 결함 5건을 수정했다.
