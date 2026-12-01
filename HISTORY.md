@@ -5,6 +5,13 @@
 
 ## 0.13.0 성능 최적화 (2026-12-01)
 
+### Track A Phase 5. 독립 계층 영구 워커 풀 및 안전 옵션 허용 목록 확장 (2026-12-02)
+
+- **영구 워커 풀 (`org.eclipse.elk.alg.layered/independent_hierarchy.rs`)**: 호출당 `thread::Builder::spawn_scoped` 스레드 생성·종료를 `OnceLock<PersistentPool>`(최대 `min(available_parallelism, 8) - 1`개 `"elk-hier-worker"`)로 교체했다. 세션별 `SessionQueue`/`SessionDone`/`SessionGuard`(4단계 결정적 종료 대기)와 `WorkerExitGuard`(`impl Drop`)로 정상 완료·예외 언와인드 모두 호출 반환 전 `ElkLayered`·`LGraphRef`·`Session`을 전량 해제(잔존 0B)하며, `collect()`는 자식 재귀 전 `node_mut` 대여를 선해제한다.
+- **안전 로컬 옵션 허용 목록 확장**: `org.eclipse.elk.randomSeed`(기존 629개 `.elkt`/`.elkg` 계층 모델의 직렬 폴백 원인 해소), Core 배치/간격/포트 옵션, 정식 `org.eclipse.elk.alg.layered.*` 로컬 옵션 14종을 허용 목록에 추가하고 계층 간 훅(`scaleFactor`, `noLayout`, `insideSelfLoops.*`, `topdownLayout`) fail-closed 및 영구 풀 언와인드 복구 회귀 테스트 2건을 추가했다.
+- Mac mini `Macmini9,1` (Apple M1, 8 GB RAM, macOS 27.2, Rust 1.97.1, `mimalloc-alloc`) 3라운드 교대 A/B (`66dd2ab0` → Phase 5, 실제 모델 1,447개 `rust_api`): 총합 **`1,664.132 → 1,490.998 ms` (-10.40%, 1.116×, `1,138/1,447` 개선)** (`Trilateration` -47.17%, `PrintingPress` -55.14%, `EPlusSimulation` -47.94%, `PrintingPress-Validation` -52.95%, `InverseKinematics` -37.64%, `TREXNoNetworkAllDigital` -59.60%, `Intersections` -54.73%, `Starmac` -41.74%, `Controller.json` -55.60%).
+- 검증: build/Clippy(`-D warnings`)/WASM 경고 0건, `cargo test --workspace` **1,207 passed / 0 failed / 2 ignored**, Model parity **1,989/1,989** (`drift=0`, `skipped=9`, `errors=0`), Strict phase-step trace **1,997 정상(`byte_certified=1,996` + `directly_compared=1`) + 1 예상 예외 · 196,407단계 일치** (`failed_models=0`), 전체 1,998모델 릴리스 `memory_allocations` 잔존 0B·0건(93.54s), 2라운드 독립 코드리뷰(`pro`) CLEAN.
+
 ### Track A Phase 4. NAPI·WASM 직접 바이너리 I/O 및 할당기 고도화 (2026-12-01)
 
 - **ELKB v1 콤팩트 바이너리 그래프 프로토콜 (`binary_api.rs`, `binary-codec.js`, `org-eclipse-elk-napi`, `org-eclipse-elk-wasm`)**: 일반 ELK 그래프(`optionsJson === '{}'`)에서 `JSON.stringify → serde_json::Value DOM → JSON 스트리밍 → JSON.parse` 4단계를 제거하고 리틀엔디안 고정폭 레코드 + UTF-8 문자열 테이블로 직접 전송·구축하도록 구현했다. JS에서 끝점 ID를 `(idx << 1) | is_port` 인덱스로 사전 해석하고, `normalize_output_f64`로 JSON 출력과 비트 일치 수치를 보장하며, 특수 옵션·좌표 오버라이드·비원시 속성·`__proto__`·재진입·`STATUS_FALLBACK_JSON` 시 `layout_json`으로 무손실 폴백한다.

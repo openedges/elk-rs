@@ -196,3 +196,25 @@ Apple M1용 NAPI와 Web·Node CJS WASM에서 각각 Java 기준 550/550개가 �
     - `mrtree_xlarge`: `6.289 → 2.801 ms` (**-55.46%**, 2.25×) · `radial_xlarge`: `4.774 → 1.589 ms` (**-66.72%**, 3.00×) · `rectpacking_xlarge`: `1.964 → 1.041 ms` (**-47.00%**, 1.89×)
   - **`raw_napi` (`layout_json`)**: 평균 `6.377 → 6.330 ms` (**-0.73%**) · **`raw_wasm` (`layout_json`)**: 평균 `8.662 → 8.644 ms` (**-0.21%**)
 - **검증**: `cargo build --workspace` / `cargo clippy --workspace --all-targets -- -D warnings` / WASM(기본·`+simd128`) 경고 0건; `cargo test --workspace` **1,205 passed / 0 failed / 2 ignored** (Rust `binary_api` 테스트 3건 추가); Model parity **1,989/1,989** (`drift=0`, `skipped=9`, `errors=0`, `total_diffs=0`); Strict phase-step trace **1,997 정상(`byte_certified=1,996` + `directly_compared=1`) + 1 예상 예외, 196,407단계 일치** (`failed_models=0`); 전체 1,998모델 릴리스 `memory_allocations` 잔존 0B·0건(74.92s); Vitest **70/70** (`testBinaryProtocol.test.js` 6건 추가, WASM 20회 반복 메모리 증분 0B, 오류 복구·재진입·`__proto__`·응답 경계 검증 포함); 3-way JS parity (`--require-java`, `elkjs 0.12.2` + Java `0.12.2`) **NAPI · Web WASM · Node CJS WASM 각 550/550 Java 일치 (`PASS 547 + ELKJS_DRIFT 3`, failures 0)**; 2라운드 독립 코드리뷰(`pro`) CLEAN.
+
+## Track A Phase 5: 독립 계층 영구 워커 풀 및 안전 옵션 허용 목록 확장 (2026-12-02)
+
+- **측정 환경**: Mac mini `Macmini9,1`, Apple M1 (4P+4E), RAM 8 GB, macOS 27.2 (`26B123`), Rust 1.97.1 (`release`, `--features mimalloc-alloc`), 실제 모델 1,447개 코퍼스(`.elkt` 898 + `.json` 550 - ticket 588, `3` 반복 / `1` 워밍업). Phase 4(`66dd2ab0`)와 3라운드 교대 A/B 측정.
+- **주요 변경 (`org.eclipse.elk.alg.layered/independent_hierarchy.rs`)**:
+  - **지연 생성·상한 영구 워커 풀 (`OnceLock<PersistentPool>`)**: 호출당 `thread::Builder::spawn_scoped` 생성·파기 오버헤드를 제거하고 최대 `min(available_parallelism, 8) - 1`개의 `"elk-hier-worker"` 워커 스레드를 영구 유지한다. 세션별 `SessionQueue`/`SessionDone`/`SessionGuard`(미점유 디스패치 취소 → 큐 닫기 → `active_workers == 0` 대기 → `Arc::strong_count == 1` 완료 대기)와 `WorkerExitGuard`(`impl Drop`)로 예외 언와인드 시에도 모든 `ElkLayered`·`LGraphRef`·`Session` 할당이 호출 스레드 반환 전 결정적으로 해제된다(요청 후 잔존 0B). `collect()`는 자식 재귀 전 `node_mut` 대여를 선해제한다.
+  - **단일 평면 안전 옵션 허용 목록 확장**: 계층 간 훅(`scaleFactor`, `noLayout`, `insideSelfLoops.*`, `topdownLayout`, `interactive*`, `partitioning`)은 기존처럼 fail-closed로 차단하면서, 단일 평면 로컬 옵션(`org.eclipse.elk.randomSeed` — 기존 629개 `.elkt`/`.elkg` 계층 모델의 직렬 폴백 원인 해소, `padding`, `aspectRatio`, `separateConnectedComponents`, `contentAlignment`, `nodeSize.*`, `port.borderOffset`, `portAlignment.*`, `edge.thickness`, `spacing.*`, 정식 `org.eclipse.elk.alg.layered.*` 14종)을 허용 목록에 추가하고 회귀 테스트 2건을 보강했다.
+- **3라운드 교대 A/B 중앙값 (`66dd2ab0` → Phase 5, 실제 모델 1,447개, `rust_api`)**:
+  - **1,447모델 총합**: `1,664.132 → 1,490.998 ms` (**-10.40%**, **1.116×**, `1,138/1,447` 개선)
+  - 주요 Ptolemy 계층 모델(`.elkt` 신규 병렬화 및 영구 풀 효과):
+    - `Trilateration`: `28.406 → 15.008 ms` (**-47.17%**, 3/3)
+    - `PrintingPress`: `21.362 → 9.583 ms` (**-55.14%**, 3/3)
+    - `EPlusSimulation`: `24.313 → 12.658 ms` (**-47.94%**, 3/3)
+    - `PrintingPress-Validation`: `20.670 → 9.725 ms` (**-52.95%**, 3/3)
+    - `InverseKinematics`: `18.336 → 11.435 ms` (**-37.64%**, 3/3)
+    - `TREXNoNetworkAllDigital`: `10.916 → 4.410 ms` (**-59.60%**, 3/3)
+    - `Intersections`: `10.813 → 4.895 ms` (**-54.73%**, 3/3)
+    - `Starmac`: `12.455 → 7.256 ms` (**-41.74%**, 3/3)
+    - `CounterMachine`: `9.629 → 4.799 ms` (**-50.17%**, 3/3)
+    - `TREX`: `8.987 → 4.250 ms` (**-52.71%**, 3/3)
+    - `Controller.json` (기존 병렬 모델): `5.592 → 2.483 ms` (**-55.60%**)
+- **검증**: `cargo build --workspace` / `cargo clippy --workspace --all-targets -- -D warnings` / `wasm32-unknown-unknown` 경고 0건; `cargo test --workspace` **1,207 passed / 0 failed / 2 ignored** (단위 테스트 2건 추가); Model parity **1,989/1,989** (`drift=0`, `skipped=9`, `errors=0`, `total_diffs=0`); Strict phase-step trace **1,997 정상(`byte_certified=1,996` + `directly_compared=1`) + 1 예상 예외, 196,407단계 일치** (`failed_models=0`); 전체 1,998모델 릴리스 `memory_allocations` 잔존 0B·0건(93.54s); 2라운드 독립 코드리뷰(`pro`) CLEAN.
