@@ -135,3 +135,18 @@ Lean이 빨랐던 36개 모델의 시간 차이 합계는 4.276 ms다. 실제 �
 ## 배포 경로 및 메모리 검증
 
 Apple M1용 NAPI와 Web·Node CJS WASM에서 각각 Java 기준 550/550개가 일치했다. Vitest 64개와 JS 패키지의 npm pack dry-run을 통과했다. 정적 메타데이터·단계 배선 12개와 재귀 레이아웃 60 ms 예산 8개를 통과했다. 릴리스 빌드에서 실제 모델 1,998개의 반복 실행 후 남은 요청별 할당 증가는 0바이트·0건이었다.
+
+## Track A Phase 1: Layered P3·P5 심화 최적화 (2026-12-01)
+
+- **측정 환경**: Mac mini `Macmini9,1`, Apple M1 (4P+4E), RAM 8 GB, macOS 27.2 (`26B123`), Rust 1.97.1 (`release`, `--features mimalloc-alloc`), 단일 스레드 Layered 경로. 기준 바이너리 `c7279b48`과 3라운드 교대 A/B 측정.
+- **주요 변경**:
+  - `CrossMinSnapshot`: `node_output_port_count`, `node_is_pure_ew_io`, `live_ports_side_dirty`, `hyperedges_self_contained`, `ns_metadata_complete` 및 선택적 N/S 메타데이터 수집(`build_with_options`)을 추가하고 `port_owner` 센티넬을 `u32::MAX`로 보정했다.
+  - `GraphInfoHolder`: Barycenter에서 `hyperedges_self_contained` 및 `ns_metadata_complete` 그래프까지 `deferred_port_sync`를 확장하고 불필요한 N/S `ArenaSync` 구축을 생략했다.
+  - `AbstractBarycenterPortDistributor` / `BarycenterHeuristic`: 스택 캐시 포트 정렬(`[(u32, f64); 16]` + 정렬 상태 무쓰기 검사), `copy_port_ranks_into` 무할당 복사, `node_is_pure_ew_io` 직접 슬라이스 순회, 무잠금 N/S 포트 분배 경로를 구현했다.
+  - `HyperedgeCrossingsCounter` / `CrossingsCounter`: 레이어 쌍 정적 하이퍼에지 CSR 캐시(`HyperedgeLayerCache`)와 `count_crossings_flats`/`count_crossings_snap`, 분기 제거 1-indexed BJM 트리, 63비트 패킹 코너 정렬, 무잠금 in-layer·N/S 교차 계수를 구현했다.
+  - `OrthogonalRoutingGenerator` / `HyperEdgeCycleDetector`: `ActiveSeg` 충돌 구간 사전 계산 및 simple 구간 스윕 분기 호이스팅, `sort_neighbors` O(n+E) 2-pass CSR 카운팅 전치를 적용했다.
+- **3라운드 교대 A/B 중앙값 (`c7279b48` → Phase 1)**:
+  - `layered_xlarge` (`rust_native`): `75.847 → 68.253 ms` (**-10.01%**)
+  - `routing_polyline`: `1.159 → 1.044 ms` (**-9.87%**) · `routing_orthogonal`: `1.246 → 1.144 ms` (**-8.21%**) · `crossmin_layer_sweep`: `1.265 → 1.186 ms` (**-6.25%**) · `routing_splines`: `1.956 → 1.845 ms` (**-5.68%**)
+  - Ptolemy 대형 모델 (`rust_api`): `InverseKinematics` `30.537 → 21.059 ms` (**-31.04%**), `Starmac` `19.958 → 14.044 ms` (**-29.63%**), `Trilateration` `34.675 → 25.575 ms` (**-26.24%**), `EPlusSimulation` `23.200 → 17.925 ms` (**-22.74%**), `StickyMasses` `5.047 → 3.989 ms` (**-20.96%**), `RobotArm` `3.543 → 3.316 ms` (**-6.42%**), `DE2` `1.607 → 1.519 ms` (**-5.44%**)
+- **검증**: `cargo build --workspace` / `cargo clippy --workspace --all-targets -- -D warnings` / WASM(기본·`+simd128`) 경고 0건; `cargo test --workspace` **1,193 passed / 0 failed / 2 ignored** (회귀 단위 테스트 2건 추가); Model parity **1,989/1,989** (`drift=0`, `skipped=9`, `errors=0`); Strict phase-step trace **1,997 정상 + 1 예상 예외, 196,407단계 전체 직접 비교 일치** (`failed_models=0`); 전체 1,998모델 릴리스 `memory_allocations` 잔존 0B·0건; recursive 60 ms 예산 8/8 통과(최대 1.63 ms); 2라운드 독립 코드리뷰(`pro`) CLEAN.

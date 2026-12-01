@@ -156,35 +156,54 @@ impl HyperEdgeCycleDetector {
         scratch.in_cursor.clear();
         scratch.in_cursor.extend_from_slice(&scratch.in_offsets[..n]);
 
-        for dep in deps {
-            if dep.weight <= 0 {
-                continue;
-            }
-            if critical_only && !dep.is_critical {
-                continue;
-            }
-            let src = dep.source as usize;
-            let tgt = dep.target as usize;
-            let pos_o = scratch.out_cursor[src];
-            scratch.out_cursor[src] = pos_o + 1;
-            scratch.out_edges[pos_o] = FlatDep::new(tgt, dep.weight, dep.is_critical);
-            let pos_i = scratch.in_cursor[tgt];
-            scratch.in_cursor[tgt] = pos_i + 1;
-            scratch.in_edges[pos_i] = FlatDep::new(src, dep.weight, dep.is_critical);
-        }
-
         if sort_neighbors {
+            // O(n + E) 2-pass counting transpose: produces both `in_edges` and `out_edges`
+            // sorted by ascending neighbor index with zero comparison sorting.
+            for dep in deps {
+                if dep.weight <= 0 || (critical_only && !dep.is_critical) {
+                    continue;
+                }
+                let src = dep.source as usize;
+                let tgt = dep.target as usize;
+                let pos_o = scratch.out_cursor[src];
+                scratch.out_cursor[src] = pos_o + 1;
+                scratch.out_edges[pos_o] = FlatDep::new(tgt, dep.weight, dep.is_critical);
+            }
             for u in 0..n {
                 let os = scratch.out_offsets[u];
                 let oe = scratch.out_offsets[u + 1];
-                if oe - os > 1 {
-                    scratch.out_edges[os..oe].sort_unstable_by_key(|d| d.neighbor());
+                for dep in &scratch.out_edges[os..oe] {
+                    let tgt = dep.neighbor();
+                    let pos_i = scratch.in_cursor[tgt];
+                    scratch.in_cursor[tgt] = pos_i + 1;
+                    scratch.in_edges[pos_i] = FlatDep::new(u, dep.weight, dep.is_critical());
                 }
-                let is = scratch.in_offsets[u];
-                let ie = scratch.in_offsets[u + 1];
-                if ie - is > 1 {
-                    scratch.in_edges[is..ie].sort_unstable_by_key(|d| d.neighbor());
+            }
+            scratch.out_cursor.clear();
+            scratch.out_cursor.extend_from_slice(&scratch.out_offsets[..n]);
+            for v in 0..n {
+                let is = scratch.in_offsets[v];
+                let ie = scratch.in_offsets[v + 1];
+                for dep in &scratch.in_edges[is..ie] {
+                    let src = dep.neighbor();
+                    let pos_o = scratch.out_cursor[src];
+                    scratch.out_cursor[src] = pos_o + 1;
+                    scratch.out_edges[pos_o] = FlatDep::new(v, dep.weight, dep.is_critical());
                 }
+            }
+        } else {
+            for dep in deps {
+                if dep.weight <= 0 || (critical_only && !dep.is_critical) {
+                    continue;
+                }
+                let src = dep.source as usize;
+                let tgt = dep.target as usize;
+                let pos_o = scratch.out_cursor[src];
+                scratch.out_cursor[src] = pos_o + 1;
+                scratch.out_edges[pos_o] = FlatDep::new(tgt, dep.weight, dep.is_critical);
+                let pos_i = scratch.in_cursor[tgt];
+                scratch.in_cursor[tgt] = pos_i + 1;
+                scratch.in_edges[pos_i] = FlatDep::new(src, dep.weight, dep.is_critical);
             }
         }
 
@@ -766,5 +785,55 @@ impl HyperEdgeCycleDetector {
             }
         }
         mark
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counting_transpose_matches_sorted_dependency_order() {
+        let deps = vec![
+            SegmentDep { source: 2, target: 0, weight: 16, is_critical: false },
+            SegmentDep { source: 0, target: 3, weight: 16, is_critical: false },
+            SegmentDep { source: 3, target: 1, weight: 32, is_critical: true },
+            SegmentDep { source: 1, target: 0, weight: 16, is_critical: false },
+            SegmentDep { source: 2, target: 1, weight: 1, is_critical: false },
+            SegmentDep { source: 3, target: 0, weight: 16, is_critical: false },
+        ];
+        let mut sorted_deps = deps.clone();
+        sorted_deps.sort_by_key(|d| (d.source, d.target));
+
+        let mut s1 = FlatCycleScratch::default();
+        let mut s2 = FlatCycleScratch::default();
+        let mut r1 = Random::new(42);
+        let mut r2 = Random::new(42);
+        let m1 = HyperEdgeCycleDetector::detect_cycles_flat_with_scratch(
+            4,
+            &deps,
+            false,
+            true,
+            &mut r1,
+            &mut s1,
+        )
+        .to_vec();
+        let m2 = HyperEdgeCycleDetector::detect_cycles_flat_with_scratch(
+            4,
+            &sorted_deps,
+            false,
+            false,
+            &mut r2,
+            &mut s2,
+        )
+        .to_vec();
+        assert_eq!(m1, m2);
+        // Verify adjacency lists are strictly sorted by ascending neighbor
+        for u in 0..4 {
+            let out_slice = &s1.out_edges[s1.out_offsets[u]..s1.out_offsets[u + 1]];
+            assert!(out_slice.windows(2).all(|w| w[0].neighbor() <= w[1].neighbor()));
+            let in_slice = &s1.in_edges[s1.in_offsets[u]..s1.in_offsets[u + 1]];
+            assert!(in_slice.windows(2).all(|w| w[0].neighbor() <= w[1].neighbor()));
+        }
     }
 }

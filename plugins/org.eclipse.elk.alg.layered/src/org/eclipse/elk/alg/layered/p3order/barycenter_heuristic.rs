@@ -225,9 +225,7 @@ impl BarycenterHeuristic {
         if let Some(ref snap) = snap {
             let need_flat_map = snap.has_any_barycenter_associates() || ElkTrace::global().crossmin;
             let mut flat_to_node = std::mem::take(&mut self.flat_to_node_buf);
-            if need_flat_map {
-                flat_to_node.clear();
-            }
+            flat_to_node.clear();
             for (pos, node) in nodes.iter().enumerate() {
                 let flat = indices.map_or_else(|| snap.node_flat_index(node), |ids| ids[pos]);
                 let li = snap.node_layer_of(flat) as usize;
@@ -345,7 +343,11 @@ impl BarycenterHeuristic {
 
             for &fixed_pid in connected {
                 let fixed_flat = snap.port_owner_flat(fixed_pid);
-                let fixed_li = snap.node_layer_of(fixed_flat) as usize;
+                let fixed_li = if fixed_flat != u32::MAX {
+                    snap.node_layer_of(fixed_flat) as usize
+                } else {
+                    usize::MAX
+                };
 
                 if fixed_li == li {
                     // Same layer — recursive barycenter computation.
@@ -829,7 +831,7 @@ impl BarycenterHeuristic {
                 } else {
                     self.port_distributor.calculate_port_ranks(layer, port_type);
                 }
-                self.port_ranks = self.port_distributor.port_ranks();
+                self.port_distributor.copy_port_ranks_into(&mut self.port_ranks);
             }
         }
 
@@ -889,7 +891,7 @@ impl IInitializable for BarycenterHeuristic {
         // Java initializes the resolver/distributor separately in GraphInfoHolder and
         // only snapshots the computed arrays here.
         // Barycenter states are now accessed directly through self.constraint_resolver.barycenter_states.
-        self.port_ranks = self.port_distributor.port_ranks();
+        self.port_distributor.copy_port_ranks_into(&mut self.port_ranks);
     }
 
     fn init_at_layer_level(&mut self, layer_index: usize, node_order: &[Vec<LNodeRef>]) {

@@ -19,6 +19,11 @@ pub trait BarycenterPortDistributor: IInitializable + Send {
         self.calculate_port_ranks(layer, port_type);
     }
     fn port_ranks(&self) -> Vec<f64>;
+    fn copy_port_ranks_into(&self, dst: &mut Vec<f64>) {
+        let ranks = self.port_ranks();
+        dst.clear();
+        dst.extend_from_slice(&ranks);
+    }
     fn set_snapshot(&mut self, _snapshot: Arc<CrossMinSnapshot>) {}
     fn set_arena_sync(&mut self, _sync: Arc<ArenaSync>) {}
 }
@@ -28,8 +33,22 @@ impl BarycenterPortDistributor for AbstractBarycenterPortDistributor {
         AbstractBarycenterPortDistributor::calculate_port_ranks(self, layer, port_type);
     }
 
+    fn calculate_port_ranks_indexed(
+        &mut self,
+        layer: &[LNodeRef],
+        indices: &[u32],
+        port_type: PortType,
+    ) {
+        self.calculate_indexed_ranks(layer, indices, port_type);
+    }
+
     fn port_ranks(&self) -> Vec<f64> {
         self.port_ranks().clone()
+    }
+
+    fn copy_port_ranks_into(&self, dst: &mut Vec<f64>) {
+        dst.clear();
+        dst.extend_from_slice(self.port_ranks());
     }
 
     fn set_snapshot(&mut self, snapshot: Arc<CrossMinSnapshot>) {
@@ -46,8 +65,22 @@ impl BarycenterPortDistributor for NodeRelativePortDistributor {
         NodeRelativePortDistributor::calculate_port_ranks(self, layer, port_type);
     }
 
+    fn calculate_port_ranks_indexed(
+        &mut self,
+        layer: &[LNodeRef],
+        indices: &[u32],
+        port_type: PortType,
+    ) {
+        self.inner.calculate_indexed_ranks(layer, indices, port_type);
+    }
+
     fn port_ranks(&self) -> Vec<f64> {
         self.port_ranks().clone()
+    }
+
+    fn copy_port_ranks_into(&self, dst: &mut Vec<f64>) {
+        dst.clear();
+        dst.extend_from_slice(self.port_ranks());
     }
 
     fn set_snapshot(&mut self, snapshot: Arc<CrossMinSnapshot>) {
@@ -64,8 +97,22 @@ impl BarycenterPortDistributor for LayerTotalPortDistributor {
         LayerTotalPortDistributor::calculate_port_ranks(self, layer, port_type);
     }
 
+    fn calculate_port_ranks_indexed(
+        &mut self,
+        layer: &[LNodeRef],
+        indices: &[u32],
+        port_type: PortType,
+    ) {
+        self.inner.calculate_indexed_ranks(layer, indices, port_type);
+    }
+
     fn port_ranks(&self) -> Vec<f64> {
         self.port_ranks().clone()
+    }
+
+    fn copy_port_ranks_into(&self, dst: &mut Vec<f64>) {
+        dst.clear();
+        dst.extend_from_slice(self.port_ranks());
     }
 
     fn set_snapshot(&mut self, snapshot: Arc<CrossMinSnapshot>) {

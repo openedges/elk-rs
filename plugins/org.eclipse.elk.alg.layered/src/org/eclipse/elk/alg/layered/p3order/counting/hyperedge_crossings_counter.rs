@@ -6,9 +6,24 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_side::PortSide;
 
 use crate::org::eclipse::elk::alg::layered::graph::{LEdgeRef, LNodeRef, LPortRef};
+use crate::org::eclipse::elk::alg::layered::p3order::cross_min_snapshot::CrossMinSnapshot;
+
+struct HyperedgeLayerCache {
+    he_left_offsets: Vec<u32>,
+    he_left_ports: Vec<u32>,
+    he_right_offsets: Vec<u32>,
+    he_right_ports: Vec<u32>,
+}
 
 pub struct HyperedgeCrossingsCounter {
     port_positions: Vec<i32>,
+    /// Cached per-layer-pair static hyperedge topology built lazily from `CrossMinSnapshot`.
+    /// `None` = not built yet; `Some(None)` = unsupported (fallback); `Some(Some(cache))` = ready.
+    layer_caches: Vec<Option<Option<HyperedgeLayerCache>>>,
+    scratch_he_keys: Vec<u64>,
+    scratch_bjm_tree: Vec<i32>,
+    scratch_left_corners: Vec<u64>,
+    scratch_right_corners: Vec<u64>,
 }
 
 use org_eclipse_elk_core::org::eclipse::elk::core::util::elk_trace::ElkTrace;
@@ -21,7 +36,348 @@ impl HyperedgeCrossingsCounter {
         _has_north_south_ports: &[bool],
         port_positions: Vec<i32>,
     ) -> Self {
-        HyperedgeCrossingsCounter { port_positions }
+        HyperedgeCrossingsCounter {
+            port_positions,
+            layer_caches: Vec::new(),
+            scratch_he_keys: Vec::new(),
+            scratch_bjm_tree: Vec::new(),
+            scratch_left_corners: Vec::new(),
+            scratch_right_corners: Vec::new(),
+        }
+    }
+
+    pub(crate) fn clear_snapshot_cache(&mut self) {
+        self.layer_caches.clear();
+    }
+
+    /// Lock-free, zero-allocation hyperedge crossing count using precomputed static hyperedge CSR
+    /// from `CrossMinSnapshot`. Returns `None` if this layer pair requires the legacy fallback path.
+    pub(crate) fn count_crossings_flats(
+        &mut self,
+        snap: &CrossMinSnapshot,
+        layer_index: usize,
+        left_flats: &[u32],
+        right_flats: &[u32],
+    ) -> Option<i32> {
+        if left_flats.is_empty() || right_flats.is_empty() {
+            return Some(0);
+        }
+        if ElkTrace::global().crossings_breakdown {
+            return None;
+        }
+        if self.layer_caches.len() <= layer_index {
+            self.layer_caches.resize_with(layer_index + 1, || None);
+        }
+        if self.layer_caches[layer_index].is_none() {
+            let built = build_hyperedge_layer_cache(snap, layer_index, left_flats, right_flats);
+            self.layer_caches[layer_index] = Some(built);
+        }
+        let cache = self.layer_caches[layer_index].as_ref()?.as_ref()?;
+        let num_he = cache.he_left_offsets.len().saturating_sub(1);
+        if num_he <= 1 {
+            return Some(0);
+        }
+
+        let n_ports = snap.n_ports() as usize;
+        if self.port_positions.len() < n_ports {
+            self.port_positions.resize(n_ports, 0);
+        }
+        let port_positions = &mut self.port_positions;
+
+        // 1. Index left_layer ports with >= 1 cross-layer outgoing edge
+        let mut source_count = 0i32;
+        for &flat in left_flats {
+            for slot in snap.live_node_ports(flat) {
+                let pid = slot.load(Ordering::Relaxed);
+                if snap.port_has_cross_out(pid) {
+                    port_positions[pid as usize] = source_count;
+                    source_count += 1;
+                }
+            }
+        }
+        if source_count == 0 {
+            return Some(0);
+        }
+
+        // 2. Index right_layer ports with >= 1 cross-layer incoming edge
+        //    Preserves exact North-first break + reverse-pass ordering of `count_crossings`.
+        let mut target_count = 0i32;
+        for &flat in right_flats {
+            let slots = snap.live_node_ports(flat);
+            let mut north_input_ports = 0i32;
+            for slot in slots {
+                let pid = slot.load(Ordering::Relaxed);
+                if snap.port_side_of(pid) == PortSide::North {
+                    if snap.port_has_cross_in(pid) {
+                        north_input_ports += 1;
+                    }
+                } else {
+                    break;
+                }
+            }
+            let mut other_input_ports = 0i32;
+            for slot in slots.iter().rev() {
+                let pid = slot.load(Ordering::Relaxed);
+                if snap.port_has_cross_in(pid) {
+                    if snap.port_side_of(pid) == PortSide::North {
+                        port_positions[pid as usize] = target_count;
+                        target_count += 1;
+                    } else {
+                        let assigned = target_count + north_input_ports + other_input_ports;
+                        port_positions[pid as usize] = assigned;
+                        other_input_ports += 1;
+                    }
+                }
+            }
+            target_count += other_input_ports;
+        }
+        if target_count == 0 {
+            return Some(0);
+        }
+
+        self.finish_count_from_positions(layer_index, source_count, target_count)
+    }
+
+    /// Snapshot-backed hyperedge crossing count for non-deferred callers (e.g. GreedySwitch or
+    /// compound subgraphs): reuses the static hyperedge CSR and avoids all edge locks & Union-Find.
+    pub(crate) fn count_crossings_snap(
+        &mut self,
+        snap: &CrossMinSnapshot,
+        layer_index: usize,
+        left_layer: &[LNodeRef],
+        right_layer: &[LNodeRef],
+    ) -> Option<i32> {
+        if left_layer.is_empty() || right_layer.is_empty() {
+            return Some(0);
+        }
+        if ElkTrace::global().crossings_breakdown {
+            return None;
+        }
+        if self.layer_caches.len() <= layer_index {
+            self.layer_caches.resize_with(layer_index + 1, || None);
+        }
+        if self.layer_caches[layer_index].is_none() {
+            let left_flats: Vec<u32> = left_layer.iter().map(|n| snap.node_flat_index(n)).collect();
+            let right_flats: Vec<u32> = right_layer.iter().map(|n| snap.node_flat_index(n)).collect();
+            let built = build_hyperedge_layer_cache(snap, layer_index, &left_flats, &right_flats);
+            self.layer_caches[layer_index] = Some(built);
+        }
+        let cache = self.layer_caches[layer_index].as_ref()?.as_ref()?;
+        let num_he = cache.he_left_offsets.len().saturating_sub(1);
+        if num_he <= 1 {
+            return Some(0);
+        }
+
+        let n_ports = snap.n_ports() as usize;
+        if self.port_positions.len() < n_ports {
+            self.port_positions.resize(n_ports, 0);
+        }
+        let port_positions = &mut self.port_positions;
+
+        let mut source_count = 0i32;
+        for node in left_layer {
+            let flat = snap.node_flat_index(node);
+            if snap.node_ports_immutable_order(flat) {
+                for &pid in snap.node_ports(flat) {
+                    if snap.port_has_cross_out(pid) {
+                        port_positions[pid as usize] = source_count;
+                        source_count += 1;
+                    }
+                }
+            } else {
+                let ng = node.lock();
+                for port in ng.ports() {
+                    let pid = snap.port_id(port);
+                    if snap.port_has_cross_out(pid) {
+                        port_positions[pid as usize] = source_count;
+                        source_count += 1;
+                    }
+                }
+            }
+        }
+        if source_count == 0 {
+            return Some(0);
+        }
+
+        let mut target_count = 0i32;
+        for node in right_layer {
+            let flat = snap.node_flat_index(node);
+            if snap.node_ports_immutable_order(flat) {
+                let pids = snap.node_ports(flat);
+                let mut north_input_ports = 0i32;
+                for &pid in pids {
+                    if snap.port_side_of(pid) == PortSide::North {
+                        if snap.port_has_cross_in(pid) {
+                            north_input_ports += 1;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+                let mut other_input_ports = 0i32;
+                for &pid in pids.iter().rev() {
+                    if snap.port_has_cross_in(pid) {
+                        if snap.port_side_of(pid) == PortSide::North {
+                            port_positions[pid as usize] = target_count;
+                            target_count += 1;
+                        } else {
+                            let assigned = target_count + north_input_ports + other_input_ports;
+                            port_positions[pid as usize] = assigned;
+                            other_input_ports += 1;
+                        }
+                    }
+                }
+                target_count += other_input_ports;
+            } else {
+                let ng = node.lock();
+                let ports = ng.ports();
+                let mut north_input_ports = 0i32;
+                for port in ports {
+                    let pid = snap.port_id(port);
+                    if snap.port_side_of(pid) == PortSide::North {
+                        if snap.port_has_cross_in(pid) {
+                            north_input_ports += 1;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+                let mut other_input_ports = 0i32;
+                for port in ports.iter().rev() {
+                    let pid = snap.port_id(port);
+                    if snap.port_has_cross_in(pid) {
+                        if snap.port_side_of(pid) == PortSide::North {
+                            port_positions[pid as usize] = target_count;
+                            target_count += 1;
+                        } else {
+                            let assigned = target_count + north_input_ports + other_input_ports;
+                            port_positions[pid as usize] = assigned;
+                            other_input_ports += 1;
+                        }
+                    }
+                }
+                target_count += other_input_ports;
+            }
+        }
+        if target_count == 0 {
+            return Some(0);
+        }
+
+        self.finish_count_from_positions(layer_index, source_count, target_count)
+    }
+
+    fn finish_count_from_positions(
+        &mut self,
+        layer_index: usize,
+        source_count: i32,
+        target_count: i32,
+    ) -> Option<i32> {
+        let cache = self.layer_caches[layer_index].as_ref()?.as_ref()?;
+        let num_he = cache.he_left_offsets.len().saturating_sub(1);
+        let port_positions = &self.port_positions;
+
+        let can_pack_corners =
+            (source_count as usize) < (1 << 20)
+                && (target_count as usize) < (1 << 20)
+                && num_he < (1 << 20);
+        if !can_pack_corners {
+            return None;
+        }
+
+        // 3. Compute (ul, ll, ur, lr) per hyperedge and emit packed sort keys + corners
+        let he_keys = &mut self.scratch_he_keys;
+        let left_corners = &mut self.scratch_left_corners;
+        let right_corners = &mut self.scratch_right_corners;
+        he_keys.clear();
+        he_keys.reserve(num_he);
+        left_corners.clear();
+        left_corners.reserve(num_he * 2);
+        right_corners.clear();
+        right_corners.reserve(num_he * 2);
+
+        for h in 0..num_he {
+            let ls = cache.he_left_offsets[h] as usize;
+            let le = cache.he_left_offsets[h + 1] as usize;
+            let mut ul = source_count;
+            let mut ll = 0i32;
+            for &pid in &cache.he_left_ports[ls..le] {
+                let pos = port_positions[pid as usize];
+                if pos < ul {
+                    ul = pos;
+                }
+                if pos > ll {
+                    ll = pos;
+                }
+            }
+
+            let rs = cache.he_right_offsets[h] as usize;
+            let re = cache.he_right_offsets[h + 1] as usize;
+            let mut ur = target_count;
+            let mut lr = 0i32;
+            for &pid in &cache.he_right_ports[rs..re] {
+                let pos = port_positions[pid as usize];
+                if pos < ur {
+                    ur = pos;
+                }
+                if pos > lr {
+                    lr = pos;
+                }
+            }
+
+            he_keys.push(((ul as u64) << 32) | (ur as u64));
+            let h_bits = (h as u64) << 1;
+            left_corners.push(((ul as u64) << 42) | ((ll as u64) << 21) | h_bits);
+            left_corners.push(((ll as u64) << 42) | ((ul as u64) << 21) | h_bits | 1);
+            right_corners.push(((ur as u64) << 42) | ((lr as u64) << 21) | h_bits);
+            right_corners.push(((lr as u64) << 42) | ((ur as u64) << 21) | h_bits | 1);
+        }
+
+        // 4. Straight crossings via branchless 1-indexed BJM tree on top-down `ur`
+        he_keys.sort_unstable();
+        let first_index = (target_count as usize).next_power_of_two();
+        let tree_len = first_index * 2;
+        if self.scratch_bjm_tree.len() < tree_len {
+            self.scratch_bjm_tree.resize(tree_len, 0);
+        }
+        let tree = &mut self.scratch_bjm_tree[..tree_len];
+        tree.fill(0);
+
+        let mut crossings = 0i32;
+        for &key in he_keys.iter() {
+            let mut idx = (key as u32 as usize) + first_index;
+            tree[idx] += 1;
+            while idx > 1 {
+                let mask = ((idx & 1) as i32) - 1;
+                crossings += tree[idx ^ 1] & mask;
+                idx >>= 1;
+                tree[idx] += 1;
+            }
+        }
+
+        // 5. Left & right overlap crossings
+        left_corners.sort_unstable();
+        let mut open = 0i32;
+        for &c in left_corners.iter() {
+            if (c & 1) == 0 {
+                open += 1;
+            } else {
+                open -= 1;
+                crossings += open;
+            }
+        }
+
+        right_corners.sort_unstable();
+        open = 0;
+        for &c in right_corners.iter() {
+            if (c & 1) == 0 {
+                open += 1;
+            } else {
+                open -= 1;
+                crossings += open;
+            }
+        }
+
+        Some(crossings)
     }
 
     pub fn count_crossings(&mut self, left_layer: &[LNodeRef], right_layer: &[LNodeRef]) -> i32 {
@@ -479,6 +835,171 @@ impl HyperedgeCorner {
     }
 }
 
+fn build_hyperedge_layer_cache(
+    snap: &CrossMinSnapshot,
+    layer_index: usize,
+    left_flats: &[u32],
+    right_flats: &[u32],
+) -> Option<HyperedgeLayerCache> {
+    let left_layer_u32 = layer_index as u32;
+    let right_layer_u32 = (layer_index + 1) as u32;
+    if left_flats
+        .iter()
+        .any(|&f| snap.node_layer_of(f) != left_layer_u32)
+        || right_flats
+            .iter()
+            .any(|&f| snap.node_layer_of(f) != right_layer_u32)
+    {
+        return None;
+    }
+
+    let n_ports = snap.n_ports() as usize;
+    // Map each participating port ID to a dense local index 0..local_n for Union-Find.
+    let mut port_to_local = vec![u32::MAX; n_ports];
+    let mut local_ports: Vec<u32> = Vec::new();
+    let mut local_is_left: Vec<bool> = Vec::new();
+    let mut parent: Vec<u32> = Vec::new();
+
+    #[inline]
+    fn uf_find(parent: &mut [u32], mut x: u32) -> u32 {
+        while parent[x as usize] != x {
+            let gp = parent[parent[x as usize] as usize];
+            parent[x as usize] = gp;
+            x = gp;
+        }
+        x
+    }
+
+    #[inline]
+    fn get_or_add(
+        pid: u32,
+        is_left: bool,
+        port_to_local: &mut [u32],
+        local_ports: &mut Vec<u32>,
+        local_is_left: &mut Vec<bool>,
+        parent: &mut Vec<u32>,
+    ) -> u32 {
+        let existing = port_to_local[pid as usize];
+        if existing != u32::MAX {
+            return existing;
+        }
+        let idx = local_ports.len() as u32;
+        port_to_local[pid as usize] = idx;
+        local_ports.push(pid);
+        local_is_left.push(is_left);
+        parent.push(idx);
+        idx
+    }
+
+    for &flat in left_flats {
+        for &src_pid in snap.node_ports(flat) {
+            if !snap.port_has_cross_out(src_pid) {
+                continue;
+            }
+            for &tgt_pid in snap.port_successors(src_pid) {
+                let tu = tgt_pid as usize;
+                if tu >= n_ports || snap.port_ref_opt(tgt_pid).is_none() {
+                    return None;
+                }
+                let tgt_layer = snap.port_owner_layer(tgt_pid);
+                if tgt_layer == left_layer_u32 {
+                    continue;
+                }
+                if tgt_layer != right_layer_u32 {
+                    return None;
+                }
+                let ls = get_or_add(
+                    src_pid,
+                    true,
+                    &mut port_to_local,
+                    &mut local_ports,
+                    &mut local_is_left,
+                    &mut parent,
+                );
+                let lt = get_or_add(
+                    tgt_pid,
+                    false,
+                    &mut port_to_local,
+                    &mut local_ports,
+                    &mut local_is_left,
+                    &mut parent,
+                );
+                let rs = uf_find(&mut parent, ls);
+                let rt = uf_find(&mut parent, lt);
+                if rs != rt {
+                    parent[rt as usize] = rs;
+                }
+            }
+        }
+    }
+
+    // Group ports by Union-Find root into dense hyperedge CSR.
+    let local_n = local_ports.len();
+    let mut root_to_he = vec![u32::MAX; local_n];
+    let mut left_counts: Vec<u32> = Vec::new();
+    let mut right_counts: Vec<u32> = Vec::new();
+    let mut local_he = vec![0u32; local_n];
+
+    for i in 0..local_n {
+        let r = uf_find(&mut parent, i as u32) as usize;
+        let he = if root_to_he[r] == u32::MAX {
+            let id = left_counts.len() as u32;
+            root_to_he[r] = id;
+            left_counts.push(0);
+            right_counts.push(0);
+            id
+        } else {
+            root_to_he[r]
+        };
+        local_he[i] = he;
+        if local_is_left[i] {
+            left_counts[he as usize] += 1;
+        } else {
+            right_counts[he as usize] += 1;
+        }
+    }
+
+    let num_he = left_counts.len();
+    let mut he_left_offsets = Vec::with_capacity(num_he + 1);
+    let mut he_right_offsets = Vec::with_capacity(num_he + 1);
+    let mut l_sum = 0u32;
+    let mut r_sum = 0u32;
+    he_left_offsets.push(0);
+    he_right_offsets.push(0);
+    for h in 0..num_he {
+        l_sum += left_counts[h];
+        r_sum += right_counts[h];
+        he_left_offsets.push(l_sum);
+        he_right_offsets.push(r_sum);
+    }
+
+    let mut he_left_ports = vec![0u32; l_sum as usize];
+    let mut he_right_ports = vec![0u32; r_sum as usize];
+    let mut l_cursor = he_left_offsets[..num_he].to_vec();
+    let mut r_cursor = he_right_offsets[..num_he].to_vec();
+
+    for i in 0..local_n {
+        let he = local_he[i] as usize;
+        let pid = local_ports[i];
+        if local_is_left[i] {
+            let pos = l_cursor[he] as usize;
+            he_left_ports[pos] = pid;
+            l_cursor[he] += 1;
+        } else {
+            let pos = r_cursor[he] as usize;
+            he_right_ports[pos] = pid;
+            r_cursor[he] += 1;
+        }
+    }
+
+    Some(HyperedgeLayerCache {
+        he_left_offsets,
+        he_left_ports,
+        he_right_offsets,
+        he_right_ports,
+    })
+}
+
 fn port_ptr_id(port: &LPortRef) -> usize {
     Arc::as_ptr(port) as usize
 }
@@ -499,4 +1020,100 @@ fn set_port_position(port_positions: &mut Vec<i32>, port: &LPortRef, position: i
 fn port_position(port_positions: &[i32], port: &LPortRef) -> i32 {
     let pid = port_id(port);
     *port_positions.get(pid).unwrap_or(&0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::org::eclipse::elk::alg::layered::graph::{LEdge, LGraph, LNode, LPort, Layer};
+
+    #[test]
+    fn flat_hyperedge_counter_matches_legacy_across_reorders_and_north_ports() {
+        let graph = LGraph::new();
+        let l0 = Layer::new(&graph);
+        let l1 = Layer::new(&graph);
+
+        let mk_node = |layer: &crate::org::eclipse::elk::alg::layered::graph::LayerRef, id: i32| {
+            let n = LNode::new(&graph);
+            n.lock().shape().graph_element().id = id;
+            LNode::set_layer(&n, Some(layer.clone()));
+            n
+        };
+        let mut next_pid = 0i32;
+        let mut mk_port = |node: &LNodeRef, side: PortSide| {
+            let p = LPort::new();
+            p.lock().set_side(side);
+            p.lock().shape().graph_element().id = next_pid;
+            next_pid += 1;
+            LPort::set_node(&p, Some(node.clone()));
+            p
+        };
+        let connect = |s: &LPortRef, t: &LPortRef| {
+            let e = LEdge::new();
+            LEdge::set_source(&e, Some(s.clone()));
+            LEdge::set_target(&e, Some(t.clone()));
+        };
+
+        let a0 = mk_node(&l0, 0);
+        let a1 = mk_node(&l0, 1);
+        let a2 = mk_node(&l0, 2);
+        let b0 = mk_node(&l1, 0);
+        let b1 = mk_node(&l1, 1);
+        let b2 = mk_node(&l1, 2);
+
+        let a0_e0 = mk_port(&a0, PortSide::East);
+        let a0_e1 = mk_port(&a0, PortSide::East);
+        let a1_e0 = mk_port(&a1, PortSide::East);
+        let a2_e0 = mk_port(&a2, PortSide::East);
+        let b0_n = mk_port(&b0, PortSide::North);
+        let b0_w0 = mk_port(&b0, PortSide::West);
+        let b0_w1 = mk_port(&b0, PortSide::West);
+        let b1_w0 = mk_port(&b1, PortSide::West);
+        let b2_w0 = mk_port(&b2, PortSide::West);
+
+        // Fan-out hyperedge from a0_e0 -> {b0_n, b1_w0, b2_w0}
+        connect(&a0_e0, &b0_n);
+        connect(&a0_e0, &b1_w0);
+        connect(&a0_e0, &b2_w0);
+        // Crossing hyperedge from {a0_e1, a2_e0} -> b0_w1
+        connect(&a0_e1, &b0_w1);
+        connect(&a2_e0, &b0_w1);
+        // Point-to-point edge crossing inside both hyperedges
+        connect(&a1_e0, &b0_w0);
+        // In-layer edge on left layer (must be ignored by hyperedge counter)
+        connect(&a1_e0, &a2_e0);
+
+        let left = vec![a0.clone(), a1.clone(), a2.clone()];
+        let right = vec![b0.clone(), b1.clone(), b2.clone()];
+        let mut snap = CrossMinSnapshot::build(&[left.clone(), right.clone()], next_pid as usize);
+        snap.enable_deferred_port_sync();
+
+        let mut legacy = HyperedgeCrossingsCounter::new(&[], &[], vec![0; next_pid as usize]);
+        let mut flat = HyperedgeCrossingsCounter::new(&[], &[], vec![0; next_pid as usize]);
+
+        let perms_l = [
+            vec![0usize, 1, 2],
+            vec![2, 0, 1],
+            vec![1, 2, 0],
+            vec![2, 1, 0],
+        ];
+        let perms_r = [
+            vec![0usize, 1, 2],
+            vec![1, 0, 2],
+            vec![2, 1, 0],
+        ];
+        for pl in &perms_l {
+            for pr in &perms_r {
+                let l_nodes: Vec<LNodeRef> = pl.iter().map(|&i| left[i].clone()).collect();
+                let r_nodes: Vec<LNodeRef> = pr.iter().map(|&i| right[i].clone()).collect();
+                let l_ids: Vec<u32> = l_nodes.iter().map(|n| snap.node_flat_index(n)).collect();
+                let r_ids: Vec<u32> = r_nodes.iter().map(|n| snap.node_flat_index(n)).collect();
+                let expected = legacy.count_crossings(&l_nodes, &r_nodes);
+                let actual = flat
+                    .count_crossings_flats(&snap, 0, &l_ids, &r_ids)
+                    .expect("cache should be built");
+                assert_eq!(actual, expected, "mismatch for pl={pl:?}, pr={pr:?}");
+            }
+        }
+    }
 }

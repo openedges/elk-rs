@@ -5,6 +5,14 @@
 
 ## 0.13.0 성능 최적화 (2026-12-01)
 
+### Track A Phase 1. Layered P3·P5 심화 최적화 (2026-12-01)
+
+- `CrossMinSnapshot`에 선택적 N/S 메타데이터 수집(`build_with_options`), `hyperedges_self_contained`, `ns_metadata_complete`, `node_output_port_count`, `node_is_pure_ew_io`, `live_ports_side_dirty` 추적을 도입하고 `port_owner` 센티넬을 `u32::MAX`로 보정했다. Barycenter에서 하이퍼에지·N/S 포함 그래프까지 `deferred_port_sync`를 확장하고 불필요한 `ArenaSync` 구축을 생략했다.
+- `AbstractBarycenterPortDistributor`에 스택 캐시 포트 정렬(`[(u32, f64); 16]` + 무쓰기 fast path), `copy_port_ranks_into` 무할당 복사, 무잠금 N/S 포트 분배를 적용하고 `HyperedgeCrossingsCounter`/`CrossingsCounter`에 레이어 쌍 정적 하이퍼에지 CSR 캐시(`HyperedgeLayerCache`)와 `count_crossings_flats`/`count_crossings_snap`, 분기 제거 BJM 트리, 무잠금 in-layer·N/S 교차 계수를 구현했다.
+- `OrthogonalRoutingGenerator`의 충돌 구간 사전 계산·스윕 분기 호이스팅과 `HyperEdgeCycleDetector`의 O(n+E) 2-pass CSR 카운팅 전치를 추가하고 회귀 테스트 2건을 보강했다.
+- Mac mini `Macmini9,1` (Apple M1, 8 GB RAM, macOS 27.2, Rust 1.97.1, `mimalloc-alloc`) 3라운드 교대 A/B (`c7279b48` → Phase 1): `layered_xlarge` `75.847 → 68.253 ms` (-10.01%), `routing_polyline` -9.87%, `routing_orthogonal` -8.21%, `crossmin_layer_sweep` -6.25%, `routing_splines` -5.68%, Ptolemy 대형 모델 `InverseKinematics` `30.537 → 21.059 ms` (-31.04%), `Starmac` -29.63%, `Trilateration` -26.24%, `EPlusSimulation` -22.74%, `StickyMasses` -20.96%.
+- 검증: build/Clippy(`-D warnings`)/WASM(기본·`+simd128`) 경고 0건, `cargo test --workspace` 1,193 passed / 0 failed / 2 ignored, Model parity 1,989/1,989 (`drift=0`, `skipped=9`, `errors=0`), Strict phase-step trace 1,997 정상 + 1 예상 예외 · 196,407단계 전체 직접 비교 일치 (`failed_models=0`), 전체 1,998모델 릴리스 `memory_allocations` 잔존 0B·0건, recursive 60 ms 예산 8/8 통과(최대 1.63 ms), 2라운드 코드리뷰(`pro`) CLEAN.
+
 ### 0. 기준 출력과 비교 조건
 
 - Force·Stress·MRTree의 알고리즘별 기본값과 Radial의 가중치·반지름 계산을 Java ELK 0.12.2에 맞췄다. 합성 그래프 전체 출력이 Rust와 Lean에서 26/26 일치했다. 기본 순서에 의존하는 Radial은 두 독립 JVM의 결과와 명시적 ID 순서 6개를 구분해 검사했다. 실제 그래프 1,447개는 전체 구조와 좌표가 일치했다. 정적 메타데이터와 phase 배선 12개 검사를 통과했다.

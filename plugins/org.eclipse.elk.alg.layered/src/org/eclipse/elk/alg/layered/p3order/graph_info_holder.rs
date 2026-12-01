@@ -137,8 +137,10 @@ impl GraphInfoHolder {
         );
         // Graph lock is NOT held here — safe to use from_graph_for_p3.
         // Skip building ArenaSync completely when no P3 subcomponent will read from it.
+        let needs_ns_arena = holder.snapshot.has_any_north_south()
+            && !(holder.snapshot.deferred_port_sync() && holder.snapshot.ns_metadata_complete());
         let needs_arena = ElkTrace::global().crossmin_timing
-            || holder.snapshot.has_any_north_south()
+            || needs_ns_arena
             || holder.snapshot.has_any_in_layer_constraints()
             || holder.snapshot.has_any_barycenter_associates();
         if needs_arena {
@@ -219,8 +221,10 @@ impl GraphInfoHolder {
             true,
         );
         // Graph is borrowed as &mut LGraph — only build P3 ArenaSync when needed.
+        let needs_ns_arena = holder.snapshot.has_any_north_south()
+            && !(holder.snapshot.deferred_port_sync() && holder.snapshot.ns_metadata_complete());
         let needs_arena = ElkTrace::global().crossmin_timing
-            || holder.snapshot.has_any_north_south()
+            || needs_ns_arena
             || holder.snapshot.has_any_in_layer_constraints()
             || holder.snapshot.has_any_barycenter_associates();
         if needs_arena {
@@ -371,13 +375,9 @@ impl GraphInfoHolder {
         }
 
         // Build snapshot now that all graph_element().id values are finalized.
-        let mut snapshot = CrossMinSnapshot::build(&order, holder.n_ports);
         let et = ElkTrace::global();
-        if allow_deferred_port_sync
+        let can_defer_base = allow_deferred_port_sync
             && !has_parent
-            && !snapshot.has_any_nested_graph()
-            && !snapshot.has_any_north_south()
-            && !snapshot.has_any_hyperedges()
             && cross_min_type == CrossMinType::Barycenter
             && !force_model_order
             && node_influence == 0.0
@@ -386,7 +386,13 @@ impl GraphInfoHolder {
             && !et.crossmin_stats
             && !et.crossmin_timing
             && !et.port_ranks
-            && !et.crossings_breakdown
+            && !et.crossings_breakdown;
+        let mut snapshot =
+            CrossMinSnapshot::build_with_options(&order, holder.n_ports, can_defer_base);
+        if can_defer_base
+            && !snapshot.has_any_nested_graph()
+            && (!snapshot.has_any_north_south() || snapshot.ns_metadata_complete())
+            && (!snapshot.has_any_hyperedges() || snapshot.hyperedges_self_contained())
         {
             snapshot.enable_deferred_port_sync();
         }
@@ -864,6 +870,12 @@ impl BarycenterPortDistributor for SharedNodeRelativePortDistributor {
         self.inner
             .lock().port_ranks().clone()
     }
+
+    fn copy_port_ranks_into(&self, dst: &mut Vec<f64>) {
+        let guard = self.inner.lock();
+        dst.clear();
+        dst.extend_from_slice(guard.port_ranks());
+    }
 }
 
 impl IInitializable for SharedNodeRelativePortDistributor {
@@ -976,6 +988,12 @@ impl BarycenterPortDistributor for SharedLayerTotalPortDistributor {
     fn port_ranks(&self) -> Vec<f64> {
         self.inner
             .lock().port_ranks().clone()
+    }
+
+    fn copy_port_ranks_into(&self, dst: &mut Vec<f64>) {
+        let guard = self.inner.lock();
+        dst.clear();
+        dst.extend_from_slice(guard.port_ranks());
     }
 }
 

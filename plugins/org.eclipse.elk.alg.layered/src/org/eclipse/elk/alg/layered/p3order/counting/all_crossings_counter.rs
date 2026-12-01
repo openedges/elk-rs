@@ -46,6 +46,7 @@ impl AllCrossingsCounter {
     pub fn set_snapshot(&mut self, snapshot: Arc<CrossMinSnapshot>) {
         self.snapshot = Some(snapshot.clone());
         self.crossing_counter.set_snapshot(snapshot);
+        self.hyperedge_crossings_counter.clear_snapshot_cache();
     }
 
     pub fn set_arena_sync(&mut self, sync: Arc<ArenaSync>) {
@@ -68,24 +69,6 @@ impl AllCrossingsCounter {
             false
         };
 
-        let west = self
-            .crossing_counter
-            .count_in_layer_crossings_on_side(&current_order[0], PortSide::West);
-        let east = self.crossing_counter.count_in_layer_crossings_on_side(
-            &current_order[current_order.len() - 1],
-            PortSide::East,
-        );
-        let mut crossings = west + east;
-        if trace_this_call {
-            eprintln!("rust-crossings: west={} east={}", west, east);
-            eprintln!(
-                "rust-crossings: has_hyper_edges={:?} has_north_south={:?} in_layer_edge_counts={:?}",
-                self.has_hyper_edges_east_of_index,
-                self.has_north_south_ports,
-                self.in_layer_edge_counts
-            );
-        }
-
         // Fast path: roll pre-mapped flat node indices across layers so each interior layer's
         // FxHashMap lookup is done once instead of twice, and avoid per-layer Arc::clone on snap.
         if !trace_this_call {
@@ -97,12 +80,41 @@ impl AllCrossingsCounter {
                         snap.layer_indices(&current_order[0], None, &mut left_flats);
                     }
                     let num_layers = current_order.len();
+                    let first_ids = indexed.map_or(left_flats.as_slice(), |ids| ids[0].as_slice());
+                    let mut crossings = self
+                        .crossing_counter
+                        .count_in_layer_crossings_on_side_flats(&snap, 0, first_ids, PortSide::West);
+                    if num_layers == 1 {
+                        crossings += self
+                            .crossing_counter
+                            .count_in_layer_crossings_on_side_flats(
+                                &snap,
+                                0,
+                                first_ids,
+                                PortSide::East,
+                            );
+                    }
                     for layer_index in 0..num_layers {
                         let left_layer = &current_order[layer_index];
+                        let left_ids = indexed
+                            .map_or(left_flats.as_slice(), |ids| ids[layer_index].as_slice());
                         if layer_index + 1 < num_layers {
                             let right_layer = &current_order[layer_index + 1];
-                            let left_ids = indexed.map_or(left_flats.as_slice(), |ids| ids[layer_index].as_slice());
-                            let right_ids = snap.layer_indices(right_layer, indexed.map(|ids| ids[layer_index + 1].as_slice()), &mut right_flats);
+                            let right_ids = snap.layer_indices(
+                                right_layer,
+                                indexed.map(|ids| ids[layer_index + 1].as_slice()),
+                                &mut right_flats,
+                            );
+                            if layer_index + 2 == num_layers {
+                                crossings += self
+                                    .crossing_counter
+                                    .count_in_layer_crossings_on_side_flats(
+                                        &snap,
+                                        layer_index + 1,
+                                        right_ids,
+                                        PortSide::East,
+                                    );
+                            }
                             if self
                                 .has_hyper_edges_east_of_index
                                 .get(layer_index)
@@ -111,13 +123,27 @@ impl AllCrossingsCounter {
                             {
                                 crossings += self
                                     .hyperedge_crossings_counter
-                                    .count_crossings(left_layer, right_layer);
+                                    .count_crossings_flats(&snap, layer_index, left_ids, right_ids)
+                                    .unwrap_or_else(|| {
+                                        self.hyperedge_crossings_counter
+                                            .count_crossings(left_layer, right_layer)
+                                    });
                                 crossings += self
                                     .crossing_counter
-                                    .count_in_layer_crossings_on_side(left_layer, PortSide::East);
+                                    .count_in_layer_crossings_on_side_flats(
+                                        &snap,
+                                        layer_index,
+                                        left_ids,
+                                        PortSide::East,
+                                    );
                                 crossings += self
                                     .crossing_counter
-                                    .count_in_layer_crossings_on_side(right_layer, PortSide::West);
+                                    .count_in_layer_crossings_on_side_flats(
+                                        &snap,
+                                        layer_index + 1,
+                                        right_ids,
+                                        PortSide::West,
+                                    );
                             } else if !left_ids.is_empty()
                                 && !right_ids.is_empty()
                                 && snap.node_layer_of(left_ids[0]) as usize == layer_index
@@ -145,7 +171,11 @@ impl AllCrossingsCounter {
                         {
                             crossings += self
                                 .crossing_counter
-                                .count_north_south_port_crossings_in_layer(left_layer);
+                                .count_north_south_port_crossings_in_layer_flats(&snap, left_ids)
+                                .unwrap_or_else(|| {
+                                    self.crossing_counter
+                                        .count_north_south_port_crossings_in_layer(left_layer)
+                                });
                         }
                         std::mem::swap(&mut left_flats, &mut right_flats);
                     }
@@ -156,6 +186,24 @@ impl AllCrossingsCounter {
                 }
                 self.snapshot = Some(snap);
             }
+        }
+
+        let west = self
+            .crossing_counter
+            .count_in_layer_crossings_on_side(&current_order[0], PortSide::West);
+        let east = self.crossing_counter.count_in_layer_crossings_on_side(
+            &current_order[current_order.len() - 1],
+            PortSide::East,
+        );
+        let mut crossings = west + east;
+        if trace_this_call {
+            eprintln!("rust-crossings: west={} east={}", west, east);
+            eprintln!(
+                "rust-crossings: has_hyper_edges={:?} has_north_south={:?} in_layer_edge_counts={:?}",
+                self.has_hyper_edges_east_of_index,
+                self.has_north_south_ports,
+                self.in_layer_edge_counts
+            );
         }
 
         for layer_index in 0..current_order.len() {
@@ -204,9 +252,22 @@ impl AllCrossingsCounter {
                 .copied()
                 .unwrap_or(false)
             {
-                hyper = self
-                    .hyperedge_crossings_counter
-                    .count_crossings(left_layer, right_layer);
+                hyper = if !trace_this_call {
+                    if let Some(ref snap) = self.snapshot {
+                        self.hyperedge_crossings_counter
+                            .count_crossings_snap(snap, layer_index, left_layer, right_layer)
+                            .unwrap_or_else(|| {
+                                self.hyperedge_crossings_counter
+                                    .count_crossings(left_layer, right_layer)
+                            })
+                    } else {
+                        self.hyperedge_crossings_counter
+                            .count_crossings(left_layer, right_layer)
+                    }
+                } else {
+                    self.hyperedge_crossings_counter
+                        .count_crossings(left_layer, right_layer)
+                };
                 left_east = self
                     .crossing_counter
                     .count_in_layer_crossings_on_side(left_layer, PortSide::East);

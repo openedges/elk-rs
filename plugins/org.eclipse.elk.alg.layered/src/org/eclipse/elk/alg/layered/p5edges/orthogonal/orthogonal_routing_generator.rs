@@ -27,6 +27,8 @@ struct ActiveSeg {
     end: f64,
     out0: f64,
     in0: f64,
+    in_lo: f64,
+    in_hi: f64,
 }
 
 #[derive(Default)]
@@ -156,7 +158,8 @@ impl OrthogonalRoutingGenerator {
         for (idx, g) in edge_segments.iter().enumerate() {
             let s = g.start_coordinate();
             let e = g.end_coordinate();
-            let is_active = (s - e).abs() >= Self::TOLERANCE;
+            let diff = (s - e).abs();
+            let is_active = diff >= Self::TOLERANCE || diff.is_nan();
             scratch.seg_start.push(s);
             scratch.seg_end.push(e);
             scratch.seg_active.push(is_active);
@@ -289,6 +292,10 @@ impl OrthogonalRoutingGenerator {
         }
 
         if use_sweep_line {
+            let crit_t = self.critical_conflict_threshold;
+            let conf_t = self.conflict_threshold;
+            let crit_le_conf = crit_t <= conf_t;
+            let mut all_simple = true;
             scratch.active_segs.clear();
             scratch.active_segs.reserve(scratch.active_indices.len());
             for &idx in &scratch.active_indices {
@@ -297,79 +304,106 @@ impl OrthogonalRoutingGenerator {
                 let is = scratch.in_offsets[idx];
                 let ie = scratch.in_offsets[idx + 1];
                 let is_simple = oe - os == 1 && ie - is == 1;
+                if !is_simple {
+                    all_simple = false;
+                }
+                let in0 = if is_simple { scratch.in_coords[is] } else { 0.0 };
                 scratch.active_segs.push(ActiveSeg {
                     idx: idx as u32,
                     is_simple,
                     start: scratch.seg_start[idx],
                     end: scratch.seg_end[idx],
                     out0: if is_simple { scratch.out_coords[os] } else { 0.0 },
-                    in0: if is_simple { scratch.in_coords[is] } else { 0.0 },
+                    in0,
+                    in_lo: in0 - conf_t,
+                    in_hi: in0 + conf_t,
                 });
             }
             scratch.active_segs.sort_unstable_by(|a, b| {
                 a.start.total_cmp(&b.start).then_with(|| a.idx.cmp(&b.idx))
             });
 
-            let crit_t = self.critical_conflict_threshold;
-            let conf_t = self.conflict_threshold;
-            let crit_le_conf = crit_t <= conf_t;
             let active_segs = &scratch.active_segs;
             let active_len = active_segs.len();
             let deps = &mut scratch.deps;
             let crit_deps = &mut scratch.crit_deps;
-            for pos_a in 0..active_len {
-                let a = active_segs[pos_a];
-                let sa = a.start;
-                let ea = a.end;
-                let oa = a.out0;
-                let ia = a.in0;
-                let pa = a.idx;
-                for &b in &active_segs[(pos_a + 1)..active_len] {
-                    if ea < b.start - max_thresh {
-                        break;
-                    }
-                    if a.is_simple && b.is_simple {
-                        // Swap-free 1-in/1-out scalar fast path: avoids 50%-mispredicted
-                        // `a.idx < b.idx` 10-variable swap and gates `crit_t` check behind
-                        // `conf_t` when `crit_t <= conf_t` (true for ~98% of non-conflicting pairs).
+
+            if all_simple && crit_le_conf {
+                // Hoisted branch-minimized sweep-line for 1-in/1-out segments with crit_t <= conf_t.
+                // Precomputed `in_lo`/`in_hi` (`in0 +/- conf_t`) are bit-identical to inline arithmetic.
+                for pos_a in 0..active_len {
+                    let a = active_segs[pos_a];
+                    let sa = a.start;
+                    let ea = a.end;
+                    let oa = a.out0;
+                    let ia = a.in0;
+                    let ia_lo = a.in_lo;
+                    let ia_hi = a.in_hi;
+                    let pa = a.idx;
+                    for &b in &active_segs[(pos_a + 1)..active_len] {
+                        if ea < b.start - max_thresh {
+                            break;
+                        }
                         let sb = b.start;
                         let eb = b.end;
                         let ob = b.out0;
                         let ib = b.in0;
                         let pb = b.idx;
 
-                        let c_ab = if crit_le_conf {
-                            if oa > ib - conf_t && oa < ib + conf_t {
-                                if oa > ib - crit_t && oa < ib + crit_t {
-                                    Self::CRITICAL_CONFLICTS_DETECTED
-                                } else {
-                                    1
-                                }
-                            } else {
-                                0
+                        let ab_conf = oa > b.in_lo && oa < b.in_hi;
+                        let ba_conf = ob > ia_lo && ob < ia_hi;
+                        if !(ab_conf || ba_conf) {
+                            let cr_ab = i32::from(oa >= sb && oa <= eb)
+                                + i32::from(ib >= sa && ib <= ea);
+                            let cr_ba = i32::from(ob >= sa && ob <= ea)
+                                + i32::from(ia >= sb && ia <= eb);
+                            if cr_ab < cr_ba {
+                                deps.push(SegmentDep {
+                                    source: pa,
+                                    target: pb,
+                                    weight: Self::CROSSING_PENALTY * (cr_ba - cr_ab),
+                                    is_critical: false,
+                                });
+                            } else if cr_ab > cr_ba {
+                                deps.push(SegmentDep {
+                                    source: pb,
+                                    target: pa,
+                                    weight: Self::CROSSING_PENALTY * (cr_ab - cr_ba),
+                                    is_critical: false,
+                                });
+                            } else if cr_ab > 0 {
+                                let (pi, pj) = if pa < pb { (pa, pb) } else { (pb, pa) };
+                                deps.push(SegmentDep {
+                                    source: pi,
+                                    target: pj,
+                                    weight: 0,
+                                    is_critical: false,
+                                });
+                                deps.push(SegmentDep {
+                                    source: pj,
+                                    target: pi,
+                                    weight: 0,
+                                    is_critical: false,
+                                });
                             }
-                        } else if oa > ib - crit_t && oa < ib + crit_t {
-                            Self::CRITICAL_CONFLICTS_DETECTED
-                        } else if oa > ib - conf_t && oa < ib + conf_t {
-                            1
+                            continue;
+                        }
+
+                        let c_ab = if ab_conf {
+                            if oa > ib - crit_t && oa < ib + crit_t {
+                                Self::CRITICAL_CONFLICTS_DETECTED
+                            } else {
+                                1
+                            }
                         } else {
                             0
                         };
-
-                        let c_ba = if crit_le_conf {
-                            if ob > ia - conf_t && ob < ia + conf_t {
-                                if ob > ia - crit_t && ob < ia + crit_t {
-                                    Self::CRITICAL_CONFLICTS_DETECTED
-                                } else {
-                                    1
-                                }
+                        let c_ba = if ba_conf {
+                            if ob > ia - crit_t && ob < ia + crit_t {
+                                Self::CRITICAL_CONFLICTS_DETECTED
                             } else {
-                                0
+                                1
                             }
-                        } else if ob > ia - crit_t && ob < ia + crit_t {
-                            Self::CRITICAL_CONFLICTS_DETECTED
-                        } else if ob > ia - conf_t && ob < ia + conf_t {
-                            1
                         } else {
                             0
                         };
@@ -377,7 +411,6 @@ impl OrthogonalRoutingGenerator {
                         if c_ab == Self::CRITICAL_CONFLICTS_DETECTED
                             || c_ba == Self::CRITICAL_CONFLICTS_DETECTED
                         {
-                            // Preserve exact (pi < pj) push order on the rare critical branch.
                             let (c1, c2, pi, pj) = if pa < pb {
                                 (c_ab, c_ba, pa, pb)
                             } else {
@@ -408,8 +441,10 @@ impl OrthogonalRoutingGenerator {
                                 + i32::from(ib >= sa && ib <= ea);
                             let cr_ba = i32::from(ob >= sa && ob <= ea)
                                 + i32::from(ia >= sb && ia <= eb);
-                            let d_ab = Self::CONFLICT_PENALTY * c_ab + Self::CROSSING_PENALTY * cr_ab;
-                            let d_ba = Self::CONFLICT_PENALTY * c_ba + Self::CROSSING_PENALTY * cr_ba;
+                            let d_ab =
+                                Self::CONFLICT_PENALTY * c_ab + Self::CROSSING_PENALTY * cr_ab;
+                            let d_ba =
+                                Self::CONFLICT_PENALTY * c_ba + Self::CROSSING_PENALTY * cr_ba;
                             if d_ab < d_ba {
                                 deps.push(SegmentDep {
                                     source: pa,
@@ -440,25 +475,152 @@ impl OrthogonalRoutingGenerator {
                                 });
                             }
                         }
-                    } else {
-                        let (i, j) = if pa < b.idx {
-                            (pa as usize, b.idx as usize)
+                    }
+                }
+            } else {
+                for pos_a in 0..active_len {
+                    let a = active_segs[pos_a];
+                    let sa = a.start;
+                    let ea = a.end;
+                    let oa = a.out0;
+                    let ia = a.in0;
+                    let ia_lo = a.in_lo;
+                    let ia_hi = a.in_hi;
+                    let pa = a.idx;
+                    for &b in &active_segs[(pos_a + 1)..active_len] {
+                        if ea < b.start - max_thresh {
+                            break;
+                        }
+                        if a.is_simple && b.is_simple {
+                            let sb = b.start;
+                            let eb = b.end;
+                            let ob = b.out0;
+                            let ib = b.in0;
+                            let pb = b.idx;
+
+                            let c_ab = if crit_le_conf {
+                                if oa > b.in_lo && oa < b.in_hi {
+                                    if oa > ib - crit_t && oa < ib + crit_t {
+                                        Self::CRITICAL_CONFLICTS_DETECTED
+                                    } else {
+                                        1
+                                    }
+                                } else {
+                                    0
+                                }
+                            } else if oa > ib - crit_t && oa < ib + crit_t {
+                                Self::CRITICAL_CONFLICTS_DETECTED
+                            } else if oa > b.in_lo && oa < b.in_hi {
+                                1
+                            } else {
+                                0
+                            };
+
+                            let c_ba = if crit_le_conf {
+                                if ob > ia_lo && ob < ia_hi {
+                                    if ob > ia - crit_t && ob < ia + crit_t {
+                                        Self::CRITICAL_CONFLICTS_DETECTED
+                                    } else {
+                                        1
+                                    }
+                                } else {
+                                    0
+                                }
+                            } else if ob > ia - crit_t && ob < ia + crit_t {
+                                Self::CRITICAL_CONFLICTS_DETECTED
+                            } else if ob > ia_lo && ob < ia_hi {
+                                1
+                            } else {
+                                0
+                            };
+
+                            if c_ab == Self::CRITICAL_CONFLICTS_DETECTED
+                                || c_ba == Self::CRITICAL_CONFLICTS_DETECTED
+                            {
+                                let (c1, c2, pi, pj) = if pa < pb {
+                                    (c_ab, c_ba, pa, pb)
+                                } else {
+                                    (c_ba, c_ab, pb, pa)
+                                };
+                                if c1 == Self::CRITICAL_CONFLICTS_DETECTED {
+                                    let dep = SegmentDep {
+                                        source: pj,
+                                        target: pi,
+                                        weight: CRITICAL_DEPENDENCY_WEIGHT,
+                                        is_critical: true,
+                                    };
+                                    deps.push(dep);
+                                    crit_deps.push(dep);
+                                }
+                                if c2 == Self::CRITICAL_CONFLICTS_DETECTED {
+                                    let dep = SegmentDep {
+                                        source: pi,
+                                        target: pj,
+                                        weight: CRITICAL_DEPENDENCY_WEIGHT,
+                                        is_critical: true,
+                                    };
+                                    deps.push(dep);
+                                    crit_deps.push(dep);
+                                }
+                            } else {
+                                let cr_ab = i32::from(oa >= sb && oa <= eb)
+                                    + i32::from(ib >= sa && ib <= ea);
+                                let cr_ba = i32::from(ob >= sa && ob <= ea)
+                                    + i32::from(ia >= sb && ia <= eb);
+                                let d_ab = Self::CONFLICT_PENALTY * c_ab
+                                    + Self::CROSSING_PENALTY * cr_ab;
+                                let d_ba = Self::CONFLICT_PENALTY * c_ba
+                                    + Self::CROSSING_PENALTY * cr_ba;
+                                if d_ab < d_ba {
+                                    deps.push(SegmentDep {
+                                        source: pa,
+                                        target: pb,
+                                        weight: d_ba - d_ab,
+                                        is_critical: false,
+                                    });
+                                } else if d_ab > d_ba {
+                                    deps.push(SegmentDep {
+                                        source: pb,
+                                        target: pa,
+                                        weight: d_ab - d_ba,
+                                        is_critical: false,
+                                    });
+                                } else if d_ab > 0 {
+                                    let (pi, pj) = if pa < pb { (pa, pb) } else { (pb, pa) };
+                                    deps.push(SegmentDep {
+                                        source: pi,
+                                        target: pj,
+                                        weight: 0,
+                                        is_critical: false,
+                                    });
+                                    deps.push(SegmentDep {
+                                        source: pj,
+                                        target: pi,
+                                        weight: 0,
+                                        is_critical: false,
+                                    });
+                                }
+                            }
                         } else {
-                            (b.idx as usize, pa as usize)
-                        };
-                        evaluate_pair(
-                            self,
-                            i,
-                            j,
-                            &scratch.seg_start,
-                            &scratch.seg_end,
-                            &scratch.out_offsets,
-                            &scratch.out_coords,
-                            &scratch.in_offsets,
-                            &scratch.in_coords,
-                            deps,
-                            crit_deps,
-                        );
+                            let (i, j) = if pa < b.idx {
+                                (pa as usize, b.idx as usize)
+                            } else {
+                                (b.idx as usize, pa as usize)
+                            };
+                            evaluate_pair(
+                                self,
+                                i,
+                                j,
+                                &scratch.seg_start,
+                                &scratch.seg_end,
+                                &scratch.out_offsets,
+                                &scratch.out_coords,
+                                &scratch.in_offsets,
+                                &scratch.in_coords,
+                                deps,
+                                crit_deps,
+                            );
+                        }
                     }
                 }
             }

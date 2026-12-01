@@ -89,6 +89,7 @@ impl SweepCopy {
             flat_live_ports: Vec::new(),
         });
         saved.node_order.resize_with(order.len(), Vec::new);
+        saved.node_order.truncate(order.len());
         for (out, layer) in saved.node_order.iter_mut().zip(order) {
             out.clone_from(layer);
         }
@@ -247,6 +248,7 @@ impl SweepCopy {
                         }
                     }
                     if !snapshot.node_ports_sorted_by_side(flat_idx)
+                        || snapshot.live_ports_side_dirty()
                         || !node_guard.are_port_sides_cached()
                     {
                         node_guard.cache_port_sides();
