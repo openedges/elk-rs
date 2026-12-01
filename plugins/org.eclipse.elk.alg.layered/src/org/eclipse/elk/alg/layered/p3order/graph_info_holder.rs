@@ -31,6 +31,9 @@ use crate::org::eclipse::elk::alg::layered::p3order::{
 
 pub struct GraphInfoHolder {
     l_graph: LGraphRef,
+    // Present for unconstrained flat barycenter sweeps. Sort permutations
+    // update the indices and the public reference view together.
+    indexed_order: Option<Vec<Vec<u32>>>,
     current_node_order: Vec<Vec<LNodeRef>>,
     currently_best_node_and_port_order: Option<SweepCopy>,
     best_node_and_port_order: Option<SweepCopy>,
@@ -318,6 +321,7 @@ impl GraphInfoHolder {
         let mut holder = GraphInfoHolder {
             l_graph: graph,
             current_node_order,
+            indexed_order: None,
             currently_best_node_and_port_order: None,
             best_node_and_port_order: None,
             port_positions: Vec::new(),
@@ -404,6 +408,17 @@ impl GraphInfoHolder {
             .downcast_mut::<BarycenterHeuristic>()
         {
             bary.set_snapshot(snapshot.clone());
+            if snapshot.deferred_port_sync()
+                && snapshot.has_unique_nodes()
+                && !bary.constraint_resolver.can_reorder()
+            {
+                let mut next = 0u32;
+                holder.indexed_order = Some(order.iter().map(|layer| {
+                    let start = next;
+                    next += layer.len() as u32;
+                    (start..next).collect()
+                }).collect());
+            }
         }
         if let Some(model_bary) = holder
             .cross_minimizer
@@ -454,6 +469,7 @@ impl GraphInfoHolder {
     }
 
     pub fn current_node_order_mut(&mut self) -> &mut Vec<Vec<LNodeRef>> {
+        self.indexed_order = None;
         &mut self.current_node_order
     }
 
@@ -467,6 +483,10 @@ impl GraphInfoHolder {
 
     /// Reuse existing allocation when updating currently_best from current_node_order.
     pub fn update_currently_best_from_current(&mut self) {
+        if let Some(ids) = &self.indexed_order {
+            SweepCopy::save_indexed(&mut self.currently_best_node_and_port_order, ids, &self.snapshot);
+            return;
+        }
         match &mut self.currently_best_node_and_port_order {
             Some(existing) => existing.copy_from(&self.current_node_order, &self.snapshot),
             None => {
@@ -496,6 +516,8 @@ impl GraphInfoHolder {
                 }
             }
             self.currently_best_node_and_port_order = Some(src);
+        } else if let Some(ids) = &self.indexed_order {
+            SweepCopy::save_indexed(&mut self.best_node_and_port_order, ids, &self.snapshot);
         } else {
             match &mut self.best_node_and_port_order {
                 Some(existing) => existing.copy_from(&self.current_node_order, &self.snapshot),
@@ -508,15 +530,17 @@ impl GraphInfoHolder {
     }
 
     pub fn cross_counter(&mut self) -> &mut AllCrossingsCounter {
+        self.indexed_order = None;
         &mut self.crossings_counter
     }
 
     pub fn count_current_crossings(&mut self) -> i32 {
         self.crossings_counter
-            .count_all_crossings(&self.current_node_order)
+            .count_in_order(&self.current_node_order, self.indexed_order.as_deref())
     }
 
     pub fn cross_minimizer(&mut self) -> &mut dyn ICrossingMinimizationHeuristic {
+        self.indexed_order = None;
         &mut *self.cross_minimizer
     }
 
@@ -534,6 +558,10 @@ impl GraphInfoHolder {
 
     pub fn set_first_layer_order(&mut self, forward_sweep: bool) -> bool {
         let random = &mut self.random;
+        if let Some(ids) = &mut self.indexed_order {
+            let bary = self.cross_minimizer.as_any_mut().downcast_mut::<BarycenterHeuristic>().unwrap();
+            return bary.first_in_order(&mut self.current_node_order, Some(ids), forward_sweep, random);
+        }
         self.cross_minimizer
             .set_first_layer_order(&mut self.current_node_order, forward_sweep, random)
     }
@@ -545,6 +573,10 @@ impl GraphInfoHolder {
         is_first_sweep: bool,
     ) -> bool {
         let random = &mut self.random;
+        if let Some(ids) = &mut self.indexed_order {
+            let bary = self.cross_minimizer.as_any_mut().downcast_mut::<BarycenterHeuristic>().unwrap();
+            return bary.minimize_in_order(&mut self.current_node_order, Some(ids), free_layer_index, forward_sweep, is_first_sweep, random);
+        }
         self.cross_minimizer.minimize_crossings(
             &mut self.current_node_order,
             free_layer_index,
@@ -559,6 +591,9 @@ impl GraphInfoHolder {
         current_index: usize,
         is_forward_sweep: bool,
     ) -> bool {
+        if let Some(ids) = &self.indexed_order {
+            return self.port_distributor.distribute_ports_indexed(&self.current_node_order, ids, current_index, is_forward_sweep);
+        }
         self.port_distributor.distribute_ports_while_sweeping(
             &self.current_node_order,
             current_index,
@@ -771,6 +806,12 @@ impl SharedNodeRelativePortDistributor {
 }
 
 impl ISweepPortDistributor for SharedNodeRelativePortDistributor {
+    fn distribute_ports_indexed(
+        &mut self, order: &[Vec<LNodeRef>], ids: &[Vec<u32>], layer: usize, forward: bool,
+    ) -> bool {
+        self.inner.lock().inner.distribute_in_order(order, Some(ids), layer, forward)
+    }
+
     fn distribute_ports_while_sweeping(
         &mut self,
         order: &[Vec<LNodeRef>],
@@ -811,6 +852,12 @@ impl BarycenterPortDistributor for SharedNodeRelativePortDistributor {
             let mut distributor = self.inner.lock();
             distributor.calculate_port_ranks(layer, port_type);
         }
+    }
+
+    fn calculate_port_ranks_indexed(
+        &mut self, layer: &[LNodeRef], ids: &[u32], port_type: crate::org::eclipse::elk::alg::layered::options::PortType,
+    ) {
+        self.inner.lock().inner.calculate_indexed_ranks(layer, ids, port_type);
     }
 
     fn port_ranks(&self) -> Vec<f64> {
@@ -872,6 +919,12 @@ impl SharedLayerTotalPortDistributor {
 }
 
 impl ISweepPortDistributor for SharedLayerTotalPortDistributor {
+    fn distribute_ports_indexed(
+        &mut self, order: &[Vec<LNodeRef>], ids: &[Vec<u32>], layer: usize, forward: bool,
+    ) -> bool {
+        self.inner.lock().inner.distribute_in_order(order, Some(ids), layer, forward)
+    }
+
     fn distribute_ports_while_sweeping(
         &mut self,
         order: &[Vec<LNodeRef>],
@@ -912,6 +965,12 @@ impl BarycenterPortDistributor for SharedLayerTotalPortDistributor {
             let mut distributor = self.inner.lock();
             distributor.calculate_port_ranks(layer, port_type);
         }
+    }
+
+    fn calculate_port_ranks_indexed(
+        &mut self, layer: &[LNodeRef], ids: &[u32], port_type: crate::org::eclipse::elk::alg::layered::options::PortType,
+    ) {
+        self.inner.lock().inner.calculate_indexed_ranks(layer, ids, port_type);
     }
 
     fn port_ranks(&self) -> Vec<f64> {
@@ -1024,5 +1083,168 @@ fn create_port_distributors(
             None
         };
         (sweep, barycenter)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::org::eclipse::elk::alg::layered::graph::{LEdge, LNode, LPort, Layer};
+    use org_eclipse_elk_core::org::eclipse::elk::core::options::port_side::PortSide;
+
+    #[test]
+    fn replacing_a_component_snapshot_uses_its_node_indices() {
+        crate::org::eclipse::elk::alg::layered::plain_java_initialization::initialize_plain_java_layout();
+        let graph = LGraph::new();
+        let layers: Vec<_> = (0..2)
+            .map(|_| {
+                let layer = Layer::new(&graph);
+                graph.lock().layers_mut().push(layer.clone());
+                (0..2)
+                    .map(|_| {
+                        let node = LNode::new(&graph);
+                        LNode::set_layer(&node, Some(layer.clone()));
+                        node
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let add_port = |node: &LNodeRef, side| {
+            let port = LPort::new();
+            port.lock().set_side(side);
+            LPort::set_node(&port, Some(node.clone()));
+            port
+        };
+        for i in 0..2 {
+            let edge = LEdge::new();
+            LEdge::set_source(&edge, Some(add_port(&layers[0][i], PortSide::East)));
+            LEdge::set_target(&edge, Some(add_port(&layers[1][1 - i], PortSide::West)));
+        }
+        let make_holder = || {
+            GraphInfoHolder::new_with_graph(
+                graph.clone(),
+                &mut graph.lock(),
+                CrossMinType::Barycenter,
+                &mut Random::new(0),
+            )
+        };
+        let mut counter_holder = make_holder();
+        let mut minimizer_holder = make_holder();
+        assert!(counter_holder.indexed_order.is_some());
+        assert!(minimizer_holder.indexed_order.is_some());
+
+        // Same node references and graph IDs, but the first layer has different
+        // flat snapshot indices.
+        let mut different_order = layers.clone();
+        different_order[0].reverse();
+        let mut snapshot = CrossMinSnapshot::build(
+            &different_order,
+            counter_holder.snapshot().n_ports() as usize,
+        );
+        snapshot.enable_deferred_port_sync();
+        let snapshot = Arc::new(snapshot);
+
+        counter_holder.cross_counter().set_snapshot(snapshot.clone());
+        assert_eq!(counter_holder.count_current_crossings(), 1);
+
+        minimizer_holder
+            .cross_minimizer()
+            .as_any_mut()
+            .downcast_mut::<BarycenterHeuristic>()
+            .unwrap()
+            .set_snapshot(snapshot);
+        minimizer_holder.minimize_crossings_on_layer(1, true, true);
+        assert!(Arc::ptr_eq(
+            &minimizer_holder.current_node_order()[1][0],
+            &layers[1][1],
+        ));
+    }
+
+    #[test]
+    fn duplicate_nodes_use_reference_order() {
+        crate::org::eclipse::elk::alg::layered::plain_java_initialization::initialize_plain_java_layout();
+        let graph = LGraph::new();
+        let layer = Layer::new(&graph);
+        graph.lock().layers_mut().push(layer.clone());
+        let node = LNode::new(&graph);
+        LNode::set_layer(&node, Some(layer.clone()));
+        layer.lock().nodes_mut().push(node);
+
+        let holder = GraphInfoHolder::new_with_graph(
+            graph.clone(),
+            &mut graph.lock(),
+            CrossMinType::Barycenter,
+            &mut Random::new(0),
+        );
+        assert!(holder.snapshot().deferred_port_sync());
+        assert!(holder.indexed_order.is_none());
+    }
+
+    #[test]
+    fn indexed_sweeps_match_reference_order_in_both_directions() {
+        crate::org::eclipse::elk::alg::layered::plain_java_initialization::initialize_plain_java_layout();
+        let graph = LGraph::new();
+        let layers: Vec<_> = (0..3)
+            .map(|_| {
+                let layer = Layer::new(&graph);
+                graph.lock().layers_mut().push(layer.clone());
+                (0..4)
+                    .map(|_| {
+                        let node = LNode::new(&graph);
+                        LNode::set_layer(&node, Some(layer.clone()));
+                        node
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let add_port = |node: &LNodeRef, side| {
+            let port = LPort::new();
+            port.lock().set_side(side);
+            LPort::set_node(&port, Some(node.clone()));
+            port
+        };
+        for pair in layers.windows(2) {
+            for (i, source) in pair[0].iter().enumerate() {
+                for j in [3 - i, (i + 1) % 4] {
+                    let edge = LEdge::new();
+                    LEdge::set_source(&edge, Some(add_port(source, PortSide::East)));
+                    LEdge::set_target(&edge, Some(add_port(&pair[1][j], PortSide::West)));
+                }
+            }
+        }
+        // Consecutive seeds in Java's generator can choose the same distributor;
+        // these seeds choose both node-relative and layer-total ranking.
+        for seed in [0, 4096] {
+            let make_holder = || GraphInfoHolder::new_with_graph(
+                graph.clone(), &mut graph.lock(), CrossMinType::Barycenter, &mut Random::new(seed),
+            );
+            let mut indexed = make_holder();
+            let mut references = make_holder();
+            assert!(indexed.indexed_order.is_some());
+            references.current_node_order_mut();
+            assert!(references.indexed_order.is_none());
+
+            for forward in [true, false, true] {
+                let indices = if forward { [0, 1, 2] } else { [2, 1, 0] };
+                for holder in [&mut indexed, &mut references] {
+                    holder.set_first_layer_order(forward);
+                    holder.distribute_ports_while_sweeping(indices[0], forward);
+                    for &layer in &indices[1..] {
+                        holder.minimize_crossings_on_layer(layer, forward, true);
+                        holder.distribute_ports_while_sweeping(layer, forward);
+                    }
+                    holder.update_currently_best_from_current();
+                }
+                assert_eq!(indexed.count_current_crossings(), references.count_current_crossings());
+                let expected = references.currently_best_node_and_port_order().unwrap().node_indices();
+                assert_eq!(indexed.indexed_order.as_ref().unwrap(), expected);
+                assert_eq!(indexed.currently_best_node_and_port_order().unwrap().node_indices(), expected);
+                let mut ports = Vec::new();
+                let mut expected_ports = Vec::new();
+                indexed.snapshot().copy_all_live_ports(&mut ports);
+                references.snapshot().copy_all_live_ports(&mut expected_ports);
+                assert_eq!(ports, expected_ports);
+            }
+        }
     }
 }

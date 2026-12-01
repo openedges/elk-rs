@@ -525,6 +525,26 @@ impl CrossMinSnapshot {
         self.node_map.get(&ptr).copied().unwrap_or(0)
     }
 
+    pub(crate) fn has_unique_nodes(&self) -> bool {
+        self.node_map.len() == self.n_nodes as usize
+    }
+
+    /// Resolve a caller-supplied reference order only when no live index order
+    /// accompanies it (e.g. greedy switching or hierarchical sweeps).
+    pub(crate) fn layer_indices<'a>(
+        &self,
+        nodes: &[LNodeRef],
+        indexed: Option<&'a [u32]>,
+        scratch: &'a mut Vec<u32>,
+    ) -> &'a [u32] {
+        if let Some(indexed) = indexed {
+            return indexed;
+        }
+        scratch.clear();
+        scratch.extend(nodes.iter().map(|n| self.node_flat_index(n)));
+        scratch
+    }
+
     /// Check if two nodes are in the same layer, without locking.
     #[inline]
     pub fn same_layer(&self, a: &LNodeRef, b: &LNodeRef) -> bool {

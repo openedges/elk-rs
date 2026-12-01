@@ -78,6 +78,24 @@ impl SweepCopy {
         }
     }
 
+    pub(crate) fn save_indexed(
+        slot: &mut Option<Self>,
+        order: &[Vec<u32>],
+        snapshot: &CrossMinSnapshot,
+    ) {
+        let saved = slot.get_or_insert_with(|| Self {
+            node_order: Vec::new(),
+            port_orders: Vec::new(),
+            flat_live_ports: Vec::new(),
+        });
+        saved.node_order.resize_with(order.len(), Vec::new);
+        for (out, layer) in saved.node_order.iter_mut().zip(order) {
+            out.clone_from(layer);
+        }
+        saved.port_orders.clear();
+        snapshot.copy_all_live_ports(&mut saved.flat_live_ports);
+    }
+
     /// Reuse existing allocations to copy from a new node order.
     pub fn copy_from(&mut self, node_order_in: &[Vec<LNodeRef>], snapshot: &CrossMinSnapshot) {
         let target_len = node_order_in.len();

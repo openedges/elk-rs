@@ -29,7 +29,6 @@ pub struct BarycenterHeuristic {
     /// Reusable scratch buffers for minimize_crossings_layer sort.
     barys_buf: Vec<Option<f64>>,
     indices_buf: Vec<usize>,
-    sorted_buf: Vec<LNodeRef>,
 }
 
 impl BarycenterHeuristic {
@@ -47,7 +46,6 @@ impl BarycenterHeuristic {
             flat_to_node_buf: FxHashMap::default(),
             barys_buf: Vec::new(),
             indices_buf: Vec::new(),
-            sorted_buf: Vec::new(),
         }
     }
 
@@ -117,8 +115,17 @@ impl BarycenterHeuristic {
         }
     }
 
-    pub(crate) fn randomize_barycenters(&mut self, nodes: &[LNodeRef], random: &mut Random) {
-        for node in nodes {
+    fn state_location(&self, node: &LNodeRef, indices: Option<&[u32]>, pos: usize) -> (usize, usize) {
+        if let (Some(ids), Some(snapshot)) = (indices, &self.snapshot) {
+            let flat = ids[pos];
+            (snapshot.node_layer_of(flat) as usize, snapshot.node_graph_id_of(flat) as usize)
+        } else {
+            (self.layer_index_of(node), self.node_id_of(node))
+        }
+    }
+
+    pub(crate) fn randomize_barycenters(&mut self, nodes: &[LNodeRef], indices: Option<&[u32]>, random: &mut Random) {
+        for (pos, node) in nodes.iter().enumerate() {
             let raw = random.next_double();
             let value = if random_trace::is_enabled() {
                 let node_label = {
@@ -132,8 +139,7 @@ impl BarycenterHeuristic {
             } else {
                 raw
             };
-            let li = self.layer_index_of(node);
-            let ni = self.node_id_of(node);
+            let (li, ni) = self.state_location(node, indices, pos);
             if let Some(state) = self.bary_state_mut(li, ni) {
                 state.barycenter = Some(value);
                 state.summed_weight = value;
@@ -142,20 +148,18 @@ impl BarycenterHeuristic {
         }
     }
 
-    pub(crate) fn fill_in_unknown_barycenters(&mut self, nodes: &[LNodeRef], pre_ordered: bool, random: &mut Random) {
+    pub(crate) fn fill_in_unknown_barycenters(&mut self, nodes: &[LNodeRef], indices: Option<&[u32]>, pre_ordered: bool, random: &mut Random) {
         if pre_ordered {
             let mut last_value = -1.0;
             for index in 0..nodes.len() {
                 let node = &nodes[index];
-                let li = self.layer_index_of(node);
-                let ni = self.node_id_of(node);
+                let (li, ni) = self.state_location(node, indices, index);
                 let mut value = self.bary_state(li, ni).and_then(|s| s.barycenter);
 
                 if value.is_none() {
                     let mut next_value = last_value + 1.0;
-                    for next_node in nodes.iter().skip(index + 1) {
-                        let nli = self.layer_index_of(next_node);
-                        let nni = self.node_id_of(next_node);
+                    for (pos, next_node) in nodes.iter().enumerate().skip(index + 1) {
+                        let (nli, nni) = self.state_location(next_node, indices, pos);
                         if let Some(next_bary) = self.bary_state(nli, nni).and_then(|s| s.barycenter) {
                             next_value = next_bary;
                             break;
@@ -176,9 +180,8 @@ impl BarycenterHeuristic {
             }
         } else {
             let mut max_bary = 0.0;
-            for node in nodes {
-                let li = self.layer_index_of(node);
-                let ni = self.node_id_of(node);
+            for (pos, node) in nodes.iter().enumerate() {
+                let (li, ni) = self.state_location(node, indices, pos);
                 if let Some(bary) = self.bary_state(li, ni).and_then(|s| s.barycenter) {
                     if bary > max_bary {
                         max_bary = bary;
@@ -187,9 +190,8 @@ impl BarycenterHeuristic {
             }
 
             max_bary += 2.0;
-            for node in nodes {
-                let li = self.layer_index_of(node);
-                let ni = self.node_id_of(node);
+            for (pos, node) in nodes.iter().enumerate() {
+                let (li, ni) = self.state_location(node, indices, pos);
                 let bary = self.bary_state(li, ni).and_then(|s| s.barycenter);
                 if bary.is_none() {
                     let raw_f = random.next_float();
@@ -216,7 +218,7 @@ impl BarycenterHeuristic {
         }
     }
 
-    pub(crate) fn calculate_barycenters(&mut self, nodes: &[LNodeRef], forward: bool, random: &mut Random) {
+    pub(crate) fn calculate_barycenters(&mut self, nodes: &[LNodeRef], indices: Option<&[u32]>, forward: bool, random: &mut Random) {
         // Clone Arc once — allows simultaneous &snapshot and &mut self access
         let snap = self.snapshot.clone();
 
@@ -226,8 +228,8 @@ impl BarycenterHeuristic {
             if need_flat_map {
                 flat_to_node.clear();
             }
-            for node in nodes {
-                let flat = snap.node_flat_index(node);
+            for (pos, node) in nodes.iter().enumerate() {
+                let flat = indices.map_or_else(|| snap.node_flat_index(node), |ids| ids[pos]);
                 let li = snap.node_layer_of(flat) as usize;
                 let ni = snap.node_graph_id_of(flat) as usize;
                 if need_flat_map {
@@ -240,8 +242,8 @@ impl BarycenterHeuristic {
 
             // Move port_ranks out temporarily to avoid clone (zero alloc)
             let port_ranks = std::mem::take(&mut self.port_ranks);
-            for node in nodes {
-                let flat = snap.node_flat_index(node);
+            for (pos, node) in nodes.iter().enumerate() {
+                let flat = indices.map_or_else(|| snap.node_flat_index(node), |ids| ids[pos]);
                 self.calculate_barycenter_snap(snap, flat, forward, &port_ranks, random, &flat_to_node);
             }
             self.port_ranks = port_ranks;
@@ -577,6 +579,7 @@ impl BarycenterHeuristic {
     fn minimize_crossings_layer(
         &mut self,
         layer: &mut Vec<LNodeRef>,
+        mut indexed: Option<&mut [u32]>,
         pre_ordered: bool,
         randomize: bool,
         forward: bool,
@@ -586,10 +589,10 @@ impl BarycenterHeuristic {
         let trace_pr = ElkTrace::global().port_ranks && self.sweep_iteration == 0;
         let start = if trace { Some(Instant::now()) } else { None };
         if randomize {
-            self.randomize_barycenters(layer, random);
+            self.randomize_barycenters(layer, indexed.as_deref(), random);
         } else {
-            self.calculate_barycenters(layer, forward, random);
-            self.fill_in_unknown_barycenters(layer, pre_ordered, random);
+            self.calculate_barycenters(layer, indexed.as_deref(), forward, random);
+            self.fill_in_unknown_barycenters(layer, indexed.as_deref(), pre_ordered, random);
         }
         if let Some(start) = start {
             eprintln!(
@@ -670,7 +673,10 @@ impl BarycenterHeuristic {
             // Pre-extract barycenters into reusable parallel Vecs (no per-call allocations)
             let mut barys = std::mem::take(&mut self.barys_buf);
             barys.clear();
-            barys.extend(layer.iter().map(|node| self.get_barycenter(node)));
+            barys.extend(layer.iter().enumerate().map(|(pos, node)| {
+                let (li, ni) = self.state_location(node, indexed.as_deref(), pos);
+                self.bary_state(li, ni).and_then(|state| state.barycenter)
+            }));
             let mut indices = std::mem::take(&mut self.indices_buf);
             indices.clear();
             indices.extend(0..layer.len());
@@ -680,14 +686,23 @@ impl BarycenterHeuristic {
                 (None, Some(_)) => Ordering::Greater,
                 _ => Ordering::Equal,
             });
-            let mut sorted = std::mem::take(&mut self.sorted_buf);
-            sorted.clear();
-            sorted.extend(indices.iter().map(|&i| layer[i].clone()));
-            layer.clone_from_slice(&sorted);
-            sorted.clear();
+            // Each entry maps a destination to its old position. Move the node
+            // handles around each permutation cycle without cloning them.
+            for start in 0..indices.len() {
+                let mut position = start;
+                while indices[position] != start {
+                    let source = indices[position];
+                    if let Some(ids) = indexed.as_deref_mut() {
+                        ids.swap(position, source);
+                    }
+                    layer.swap(position, source);
+                    indices[position] = position;
+                    position = source;
+                }
+                indices[position] = position;
+            }
             self.barys_buf = barys;
             self.indices_buf = indices;
-            self.sorted_buf = sorted;
             self.constraint_resolver.process_constraints(layer);
             if let Some(sort_start) = sort_start {
                 eprintln!(
@@ -776,25 +791,22 @@ impl BarycenterHeuristic {
     }
 }
 
-impl ICrossingMinimizationHeuristic for BarycenterHeuristic {
-    fn always_improves(&self) -> bool {
-        false
-    }
-
-    fn set_first_layer_order(&mut self, order: &mut [Vec<LNodeRef>], forward_sweep: bool, random: &mut Random) -> bool {
+impl BarycenterHeuristic {
+    pub(crate) fn first_in_order(&mut self, order: &mut [Vec<LNodeRef>], indexed: Option<&mut [Vec<u32>]>, forward_sweep: bool, random: &mut Random) -> bool {
         let start_index = if forward_sweep {
             0
         } else {
             order.len().saturating_sub(1)
         };
         // Modify in-place — no clone needed (order is a separate parameter from self)
-        self.minimize_crossings_layer(&mut order[start_index], false, true, forward_sweep, random);
+        self.minimize_crossings_layer(&mut order[start_index], indexed.map(|ids| ids[start_index].as_mut_slice()), false, true, forward_sweep, random);
         false
     }
 
-    fn minimize_crossings(
+    pub(crate) fn minimize_in_order(
         &mut self,
         order: &mut [Vec<LNodeRef>],
+        indexed: Option<&mut [Vec<u32>]>,
         free_layer_index: usize,
         forward_sweep: bool,
         is_first_sweep: bool,
@@ -812,7 +824,11 @@ impl ICrossingMinimizationHeuristic for BarycenterHeuristic {
                 PortType::Input
             };
             if let Some(layer) = order.get(fixed_layer_index) {
-                self.port_distributor.calculate_port_ranks(layer, port_type);
+                if let Some(ids) = indexed.as_deref() {
+                    self.port_distributor.calculate_port_ranks_indexed(layer, &ids[fixed_layer_index], port_type);
+                } else {
+                    self.port_distributor.calculate_port_ranks(layer, port_type);
+                }
                 self.port_ranks = self.port_distributor.port_ranks();
             }
         }
@@ -825,8 +841,30 @@ impl ICrossingMinimizationHeuristic for BarycenterHeuristic {
                 .unwrap_or(false);
 
         // Modify in-place — no clone needed (order is a separate parameter from self)
-        self.minimize_crossings_layer(&mut order[free_layer_index], pre_ordered, false, forward_sweep, random);
+        self.minimize_crossings_layer(&mut order[free_layer_index], indexed.map(|ids| ids[free_layer_index].as_mut_slice()), pre_ordered, false, forward_sweep, random);
         false
+    }
+
+}
+
+impl ICrossingMinimizationHeuristic for BarycenterHeuristic {
+    fn always_improves(&self) -> bool {
+        false
+    }
+
+    fn set_first_layer_order(&mut self, order: &mut [Vec<LNodeRef>], forward_sweep: bool, random: &mut Random) -> bool {
+        self.first_in_order(order, None, forward_sweep, random)
+    }
+
+    fn minimize_crossings(
+        &mut self,
+        order: &mut [Vec<LNodeRef>],
+        free_layer_index: usize,
+        forward_sweep: bool,
+        is_first_sweep: bool,
+        random: &mut Random,
+    ) -> bool {
+        self.minimize_in_order(order, None, free_layer_index, forward_sweep, is_first_sweep, random)
     }
 
     fn is_deterministic(&self) -> bool {

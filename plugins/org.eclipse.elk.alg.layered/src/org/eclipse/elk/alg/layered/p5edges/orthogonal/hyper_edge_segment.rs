@@ -34,7 +34,11 @@ pub struct HyperEdgeSegment {
 
 impl HyperEdgeSegment {
     pub fn new(direction: RoutingDirection) -> HyperEdgeSegmentRef {
-        Rc::new(RefCell::new(HyperEdgeSegment {
+        Rc::new(RefCell::new(Self::new_owned(direction)))
+    }
+
+    pub(super) fn new_owned(direction: RoutingDirection) -> Self {
+        Self {
             routing_direction: direction,
             ports: Vec::new(),
             mark: 0,
@@ -51,7 +55,7 @@ impl HyperEdgeSegment {
             critical_in_dep_weight: 0,
             split_partner: None,
             split_by: None,
-        }))
+        }
     }
 
     pub fn add_port_positions(
@@ -62,19 +66,7 @@ impl HyperEdgeSegment {
     ) {
         hyper_edge_segment_map.insert(port_key(port), segment_ref.clone());
         let mut segment = segment_ref.borrow_mut();
-        segment.ports.push(port.clone());
-
-        let port_pos = segment.get_port_position_on_hyper_node_arena(port, sync);
-        let port_side = sync.port_id(port)
-            .map(|pid| sync.arena().port_side(pid))
-            .unwrap_or_else(|| port.lock().side());
-        if port_side == segment.source_port_side()
-        {
-            insert_sorted(&mut segment.incoming_connection_coordinates, port_pos);
-        } else {
-            insert_sorted(&mut segment.outgoing_connection_coordinates, port_pos);
-        }
-        segment.recompute_extent();
+        segment.add_port_position(port, sync);
         drop(segment);
 
         let connected_ports = port
@@ -89,6 +81,21 @@ impl HyperEdgeSegment {
                 );
             }
         }
+    }
+
+    pub(super) fn add_port_position(&mut self, port: &LPortRef, sync: &ArenaSync) {
+        self.ports.push(port.clone());
+
+        let port_pos = self.get_port_position_on_hyper_node_arena(port, sync);
+        let port_side = sync.port_id(port)
+            .map(|pid| sync.arena().port_side(pid))
+            .unwrap_or_else(|| port.lock().side());
+        if port_side == self.source_port_side() {
+            insert_sorted(&mut self.incoming_connection_coordinates, port_pos);
+        } else {
+            insert_sorted(&mut self.outgoing_connection_coordinates, port_pos);
+        }
+        self.recompute_extent();
     }
 
     fn get_port_position_on_hyper_node_arena(&self, port: &LPortRef, sync: &ArenaSync) -> f64 {

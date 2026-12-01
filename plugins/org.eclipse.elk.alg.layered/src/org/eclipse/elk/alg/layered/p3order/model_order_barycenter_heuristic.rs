@@ -320,8 +320,8 @@ impl ICrossingMinimizationHeuristic for ModelOrderBarycenterHeuristic {
                 .unwrap_or(false);
 
         let mut nodes = order[free_layer_index].clone();
-        self.base.calculate_barycenters(&nodes, forward_sweep, random);
-        self.base.fill_in_unknown_barycenters(&nodes, pre_ordered, random);
+        self.base.calculate_barycenters(&nodes, None, forward_sweep, random);
+        self.base.fill_in_unknown_barycenters(&nodes, None, pre_ordered, random);
 
         if nodes.len() > 1 {
             if self.force_model_order {

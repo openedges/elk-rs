@@ -88,15 +88,13 @@ impl ForsterConstraintResolver {
         self.constraint_group_arena.get_mut(group_id)
     }
 
+    pub(crate) fn can_reorder(&self) -> bool {
+        !self.layout_units.is_empty()
+            || self.snapshot.as_ref().is_none_or(|s| s.has_any_in_layer_constraints())
+    }
+
     pub fn process_constraints(&mut self, nodes: &mut Vec<LNodeRef>) {
-        // Fast-path: when graph has neither layout units nor in-layer successor constraints,
-        // no constraint edges can exist, so node order and barycenters are invariant.
-        if self.layout_units.is_empty()
-            && self
-                .snapshot
-                .as_ref()
-                .is_some_and(|s| !s.has_any_in_layer_constraints())
-        {
+        if !self.can_reorder() {
             return;
         }
         if self.constraints_between_non_dummies {

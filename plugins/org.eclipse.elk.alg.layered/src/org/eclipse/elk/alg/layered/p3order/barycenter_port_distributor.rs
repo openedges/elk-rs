@@ -10,6 +10,14 @@ use crate::org::eclipse::elk::alg::layered::p3order::node_relative_port_distribu
 
 pub trait BarycenterPortDistributor: IInitializable + Send {
     fn calculate_port_ranks(&mut self, layer: &[LNodeRef], port_type: PortType);
+    fn calculate_port_ranks_indexed(
+        &mut self,
+        layer: &[LNodeRef],
+        _indices: &[u32],
+        port_type: PortType,
+    ) {
+        self.calculate_port_ranks(layer, port_type);
+    }
     fn port_ranks(&self) -> Vec<f64>;
     fn set_snapshot(&mut self, _snapshot: Arc<CrossMinSnapshot>) {}
     fn set_arena_sync(&mut self, _sync: Arc<ArenaSync>) {}

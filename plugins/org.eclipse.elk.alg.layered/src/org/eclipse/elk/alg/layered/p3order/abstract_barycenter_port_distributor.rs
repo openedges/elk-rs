@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::sync::atomic::Ordering as AtomicOrdering;
+use std::sync::atomic::{AtomicU32, Ordering as AtomicOrdering};
 use std::sync::Arc;
 
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_constraints::PortConstraints;
@@ -1945,88 +1945,28 @@ impl AbstractBarycenterPortDistributor {
                 return;
             }
             if len <= 16 {
-                #[inline(always)]
-                fn encode_bary_key(bary: f64) -> u64 {
-                    if bary == 0.0 {
-                        0
-                    } else if bary < 0.0 {
-                        !bary.to_bits()
-                    } else {
-                        bary.to_bits() | (1u64 << 63)
-                    }
-                }
-                let mut stack_buf = [0u32; 16];
-                let mut sides = [0u8; 16];
-                let mut keys = [0u64; 16];
-                let mut any_nan = false;
-                for idx in 0..len {
-                    let pid = slots[idx].load(AtomicOrdering::Relaxed);
-                    stack_buf[idx] = pid;
-                    sides[idx] = snap.port_side_of(pid) as u8;
-                    let bary = port_barycenter[pid as usize];
-                    if bary.is_nan() {
-                        any_nan = true;
-                        break;
-                    }
-                    keys[idx] = encode_bary_key(bary);
-                }
-                if !any_nan {
-                    let mut sorted = true;
-                    for i in 1..len {
-                        let s_prev = sides[i - 1];
-                        let s_cur = sides[i];
-                        if s_prev > s_cur || (s_prev == s_cur && keys[i - 1] > keys[i]) {
-                            sorted = false;
-                            break;
-                        }
-                    }
-                    if !sorted {
-                        // Inline stable insertion sort on pure register (u8, u64) keys:
-                        // zero snap.port_side_of / port_barycenter lookups or float branches.
-                        for i in 1..len {
-                            let pid = stack_buf[i];
-                            let s = sides[i];
-                            let k = keys[i];
-                            let mut j = i;
-                            while j > 0
-                                && (sides[j - 1] > s || (sides[j - 1] == s && keys[j - 1] > k))
-                            {
-                                stack_buf[j] = stack_buf[j - 1];
-                                sides[j] = sides[j - 1];
-                                keys[j] = keys[j - 1];
-                                j -= 1;
-                            }
-                            stack_buf[j] = pid;
-                            sides[j] = s;
-                            keys[j] = k;
-                        }
-                        snap.write_live_node_ports(flat, &stack_buf[..len]);
-                    }
-                    return;
-                }
-                // Rare NaN fallback: exact cmp_ports
-                for (dst, slot) in stack_buf[..len].iter_mut().zip(slots.iter()) {
-                    *dst = slot.load(AtomicOrdering::Relaxed);
-                }
-                let slice = &mut stack_buf[..len];
-                let mut sorted = true;
-                for i in 1..len {
-                    if cmp_ports(slice[i - 1], slice[i]) == Ordering::Greater {
-                        sorted = false;
-                        break;
-                    }
-                }
-                if !sorted {
-                    for i in 1..len {
-                        let key = slice[i];
-                        let mut j = i;
-                        while j > 0 && cmp_ports(slice[j - 1], key) == Ordering::Greater {
-                            slice[j] = slice[j - 1];
-                            j -= 1;
-                        }
-                        slice[j] = key;
-                    }
-                    snap.write_live_node_ports(flat, slice);
+                // Callers can change live ordering after the snapshot has
+                // recorded the side ranges.
+                let east = snap.live_node_east_ports(flat);
+                let west = snap.live_node_west_ports(flat);
+                let matches_side = |slots: &[AtomicU32], side| {
+                    slots
+                        .iter()
+                        .all(|slot| snap.port_side_of(slot.load(AtomicOrdering::Relaxed)) == side)
+                };
+                if east.len() + west.len() == len
+                    && matches_side(east, PortSide::East)
+                    && matches_side(west, PortSide::West)
+                {
+                    let greater = |left: u32, right: u32| {
+                        let a = port_barycenter[left as usize];
+                        let b = port_barycenter[right as usize];
+                        a != 0.0 && (b == 0.0 || a > b)
+                    };
+                    sort_live_ports(east, greater);
+                    sort_live_ports(west, greater);
+                } else {
+                    sort_live_ports(slots, |a, b| cmp_ports(a, b) == Ordering::Greater);
                 }
                 return;
             }
@@ -2107,6 +2047,18 @@ impl ISweepPortDistributor for AbstractBarycenterPortDistributor {
         current_index: usize,
         is_forward_sweep: bool,
     ) -> bool {
+        self.distribute_in_order(node_order, None, current_index, is_forward_sweep)
+    }
+}
+
+impl AbstractBarycenterPortDistributor {
+    pub(crate) fn distribute_in_order(
+        &mut self,
+        node_order: &[Vec<LNodeRef>],
+        indexed: Option<&[Vec<u32>]>,
+        current_index: usize,
+        is_forward_sweep: bool,
+    ) -> bool {
         let timing = ElkTrace::global().crossmin_timing;
         let trace_ranks = ElkTrace::global().port_ranks;
         if !timing && !trace_ranks && self.snapshot.is_some() {
@@ -2118,11 +2070,8 @@ impl ISweepPortDistributor for AbstractBarycenterPortDistributor {
             }
 
             let free_layer = &node_order[current_index];
-            let mut free_flat = std::mem::take(&mut self.free_flat_buf);
-            free_flat.clear();
-            for node in free_layer {
-                free_flat.push(snap.node_flat_index(node));
-            }
+            let mut free_buf = std::mem::take(&mut self.free_flat_buf);
+            let free_flat = snap.layer_indices(free_layer, indexed.map(|o| o[current_index].as_slice()), &mut free_buf);
             // Update node_positions[current_index] from flat IDs (0 extra hash lookups).
             if current_index >= self.node_positions.len() {
                 self.node_positions.resize_with(current_index + 1, Vec::new);
@@ -2153,17 +2102,14 @@ impl ISweepPortDistributor for AbstractBarycenterPortDistributor {
                     current_index + 1
                 };
                 let fixed_layer = &node_order[fixed_layer_index];
-                let mut fixed_flat = std::mem::take(&mut self.fixed_flat_buf);
-                fixed_flat.clear();
-                for node in fixed_layer {
-                    fixed_flat.push(snap.node_flat_index(node));
-                }
+                let mut fixed_buf = std::mem::take(&mut self.fixed_flat_buf);
+                let fixed_flat = snap.layer_indices(fixed_layer, indexed.map(|o| o[fixed_layer_index].as_slice()), &mut fixed_buf);
 
                 let fixed_port_type = self.port_type_for(is_forward_sweep);
                 self.calculate_port_ranks_flat_layer(
                     &snap,
                     fixed_layer,
-                    &fixed_flat,
+                    fixed_flat,
                     fixed_port_type,
                 );
 
@@ -2182,7 +2128,7 @@ impl ISweepPortDistributor for AbstractBarycenterPortDistributor {
                 self.calculate_port_ranks_flat_layer(
                     &snap,
                     free_layer,
-                    &free_flat,
+                    free_flat,
                     free_port_type,
                 );
 
@@ -2200,7 +2146,7 @@ impl ISweepPortDistributor for AbstractBarycenterPortDistributor {
                         );
                     }
                 }
-                self.fixed_flat_buf = fixed_flat;
+                self.fixed_flat_buf = fixed_buf;
             } else {
                 for (node, &flat) in free_layer.iter().zip(free_flat.iter()) {
                     self.distribute_ports_flat(
@@ -2214,7 +2160,7 @@ impl ISweepPortDistributor for AbstractBarycenterPortDistributor {
                 }
             }
 
-            self.free_flat_buf = free_flat;
+            self.free_flat_buf = free_buf;
             self.snapshot = Some(snap);
             return false;
         }
@@ -2339,6 +2285,12 @@ impl ISweepPortDistributor for AbstractBarycenterPortDistributor {
 }
 
 impl AbstractBarycenterPortDistributor {
+    pub(crate) fn calculate_indexed_ranks(&mut self, layer: &[LNodeRef], indices: &[u32], port_type: PortType) {
+        let snapshot = self.snapshot.take().expect("indexed sweep requires a snapshot");
+        self.calculate_port_ranks_flat_layer(&snapshot, layer, indices, port_type);
+        self.snapshot = Some(snapshot);
+    }
+
     pub fn calculate_port_ranks(&mut self, layer: &[LNodeRef], port_type: PortType) {
         let mut consumed_rank = 0.0;
         for node in layer {
@@ -2421,6 +2373,24 @@ impl IInitializable for AbstractBarycenterPortDistributor {
     fn init_after_traversal(&mut self) {
         self.port_ranks = vec![0.0; self.n_ports];
         self.port_barycenter = vec![0.0; self.n_ports];
+    }
+}
+
+fn sort_live_ports(slots: &[AtomicU32], greater: impl Fn(u32, u32) -> bool) {
+    for i in 1..slots.len() {
+        let port = slots[i].load(AtomicOrdering::Relaxed);
+        let mut pos = i;
+        while pos > 0 {
+            let prev = slots[pos - 1].load(AtomicOrdering::Relaxed);
+            if !greater(prev, port) {
+                break;
+            }
+            slots[pos].store(prev, AtomicOrdering::Relaxed);
+            pos -= 1;
+        }
+        if pos != i {
+            slots[pos].store(port, AtomicOrdering::Relaxed);
+        }
     }
 }
 
@@ -2523,6 +2493,32 @@ mod tests {
         let edge = LEdge::new();
         LEdge::set_source(&edge, Some(source.clone()));
         LEdge::set_target(&edge, Some(target.clone()));
+    }
+
+    #[test]
+    fn sort_live_ports_restores_side_order_after_public_write() {
+        crate::org::eclipse::elk::alg::layered::plain_java_initialization::initialize_plain_java_layout();
+        let graph = LGraph::new();
+        let layer = Layer::new(&graph);
+        let node = add_node(&graph, &layer);
+        for (id, side) in [PortSide::East, PortSide::East, PortSide::West, PortSide::West]
+            .into_iter()
+            .enumerate()
+        {
+            set_port_id(&add_port(&node, side), id);
+        }
+
+        let mut snapshot = CrossMinSnapshot::build(&[vec![node.clone()]], 4);
+        snapshot.enable_deferred_port_sync();
+        snapshot.write_live_node_ports(0, &[3, 1, 2, 0]);
+        let mut distributor =
+            AbstractBarycenterPortDistributor::new(1, PortRankStrategy::NodeRelative);
+        distributor.port_barycenter = vec![1.0, 1.0, 2.0, -0.0];
+        distributor.sort_ports_flat(&snapshot, &node, 0);
+
+        let mut actual = Vec::new();
+        snapshot.read_live_node_ports(0, &mut actual);
+        assert_eq!(actual, [1, 0, 3, 2]);
     }
 
     #[test]

@@ -3,7 +3,7 @@ use rustc_hash::FxHashSet;
 use org_eclipse_elk_core::org::eclipse::elk::core::math::kvector::KVector;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_side::PortSide;
 
-use crate::org::eclipse::elk::alg::layered::graph::{ArenaSync, LEdge, LPortRef};
+use crate::org::eclipse::elk::alg::layered::graph::{ArenaSync, LEdge, LEdgeRef, LPortRef};
 use crate::org::eclipse::elk::alg::layered::options::LayeredOptions;
 use crate::org::eclipse::elk::alg::layered::p5edges::orthogonal::hyper_edge_segment::HyperEdgeSegment;
 use crate::org::eclipse::elk::alg::layered::p5edges::orthogonal::orthogonal_routing_generator::OrthogonalRoutingGenerator;
@@ -65,6 +65,51 @@ impl BaseRoutingDirectionStrategy {
 
     pub fn clear_created_junction_points(&mut self) {
         self.created_junction_points.clear();
+    }
+}
+
+/// Read anchors and outgoing edge IDs directly from the routing arena. Edges
+/// are visited in adjacency order so that shared junctions keep their owner.
+pub(super) fn visit_segment_edges(
+    segment: &HyperEdgeSegment,
+    sync: &ArenaSync,
+    coordinate: impl Fn(KVector) -> f64,
+    mut visit: impl FnMut(&LEdgeRef, f64, f64),
+) {
+    let arena = sync.arena();
+    for port in segment.ports() {
+        if let Some(pid) = sync.port_id(port) {
+            let source = coordinate(arena.port_absolute_anchor(pid));
+            for &eid in arena.port_outgoing_edges(pid) {
+                let target = arena.edge_target(eid);
+                if arena.edge_source(eid) != target {
+                    visit(sync.edge_ref(eid), source, coordinate(arena.port_absolute_anchor(target)));
+                }
+            }
+        } else {
+            // Cross-graph ports can lie outside this arena. Release the port
+            // lock before following an edge which may point back to it.
+            let (source, edges) = {
+                let port = port.lock();
+                (port.absolute_anchor().map(&coordinate).unwrap_or(0.0), port.outgoing_edges().clone())
+            };
+            for edge in edges {
+                let target = if let Some(eid) = sync.edge_id(&edge) {
+                    let target = arena.edge_target(eid);
+                    if arena.edge_source(eid) == target {
+                        continue;
+                    }
+                    coordinate(arena.port_absolute_anchor(target))
+                } else {
+                    let edge = edge.lock();
+                    if edge.is_self_loop() {
+                        continue;
+                    }
+                    edge.target().and_then(|p| p.lock().absolute_anchor()).map(&coordinate).unwrap_or(0.0)
+                };
+                visit(&edge, source, target);
+            }
+        }
     }
 }
 

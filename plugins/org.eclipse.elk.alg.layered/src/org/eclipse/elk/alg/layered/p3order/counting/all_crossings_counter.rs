@@ -53,6 +53,10 @@ impl AllCrossingsCounter {
     }
 
     pub fn count_all_crossings(&mut self, current_order: &[Vec<LNodeRef>]) -> i32 {
+        self.count_in_order(current_order, None)
+    }
+
+    pub(crate) fn count_in_order(&mut self, current_order: &[Vec<LNodeRef>], indexed: Option<&[Vec<u32>]>) -> i32 {
         if current_order.is_empty() {
             return 0;
         }
@@ -89,19 +93,16 @@ impl AllCrossingsCounter {
                 if snap.deferred_port_sync() {
                     let mut left_flats = std::mem::take(&mut self.scratch_left_flats);
                     let mut right_flats = std::mem::take(&mut self.scratch_right_flats);
-                    left_flats.clear();
-                    for node in &current_order[0] {
-                        left_flats.push(snap.node_flat_index(node));
+                    if indexed.is_none() {
+                        snap.layer_indices(&current_order[0], None, &mut left_flats);
                     }
                     let num_layers = current_order.len();
                     for layer_index in 0..num_layers {
                         let left_layer = &current_order[layer_index];
                         if layer_index + 1 < num_layers {
                             let right_layer = &current_order[layer_index + 1];
-                            right_flats.clear();
-                            for node in right_layer {
-                                right_flats.push(snap.node_flat_index(node));
-                            }
+                            let left_ids = indexed.map_or(left_flats.as_slice(), |ids| ids[layer_index].as_slice());
+                            let right_ids = snap.layer_indices(right_layer, indexed.map(|ids| ids[layer_index + 1].as_slice()), &mut right_flats);
                             if self
                                 .has_hyper_edges_east_of_index
                                 .get(layer_index)
@@ -117,18 +118,18 @@ impl AllCrossingsCounter {
                                 crossings += self
                                     .crossing_counter
                                     .count_in_layer_crossings_on_side(right_layer, PortSide::West);
-                            } else if !left_flats.is_empty()
-                                && !right_flats.is_empty()
-                                && snap.node_layer_of(left_flats[0]) as usize == layer_index
-                                && snap.node_layer_of(right_flats[0]) as usize == layer_index + 1
+                            } else if !left_ids.is_empty()
+                                && !right_ids.is_empty()
+                                && snap.node_layer_of(left_ids[0]) as usize == layer_index
+                                && snap.node_layer_of(right_ids[0]) as usize == layer_index + 1
                                 && snap.is_layer_pair_pure_bipartite(layer_index)
                             {
                                 crossings += self
                                     .crossing_counter
                                     .count_crossings_pure_bipartite_flats(
                                         &snap,
-                                        &left_flats,
-                                        &right_flats,
+                                        left_ids,
+                                        right_ids,
                                     );
                             } else {
                                 crossings += self

@@ -1,12 +1,12 @@
 use std::collections::VecDeque;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::FxHashSet;
 
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_side::PortSide;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::{IElkProgressMonitor, Random};
 use org_eclipse_elk_core::org::eclipse::elk::core::util::elk_trace::ElkTrace;
 
-use crate::org::eclipse::elk::alg::layered::graph::{ArenaSync, LGraph, LNodeRef};
+use crate::org::eclipse::elk::alg::layered::graph::{ArenaSync, LGraph, LNodeRef, LPortRef};
 use crate::org::eclipse::elk::alg::layered::options::{InternalProperties, PortType};
 use crate::org::eclipse::elk::alg::layered::p5edges::orthogonal::direction::base_routing_direction_strategy::RoutingDirectionStrategy;
 use crate::org::eclipse::elk::alg::layered::p5edges::orthogonal::direction::routing_direction::RoutingDirection;
@@ -31,7 +31,9 @@ struct ActiveSeg {
 
 #[derive(Default)]
 struct RoutingScratch {
-    port_to_segment_map: FxHashMap<usize, HyperEdgeSegmentRef>,
+    segments: Vec<HyperEdgeSegment>,
+    visited_ports: FxHashSet<usize>,
+    pending_ports: Vec<LPortRef>,
     seg_start: Vec<f64>,
     seg_end: Vec<f64>,
     seg_active: Vec<bool>,
@@ -108,26 +110,26 @@ impl OrthogonalRoutingGenerator {
         sync: &ArenaSync,
     ) -> i32 {
         let mut scratch = std::mem::take(&mut self.scratch);
-        scratch.port_to_segment_map.clear();
-        let mut edge_segments: Vec<HyperEdgeSegmentRef> = Vec::new();
+        let mut edge_segments = std::mem::take(&mut scratch.segments);
+        scratch.visited_ports.clear();
 
         self.create_hyper_edge_segments(
             source_layer_nodes,
             self.routing_strategy.get_source_port_side(),
             &mut edge_segments,
-            &mut scratch.port_to_segment_map,
+            &mut scratch.visited_ports,
+            &mut scratch.pending_ports,
             sync,
         );
         self.create_hyper_edge_segments(
             target_layer_nodes,
             self.routing_strategy.get_target_port_side(),
             &mut edge_segments,
-            &mut scratch.port_to_segment_map,
+            &mut scratch.visited_ports,
+            &mut scratch.pending_ports,
             sync,
         );
-        // Drop segment Rc handles from map immediately (only needed during segment creation).
-        scratch.port_to_segment_map.clear();
-        self.trace_segments("initial", &edge_segments);
+        self.trace_segments("initial", edge_segments.iter());
 
         // Pre-extract flat segment extents and connection coordinates once for both
         // minimum-distance computation and dependency detection (eliminating RefCell churn).
@@ -151,8 +153,7 @@ impl OrthogonalRoutingGenerator {
         let mut all_active_ordered = true;
         scratch.out_offsets.push(0);
         scratch.in_offsets.push(0);
-        for (idx, segment) in edge_segments.iter().enumerate() {
-            let g = segment.borrow();
+        for (idx, g) in edge_segments.iter().enumerate() {
             let s = g.start_coordinate();
             let e = g.end_coordinate();
             let is_active = (s - e).abs() >= Self::TOLERANCE;
@@ -529,7 +530,7 @@ impl OrthogonalRoutingGenerator {
         if critical_cycle_mark.is_none() {
             // Fast flat-arena path: zero Rc<RefCell<HyperEdgeSegmentDependency>> allocations
             // and zero O(deg) Vec remove/reverse scans.
-            self.trace_segments("after_critical", &edge_segments);
+            self.trace_segments("after_critical", edge_segments.iter());
             let mark = HyperEdgeCycleDetector::detect_cycles_flat_with_scratch(
                 num_segs,
                 &scratch.deps,
@@ -547,20 +548,19 @@ impl OrthogonalRoutingGenerator {
                     }
                 }
             }
-            self.trace_segments("after_noncritical", &edge_segments);
+            self.trace_segments("after_noncritical", edge_segments.iter());
 
             Self::topological_numbering_flat_into(num_segs, &mut scratch);
             let mut rank_count = -1;
-            for (idx, segment) in edge_segments.iter().enumerate() {
+            for (idx, segment) in edge_segments.iter_mut().enumerate() {
                 if !scratch.seg_active[idx] {
                     continue;
                 }
                 let slot = scratch.topo_slots[idx];
-                segment.borrow_mut().set_routing_slot(slot);
-                let segment_guard = segment.borrow();
+                segment.set_routing_slot(slot);
                 rank_count = rank_count.max(slot);
                 self.routing_strategy.calculate_bend_points(
-                    &segment_guard,
+                    segment,
                     start_pos,
                     self.edge_spacing,
                     sync,
@@ -568,6 +568,8 @@ impl OrthogonalRoutingGenerator {
             }
 
             self.routing_strategy.clear_created_junction_points();
+            edge_segments.clear();
+            scratch.segments = edge_segments;
             self.scratch = scratch;
             return rank_count + 1;
         }
@@ -575,6 +577,14 @@ impl OrthogonalRoutingGenerator {
         // Genuine critical cycle splitting path: stably restore exact (i, j) pair order,
         // materialize Rc dependencies for HyperEdgeSegmentSplitter, reuse `crit_mark`
         // (preserving exact RNG state), then finish normally.
+        // The splitter uses weak links between segments. Materialize shared
+        // handles here, moving each segment out of the indexed arena.
+        let shared_segments: Vec<HyperEdgeSegmentRef> = edge_segments
+            .drain(..)
+            .map(|segment| std::rc::Rc::new(std::cell::RefCell::new(segment)))
+            .collect();
+        scratch.segments = edge_segments;
+        let mut edge_segments = shared_segments;
         let crit_mark = critical_cycle_mark.unwrap();
         if use_sweep_line {
             scratch
@@ -615,10 +625,10 @@ impl OrthogonalRoutingGenerator {
             &mut edge_segments,
             self.critical_conflict_threshold,
         );
-        self.trace_segments("after_critical", &edge_segments);
+        self.trace_segments("after_critical", edge_segments.iter().map(|s| s.borrow()));
 
         Self::break_non_critical_cycles(&edge_segments, &mut random);
-        self.trace_segments("after_noncritical", &edge_segments);
+        self.trace_segments("after_noncritical", edge_segments.iter().map(|s| s.borrow()));
 
         Self::topological_numbering(&edge_segments);
 
@@ -644,7 +654,11 @@ impl OrthogonalRoutingGenerator {
         rank_count + 1
     }
 
-    fn trace_segments(&self, label: &str, edge_segments: &[HyperEdgeSegmentRef]) {
+    fn trace_segments<S: std::ops::Deref<Target = HyperEdgeSegment>>(
+        &self,
+        label: &str,
+        edge_segments: impl ExactSizeIterator<Item = S>,
+    ) {
         if !ElkTrace::global().ortho {
             return;
         }
@@ -657,8 +671,7 @@ impl OrthogonalRoutingGenerator {
             edge_segments.len()
         );
 
-        for (idx, segment) in edge_segments.iter().enumerate() {
-            let seg = segment.borrow();
+        for (idx, seg) in edge_segments.enumerate() {
             let ports = seg
                 .ports()
                 .iter()
@@ -694,29 +707,30 @@ impl OrthogonalRoutingGenerator {
         &self,
         nodes: Option<&[LNodeRef]>,
         port_side: PortSide,
-        hyper_edges: &mut Vec<HyperEdgeSegmentRef>,
-        port_map: &mut FxHashMap<usize, HyperEdgeSegmentRef>,
+        segments: &mut Vec<HyperEdgeSegment>,
+        visited: &mut FxHashSet<usize>,
+        pending: &mut Vec<LPortRef>,
         sync: &ArenaSync,
     ) {
-        if let Some(nodes) = nodes {
-            for node in nodes {
-                let ports = node
-                    .lock()
-                    .ports_by_type_and_side(PortType::Output, port_side);
-                for port in ports {
-                    let key = port_key(&port);
-                    let entry = port_map.get(&key).cloned();
-                    let segment = if let Some(existing) = entry {
-                        existing
-                    } else {
-                        let segment = HyperEdgeSegment::new(self.routing_direction);
-                        hyper_edges.push(segment.clone());
-                        segment
-                    };
-                    if !port_map.contains_key(&key) {
-                        HyperEdgeSegment::add_port_positions(&segment, &port, port_map, sync);
-                    }
+        for node in nodes.into_iter().flatten() {
+            let ports = node.lock().ports_by_type_and_side(PortType::Output, port_side);
+            for port in ports {
+                if visited.contains(&port_key(&port)) {
+                    continue;
                 }
+                let mut segment = HyperEdgeSegment::new_owned(self.routing_direction);
+                pending.push(port);
+                while let Some(port) = pending.pop() {
+                    if !visited.insert(port_key(&port)) {
+                        continue;
+                    }
+                    segment.add_port_position(&port, sync);
+                    // Reverse push preserves predecessor-then-successor DFS order.
+                    let port = port.lock();
+                    pending.extend(port.outgoing_edges().iter().rev().filter_map(|e| e.lock().target()));
+                    pending.extend(port.incoming_edges().iter().rev().filter_map(|e| e.lock().source()));
+                }
+                segments.push(segment);
             }
         }
     }
@@ -1082,6 +1096,67 @@ fn port_key(port: &crate::org::eclipse::elk::alg::layered::graph::LPortRef) -> u
 #[cfg(test)]
 mod tests {
     use super::OrthogonalRoutingGenerator;
+
+    #[test]
+    fn crossing_aligned_ends_force_a_critical_segment_split() {
+        use org_eclipse_elk_core::org::eclipse::elk::core::options::port_side::PortSide;
+        use org_eclipse_elk_core::org::eclipse::elk::core::util::{BasicProgressMonitor, Random};
+        use crate::org::eclipse::elk::alg::layered::graph::{ArenaSync, LEdge, LGraph, LNode, LPort, Layer};
+        use crate::org::eclipse::elk::alg::layered::options::InternalProperties;
+        use super::RoutingDirection;
+
+        let graph = LGraph::new();
+        graph.lock().set_property(InternalProperties::RANDOM, Some(Random::new(1)));
+        let left = Layer::new(&graph);
+        let right = Layer::new(&graph);
+        graph.lock().layers_mut().extend([left.clone(), right.clone()]);
+        let make_port = |layer, side, y| {
+            let node = LNode::new(&graph);
+            LNode::set_layer(&node, Some(layer));
+            node.lock().shape().position().y = y;
+            let port = LPort::new();
+            LPort::set_node(&port, Some(node));
+            port.lock().set_side(side);
+            port
+        };
+        let connect = |source_y, target_y| {
+            let source = make_port(left.clone(), PortSide::East, source_y);
+            let target = make_port(right.clone(), PortSide::West, target_y);
+            let edge = LEdge::new();
+            LEdge::set_source(&edge, Some(source));
+            LEdge::set_target(&edge, Some(target));
+            edge
+        };
+        let down = connect(0.0, 100.0);
+        let up = connect(100.0, 0.0);
+        let source_nodes = left.lock().nodes().clone();
+        let target_nodes = right.lock().nodes().clone();
+        let sync = ArenaSync::from_graph(&graph);
+        let mut router = OrthogonalRoutingGenerator::new(RoutingDirection::WestToEast, 10.0, None);
+        let slots = router.route_edges(
+            &mut BasicProgressMonitor::new(), &mut graph.lock(),
+            Some(&source_nodes), 0, Some(&target_nodes), 10.0, &sync,
+        );
+
+        assert_eq!(slots, 3);
+        let bends = |edge: &crate::org::eclipse::elk::alg::layered::graph::LEdgeRef| {
+            edge.lock().bend_points_ref().iter().map(|p| (p.x, p.y)).collect::<Vec<_>>()
+        };
+        let down = bends(&down);
+        let up = bends(&up);
+        assert_eq!(down.len() + up.len(), 6);
+        assert_eq!(down.first().unwrap().1, 0.0);
+        assert_eq!(down.last().unwrap().1, 100.0);
+        assert_eq!(up.first().unwrap().1, 100.0);
+        assert_eq!(up.last().unwrap().1, 0.0);
+        let (split, straight) = if down.len() == 4 { (down, up) } else { (up, down) };
+        assert_eq!(straight.len(), 2);
+        assert_eq!(straight[0].0, straight[1].0);
+        assert_eq!(split[0].0, split[1].0);
+        assert_eq!(split[1].1, split[2].1);
+        assert_eq!(split[2].0, split[3].0);
+        assert!(split[0].0 < straight[0].0 && straight[0].0 < split[2].0);
+    }
 
     #[test]
     fn minimum_difference_handles_nan_like_java() {

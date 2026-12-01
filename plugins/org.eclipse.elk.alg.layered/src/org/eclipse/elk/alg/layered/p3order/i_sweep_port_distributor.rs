@@ -14,6 +14,17 @@ pub trait ISweepPortDistributor: IInitializable + Send {
         free_layer_index: usize,
         is_forward_sweep: bool,
     ) -> bool;
+    /// Use the holder's live node indices when the strategy supports them.
+    fn distribute_ports_indexed(
+        &mut self,
+        order: &[Vec<LNodeRef>],
+        _indices: &[Vec<u32>],
+        current_index: usize,
+        forward: bool,
+    ) -> bool {
+        self.distribute_ports_while_sweeping(order, current_index, forward)
+    }
+
 }
 
 impl dyn ISweepPortDistributor {
