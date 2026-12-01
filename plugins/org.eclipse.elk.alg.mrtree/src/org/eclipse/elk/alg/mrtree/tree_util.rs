@@ -58,7 +58,7 @@ impl TreeUtil {
     pub fn get_all_incoming_edges(node: &TNodeRef, graph: &TGraphRef) -> Vec<TEdgeRef> {
         let node_id = node.lock().id();
         let edges = graph.lock().edges().clone();
-        let mut seen: HashSet<usize> = HashSet::new();
+        let mut seen = HashSet::new();
         let mut result = Vec::new();
         for edge in edges {
             let (source, target) = {
@@ -83,7 +83,7 @@ impl TreeUtil {
             if source_level == target_level {
                 continue;
             }
-            let key = Arc::as_ptr(&edge) as usize;
+            let key = edge.lock().to_string();
             if seen.insert(key) {
                 result.push(edge);
             }
@@ -127,7 +127,7 @@ impl TreeUtil {
     pub fn get_all_outgoing_edges(node: &TNodeRef, graph: &TGraphRef) -> Vec<TEdgeRef> {
         let node_id = node.lock().id();
         let edges = graph.lock().edges().clone();
-        let mut seen: HashSet<usize> = HashSet::new();
+        let mut seen = HashSet::new();
         let mut result = Vec::new();
         for edge in edges {
             let (source, target) = {
@@ -158,7 +158,7 @@ impl TreeUtil {
             if source_level == target_level {
                 continue;
             }
-            let key = Arc::as_ptr(&edge) as usize;
+            let key = edge.lock().to_string();
             if seen.insert(key) {
                 result.push(edge);
             }

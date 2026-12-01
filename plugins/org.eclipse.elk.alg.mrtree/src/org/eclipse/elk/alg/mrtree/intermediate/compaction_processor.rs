@@ -172,29 +172,29 @@ impl ILayoutProcessor<TGraphRef> for CompactionProcessor {
                     .position(|pair| pair.first() <= &new_pos && pair.second() >= &new_pos_size);
 
                 let chosen_level = if let Some(index) = level {
-                    Some((index, self.levels[index].clone()))
+                    Some((index, new_pos))
                 } else if direction == Direction::Left || direction == Direction::Up {
                     self.levels
                         .iter()
                         .enumerate()
                         .skip(1)
                         .find(|(_, pair)| pair.first() <= &new_pos)
-                        .map(|(idx, pair)| (idx, pair.clone()))
+                        .map(|(idx, pair)| (idx, *pair.first()))
                 } else {
                     self.levels
                         .iter()
                         .enumerate()
                         .skip(1)
                         .find(|(_, pair)| pair.first() >= &new_pos)
-                        .map(|(idx, pair)| (idx, pair.clone()))
+                        .map(|(idx, pair)| (idx, *pair.first()))
                 };
 
-                if let Some((index, level_pair)) = chosen_level {
+                if let Some((index, coordinate)) = chosen_level {
                     let mut node_guard = node.lock();
                     if direction.is_horizontal() {
-                        node_guard.position().x = *level_pair.first();
+                        node_guard.position().x = coordinate;
                     } else {
-                        node_guard.position().y = *level_pair.first();
+                        node_guard.position().y = coordinate;
                     }
                     let current_level = node_guard
                         .get_property(MrTreeOptions::TREE_LEVEL)

@@ -218,6 +218,10 @@ impl TNode {
         self.direct_children.clone()
     }
 
+    pub(crate) fn children_ref(&self) -> &[TNodeRef] {
+        &self.direct_children
+    }
+
     pub fn children_copy(&self) -> Vec<TNodeRef> {
         self.direct_children.clone()
     }

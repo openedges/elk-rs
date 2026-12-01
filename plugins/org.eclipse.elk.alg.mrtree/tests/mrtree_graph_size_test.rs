@@ -110,6 +110,61 @@ fn components_graph_size_calculation_test() {
     }
 }
 
+#[test]
+fn crossed_components_match_java_with_compaction_and_parallel_edges() {
+    use org_eclipse_elk_core::org::eclipse::elk::core::options::direction::Direction;
+
+    init_mrtree_options();
+    let graph = ElkGraphUtil::create_graph();
+    set_node_property(
+        &graph,
+        CoreOptions::ALGORITHM,
+        MrTreeOptions::ALGORITHM_ID.to_string(),
+    );
+    set_node_property(&graph, CoreOptions::DIRECTION, Direction::Left);
+    set_node_property(&graph, MrTreeOptions::COMPACTION, true);
+    let nodes: Vec<_> = (0..8)
+        .map(|i| create_node(&graph, 25.0 + 3.0 * i as f64, 20.0 + 5.0 * i as f64))
+        .collect();
+    let edges: Vec<_> = [
+        (0, 1),
+        (1, 2),
+        (2, 3),
+        (3, 4),
+        (0, 4),
+        (4, 1),
+        (0, 5),
+        (5, 2),
+        (1, 2),
+        (6, 7),
+    ]
+    .into_iter()
+    .map(|(source, target)| {
+        ElkGraphUtil::create_simple_edge(
+            ElkConnectableShapeRef::Node(nodes[source].clone()),
+            ElkConnectableShapeRef::Node(nodes[target].clone()),
+        )
+    })
+    .collect();
+
+    run_recursive_layout(&graph);
+
+    // Coordinates and bends from ELK v0.12.2 with the same eight nodes and ten edges.
+    let mut compacted = nodes[3].borrow_mut();
+    let shape = compacted.connectable().shape();
+    assert_eq!((shape.x(), shape.y()), (22.5, 22.5));
+    let mut second_component = nodes[6].borrow_mut();
+    let shape = second_component.connectable().shape();
+    assert_eq!((shape.x(), shape.y()), (86.5, 140.0));
+    let first = edges[1].borrow_mut().sections().get(0).unwrap();
+    assert_eq!(first.borrow_mut().bend_points().len(), 3);
+    let parallel = edges[8].borrow_mut().sections().get(0).unwrap();
+    let mut section = parallel.borrow_mut();
+    assert_eq!((section.start_x(), section.start_y()), (254.5, 40.0));
+    assert_eq!((section.end_x(), section.end_y()), (254.5, 40.0));
+    assert!(section.bend_points().is_empty());
+}
+
 fn create_node(parent: &ElkNodeRef, width: f64, height: f64) -> ElkNodeRef {
     let node = ElkGraphUtil::create_node(Some(parent.clone()));
     {

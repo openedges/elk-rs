@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use smallvec::SmallVec;
 use std::sync::Arc;
 
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_phase::ILayoutPhase;
@@ -18,6 +19,8 @@ use crate::org::eclipse::elk::alg::mrtree::tree_util::TreeUtil;
 
 /// Pre-extracted node data for SoA access — single lock per node.
 struct NodeData {
+    index: usize,
+    name_is_index: bool,
     level: i32,
     pos: KVector,
     size: KVector,
@@ -88,14 +91,9 @@ impl ILayoutPhase<TreeLayoutPhases, TGraphRef> for EdgeRouter {
             EdgeRoutingMode::MiddleToMiddle => self.middle_to_middle(graph),
             EdgeRoutingMode::AvoidOverlap => {
                 self.avoid_overlap(graph);
-                let edges = graph
-                    .lock().edges().clone();
+                let edges = graph.lock().edges().clone();
                 for edge in edges {
-                    let bp_len = {
-                        let guard = edge.lock();
-                        guard.bend_points_ref().len()
-                    };
-                    if bp_len < 2 {
+                    if edge.lock().bend_points_ref().len() < 2 {
                         self.middle_to_middle_edge_route(&edge);
                     }
                 }
@@ -132,7 +130,7 @@ fn build_node_data(
     let mut min_v = f64::MAX;
     let mut count = 0usize;
 
-    for node in nodes {
+    for (index, node) in nodes.iter().enumerate() {
         let key = Arc::as_ptr(node) as usize;
         {
             let guard = node.lock();
@@ -173,6 +171,8 @@ fn build_node_data(
             data.insert(
                 key,
                 NodeData {
+                    index,
+                    name_is_index: guard.id() as usize == index && guard.label().unwrap_or_default().is_empty(),
                     level,
                     pos,
                     size,
@@ -242,54 +242,45 @@ fn nd_level_max(nd: &HashMap<usize, NodeData>, node: &TNodeRef) -> f64 {
         .unwrap_or(0.0)
 }
 
-#[inline]
-fn nd_is_super_root(nd: &HashMap<usize, NodeData>, node: &TNodeRef) -> bool {
-    nd.get(&(Arc::as_ptr(node) as usize))
-        .map(|d| d.is_super_root)
-        .unwrap_or(false)
+#[derive(Clone, Copy)]
+struct IncidentEdge<'a> {
+    edge: &'a TEdgeRef,
+    cycle_inducing: bool,
 }
 
-/// Pre-extracted edge endpoint data for SoA access — single lock per edge.
-struct EdgeEndpoints {
+struct SpecialEdge<'a> {
+    edge: &'a TEdgeRef,
     source: TNodeRef,
     target: TNodeRef,
 }
 
-/// Pre-built edge adjacency and classification maps.
-/// Built once at the start of avoid_overlap() — replaces O(N*E) per-node scans.
-struct EdgeMaps {
-    /// edge_key → (source, target) nodes
-    endpoints: HashMap<usize, EdgeEndpoints>,
-    /// node_key → outgoing edges (filtered: no same-level, no SUPER_ROOT source)
-    outgoing: HashMap<usize, Vec<TEdgeRef>>,
-    /// node_key → incoming edges (filtered: no same-level)
-    incoming: HashMap<usize, Vec<TEdgeRef>>,
-    /// Set of cycle-inducing edge keys
-    cycle_inducing: HashSet<usize>,
+#[derive(Default)]
+struct IncidentEdges<'a> {
+    outgoing: Vec<(IncidentEdge<'a>, f64)>,
+    incoming: SmallVec<[IncidentEdge<'a>; 1]>,
 }
 
-#[inline]
-fn edge_key(edge: &TEdgeRef) -> usize {
-    Arc::as_ptr(edge) as usize
+struct RoutingEdges<'a> {
+    incident: Vec<IncidentEdges<'a>>,
+    special: Vec<SpecialEdge<'a>>,
 }
 
-/// Build edge adjacency maps in a single pass — O(E) locks total.
-/// Replaces per-node O(E) scans in TreeUtil::get_all_outgoing/incoming_edges.
-fn build_edge_maps(
-    edges: &[TEdgeRef],
+fn classify_edges<'a>(
+    edges: &'a [TEdgeRef],
     nd: &HashMap<usize, NodeData>,
+    node_count: usize,
     direction: Direction,
-) -> EdgeMaps {
+) -> RoutingEdges<'a> {
     let dir_vec = TreeUtil::get_direction_vector(direction);
-    let mut endpoints = HashMap::with_capacity(edges.len());
-    let mut outgoing: HashMap<usize, Vec<TEdgeRef>> = HashMap::new();
-    let mut incoming: HashMap<usize, Vec<TEdgeRef>> = HashMap::new();
-    let mut cycle_inducing = HashSet::new();
-    let mut seen = HashSet::new();
+    let mut incident: Vec<IncidentEdges<'a>> = (0..node_count)
+        .map(|_| IncidentEdges::default())
+        .collect();
+    let mut special = Vec::new();
+    let mut check_names = false;
+    let mut seen = HashSet::with_capacity(edges.len());
 
     for edge in edges {
-        let ek = edge_key(edge);
-        if !seen.insert(ek) {
+        if !seen.insert(Arc::as_ptr(edge)) {
             continue;
         }
         let (source, target) = {
@@ -299,40 +290,57 @@ fn build_edge_maps(
                 _ => continue,
             }
         };
-        let source_key = Arc::as_ptr(&source) as usize;
-        let target_key = Arc::as_ptr(&target) as usize;
-        let source_nd = nd.get(&source_key);
-        let target_nd = nd.get(&target_key);
-        let source_level = source_nd.map(|d| d.level).unwrap_or(0);
-        let target_level = target_nd.map(|d| d.level).unwrap_or(0);
-        let source_is_super_root = source_nd.map(|d| d.is_super_root).unwrap_or(false);
+        let source_data = nd.get(&(Arc::as_ptr(&source) as usize));
+        let target_data = nd.get(&(Arc::as_ptr(&target) as usize));
+        let source_level = source_data.map(|d| d.level).unwrap_or(0);
+        let target_level = target_data.map(|d| d.level).unwrap_or(0);
 
-        // Check cycle inducing using pre-extracted positions
-        let source_pos = source_nd.map(|d| d.pos).unwrap_or_default();
-        let target_pos = target_nd.map(|d| d.pos).unwrap_or_default();
-        let edge_vec = KVector::with_values(
-            target_pos.x - source_pos.x,
-            target_pos.y - source_pos.y,
-        );
-        if dir_vec.dot_product(&edge_vec) <= 0.0 {
-            cycle_inducing.insert(ek);
+        if source_level != target_level {
+            // With index-named nodes and at most one incoming edge per target,
+            // every source/target display-name pair is already unique.
+            check_names |= !source_data.is_some_and(|d| d.name_is_index)
+                || !target_data.is_some_and(|d| d.name_is_index && incident[d.index].incoming.is_empty());
+            let source_pos = source_data.map(|d| d.pos).unwrap_or_default();
+            let target_pos = target_data.map(|d| d.pos).unwrap_or_default();
+            let edge_vec =
+                KVector::with_values(target_pos.x - source_pos.x, target_pos.y - source_pos.y);
+            let entry = IncidentEdge {
+                edge,
+                cycle_inducing: dir_vec.dot_product(&edge_vec) <= 0.0,
+            };
+            if let Some(data) = source_data.filter(|data| !data.is_super_root) {
+                let target_coord = if direction.is_horizontal() {
+                    target_pos.y
+                } else {
+                    target_pos.x
+                };
+                incident[data.index].outgoing.push((entry, target_coord));
+            }
+            if let Some(data) = target_data.filter(|data| !data.is_super_root) {
+                incident[data.index].incoming.push(entry);
+            }
         }
 
-        endpoints.insert(ek, EdgeEndpoints {
-            source: source.clone(),
-            target: target.clone(),
-        });
-
-        // Build filtered adjacency (matches TreeUtil::get_all_outgoing/incoming_edges)
-        if source_level != target_level {
-            if !source_is_super_root {
-                outgoing.entry(source_key).or_default().push(edge.clone());
-            }
-            incoming.entry(target_key).or_default().push(edge.clone());
+        // The special pass only handles edges spanning multiple levels,
+        // edges within one level, and backwards edges.
+        if target_level - source_level != 1 {
+            special.push(SpecialEdge { edge, source, target });
         }
     }
-
-    EdgeMaps { endpoints, outgoing, incoming, cycle_inducing }
+    if check_names {
+        let mut names = HashSet::new();
+        for node in &mut incident {
+            if node.outgoing.len() > 1 {
+                names.clear();
+                node.outgoing.retain(|(entry, _)| names.insert(entry.edge.lock().to_string()));
+            }
+            if node.incoming.len() > 1 {
+                names.clear();
+                node.incoming.retain(|entry| names.insert(entry.edge.lock().to_string()));
+            }
+        }
+    }
+    RoutingEdges { incident, special }
 }
 
 /// Build level → nodes map, pre-sorted by position. O(N).
@@ -456,32 +464,19 @@ impl EdgeRouter {
 
         // SoA: pre-extract all node data + graph stats in single pass
         let (nd, stats) = build_node_data(&nodes);
-        // Edge adjacency maps: O(E) locks → replaces O(N*E) per-node scans
-        let em = build_edge_maps(&edges, &nd, direction);
-        // Level → nodes map, pre-sorted by position
-        let level_nodes = build_level_nodes(&nodes, &nd, direction);
-
+        let mut routing = classify_edges(&edges, &nd, nodes.len(), direction);
         self.avoid_overlap_set_start_points(
-            direction, node_bendpoint_padding, &nd, &em, &nodes,
+            direction, node_bendpoint_padding, &nd, &mut routing.incident, &nodes,
         );
-        self.avoid_overlap_special_edges(
-            direction,
-            node_bendpoint_padding,
-            edge_end_texture_padding,
-            &nd,
-            &stats,
-            graph_bounds,
-            &em,
-            &level_nodes,
-            &edges,
-        );
+        if !routing.special.is_empty() {
+            let level_nodes = build_level_nodes(&nodes, &nd, direction);
+            self.avoid_overlap_special_edges(
+                direction, node_bendpoint_padding, edge_end_texture_padding, &nd,
+                &stats, graph_bounds, &level_nodes, &routing.special,
+            );
+        }
         self.avoid_overlap_set_end_points(
-            direction,
-            node_bendpoint_padding,
-            edge_end_texture_padding,
-            &nd,
-            &em,
-            &nodes,
+            direction, node_bendpoint_padding, edge_end_texture_padding, &nd, &routing.incident, &nodes,
         );
     }
 
@@ -494,9 +489,8 @@ impl EdgeRouter {
         nd: &HashMap<usize, NodeData>,
         stats: &GraphStats,
         graph_bounds: (f64, f64, f64, f64),
-        em: &EdgeMaps,
         level_nodes: &[Vec<TNodeRef>],
-        edges: &[TEdgeRef],
+        edges: &[SpecialEdge<'_>],
     ) {
         let mut side_one_edges = 0;
         let mut side_two_edges = 0;
@@ -506,19 +500,10 @@ impl EdgeRouter {
         let mut outs_per_level = vec![0_i32; max_level.max(0) as usize];
         let mut ins_per_level = vec![0_i32; max_level.max(0) as usize];
 
-        let mut seen: HashSet<usize> = HashSet::new();
-        for edge in edges
-            .iter()
-            .filter(|edge| seen.insert(Arc::as_ptr(edge) as usize))
-        {
-            // Use pre-built edge maps instead of edge.lock() for source/target
-            let ek = edge_key(edge);
-            let Some(ep) = em.endpoints.get(&ek) else {
-                continue;
-            };
-            let source = &ep.source;
-            let target = &ep.target;
-
+        for special in edges {
+            let edge = special.edge;
+            let source = &special.source;
+            let target = &special.target;
             let source_level = nd_level(nd, source);
             let target_level = nd_level(nd, target);
             let level_diff = target_level - source_level;
@@ -700,7 +685,7 @@ impl EdgeRouter {
                     outs_per_level.get(source_level_usize).copied().unwrap_or(0),
                 );
                 let updated = self.avoid_overlap_handle_cycle_inducing_edges(
-                    edge,
+                    special,
                     direction,
                     side_edges,
                     node_bendpoint_padding,
@@ -708,7 +693,6 @@ impl EdgeRouter {
                     in_outs,
                     nd,
                     stats,
-                    em,
                 );
                 side_one_edges = *updated.first();
                 side_two_edges = *updated.second();
@@ -719,7 +703,7 @@ impl EdgeRouter {
     #[allow(clippy::too_many_arguments)]
     fn avoid_overlap_handle_cycle_inducing_edges(
         &self,
-        edge: &TEdgeRef,
+        special: &SpecialEdge<'_>,
         direction: Direction,
         side_edges: Pair<i32, i32>,
         node_bendpoint_padding: f64,
@@ -727,19 +711,14 @@ impl EdgeRouter {
         in_outs: Pair<i32, i32>,
         nd: &HashMap<usize, NodeData>,
         stats: &GraphStats,
-        em: &EdgeMaps,
     ) -> Pair<i32, i32>
     {
         let mut side_one_edges = *side_edges.first();
         let mut side_two_edges = *side_edges.second();
 
-        // Use pre-built edge maps instead of edge.lock() for source/target
-        let ek = edge_key(edge);
-        let Some(ep) = em.endpoints.get(&ek) else {
-            return Pair::of(side_one_edges, side_two_edges);
-        };
-        let source = &ep.source;
-        let target = &ep.target;
+        let edge = special.edge;
+        let source = &special.source;
+        let target = &special.target;
 
         let source_pos = nd_pos(nd, source);
         let source_size = nd_size(nd, source);
@@ -858,57 +837,34 @@ impl EdgeRouter {
         direction: Direction,
         node_bendpoint_padding: f64,
         nd: &HashMap<usize, NodeData>,
-        em: &EdgeMaps,
+        incident: &mut [IncidentEdges],
         nodes: &[TNodeRef],
     ) {
         for node in nodes {
-            if nd_is_super_root(nd, node) {
+            let data = &nd[&(Arc::as_ptr(node) as usize)];
+            if data.is_super_root {
                 continue;
             }
-
-            // Use pre-built outgoing edge map — O(1) lookup vs O(E) scan
-            let node_k = Arc::as_ptr(node) as usize;
-            let mut outs = em.outgoing.get(&node_k).cloned().unwrap_or_default();
-            // Sort by target position (get_first_point returns target pos when bends empty)
-            if direction.is_horizontal() {
-                outs.sort_by(|a, b| {
-                    let a_y = em.endpoints.get(&edge_key(a))
-                        .map(|ep| nd_pos(nd, &ep.target).y).unwrap_or(0.0);
-                    let b_y = em.endpoints.get(&edge_key(b))
-                        .map(|ep| nd_pos(nd, &ep.target).y).unwrap_or(0.0);
-                    a_y.partial_cmp(&b_y).unwrap_or(std::cmp::Ordering::Equal)
-                });
-            } else {
-                outs.sort_by(|a, b| {
-                    let a_x = em.endpoints.get(&edge_key(a))
-                        .map(|ep| nd_pos(nd, &ep.target).x).unwrap_or(0.0);
-                    let b_x = em.endpoints.get(&edge_key(b))
-                        .map(|ep| nd_pos(nd, &ep.target).x).unwrap_or(0.0);
-                    a_x.partial_cmp(&b_x).unwrap_or(std::cmp::Ordering::Equal)
-                });
-            }
-
-            // Extract COMPACT_LEVEL_ASCENSION once per node (not per edge)
-            let skip = {
-                let guard = node.lock();
-                guard.get_property(InternalProperties::COMPACT_LEVEL_ASCENSION).unwrap_or(false)
-            };
+            let outs = &mut incident[data.index].outgoing;
+            outs.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+            let compact_level_ascension = node.lock()
+                .get_property(InternalProperties::COMPACT_LEVEL_ASCENSION)
+                .unwrap_or(false);
             let num = outs.len();
-            for (i, edge) in outs.iter().enumerate() {
-                // Use pre-computed cycle_inducing set — zero locks
-                if skip && !em.cycle_inducing.contains(&edge_key(edge)) {
+            for (i, (entry, _)) in outs.iter().enumerate() {
+                if compact_level_ascension && !entry.cycle_inducing {
                     continue;
                 }
-
+                let edge = entry.edge;
                 let interpolation = if num == 1 {
                     Self::ONE_HALF
                 } else {
                     (i + 1) as f64 / (num + 1) as f64
                 };
-                let pos = nd_pos(nd, node);
-                let size = nd_size(nd, node);
-                let level_min = nd_level_min(nd, node);
-                let level_max = nd_level_max(nd, node);
+                let pos = data.pos;
+                let size = data.size;
+                let level_min = data.level_min;
+                let level_max = data.level_max;
 
                 {
                     let mut edge_guard = edge.lock();
@@ -945,48 +901,45 @@ impl EdgeRouter {
         node_bendpoint_padding: f64,
         edge_end_texture_padding: f64,
         nd: &HashMap<usize, NodeData>,
-        em: &EdgeMaps,
+        incident: &[IncidentEdges],
         nodes: &[TNodeRef],
     ) {
+        let mut ins = Vec::new();
         for node in nodes {
-            if nd_is_super_root(nd, node) {
-                continue;
-            }
-
-            // Use pre-built incoming edge map — O(1) lookup vs O(E) scan
-            let node_k = Arc::as_ptr(node) as usize;
-            let mut ins = em.incoming.get(&node_k).cloned().unwrap_or_default();
+            let data = &nd[&(Arc::as_ptr(node) as usize)];
+            ins.clear();
+            ins.extend_from_slice(&incident[data.index].incoming);
             // Sort by last bend point (bends may exist from start_points/special_edges)
             if direction.is_horizontal() {
                 ins.sort_by(|a, b| {
-                    TreeUtil::get_last_point(a)
+                    TreeUtil::get_last_point(a.edge)
                         .y
-                        .partial_cmp(&TreeUtil::get_last_point(b).y)
+                        .partial_cmp(&TreeUtil::get_last_point(b.edge).y)
                         .unwrap_or(std::cmp::Ordering::Equal)
                 });
             } else {
                 ins.sort_by(|a, b| {
-                    TreeUtil::get_last_point(a)
+                    TreeUtil::get_last_point(a.edge)
                         .x
-                        .partial_cmp(&TreeUtil::get_last_point(b).x)
+                        .partial_cmp(&TreeUtil::get_last_point(b.edge).x)
                         .unwrap_or(std::cmp::Ordering::Equal)
                 });
             }
 
             let num = ins.len();
-            for (i, edge) in ins.iter().enumerate() {
-                // Use pre-computed cycle_inducing set — zero locks
-                let is_cycle_inducing = em.cycle_inducing.contains(&edge_key(edge));
+            for (i, entry) in ins.iter().enumerate() {
+                let edge = entry.edge;
+                let is_cycle_inducing = entry.cycle_inducing;
                 let interpolation = if num == 1 {
                     Self::ONE_HALF
                 } else {
                     (i + 1) as f64 / (num + 1) as f64
                 };
 
-                let pos = nd_pos(nd, node);
-                let size = nd_size(nd, node);
-                let level_min = nd_level_min(nd, node);
-                let level_max = nd_level_max(nd, node);
+                let pos = data.pos;
+                let size = data.size;
+                let level_min = data.level_min;
+                let level_max = data.level_max;
 
                 {
                     let mut edge_guard = edge.lock();
@@ -1144,5 +1097,61 @@ impl EdgeRouter {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::any::Any;
+    use crate::org::eclipse::elk::alg::mrtree::graph::{TEdge, TGraph, TNode};
+    use org_eclipse_elk_core::org::eclipse::elk::core::util::BasicProgressMonitor;
+    use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::IPropertyValueProxy;
+    use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ElkReflect;
+
+    struct OnResolve<F>(F);
+
+    impl<F: Fn() + Send + Sync> IPropertyValueProxy for OnResolve<F> {
+        fn resolve_value(&self, _id: &str) -> Option<Arc<dyn Any + Send + Sync>> {
+            (self.0)();
+            Some(Arc::new(false))
+        }
+    }
+
+    #[test]
+    fn start_point_proxies_see_previous_bends_and_can_add_fallback_edges() {
+        ElkReflect::register_default_clone::<f64>();
+        ElkReflect::register_default_clone::<i32>();
+        ElkReflect::register_default_clone::<bool>();
+        ElkReflect::register_default_clone::<Direction>();
+        ElkReflect::register_default_clone::<EdgeRoutingMode>();
+
+        let mut graph = TGraph::new();
+        let super_root = TNode::new_with_label(0, Some(graph.clone()), "SUPER_ROOT");
+        let source = TNode::new(1, Some(graph.clone()));
+        let target = TNode::new(2, Some(graph.clone()));
+        target.lock().position().y = 20.0;
+        target.lock().set_property(MrTreeOptions::TREE_LEVEL, Some(1));
+        let first = TEdge::new(&source, &target);
+        graph.lock().edges_mut().push(first.clone());
+        let added = TEdge::new(&source, &target);
+
+        let option = InternalProperties::COMPACT_LEVEL_ASCENSION.id();
+        super_root.lock().properties_mut().set_property_proxy(
+            option,
+            Arc::new(OnResolve(|| panic!("SUPER_ROOT cannot supply start points"))),
+        );
+        let weak = Arc::downgrade(&graph);
+        let added_edge = added.clone();
+        target.lock().properties_mut().set_property_proxy(
+            option,
+            Arc::new(OnResolve(move || {
+                assert_eq!(first.lock().bend_points_ref().len(), 2);
+                weak.upgrade().unwrap().lock().edges_mut().push(added_edge.clone());
+            })),
+        );
+
+        EdgeRouter.process(&mut graph, &mut BasicProgressMonitor::new());
+        assert_eq!(added.lock().bend_points_ref().len(), 2);
     }
 }

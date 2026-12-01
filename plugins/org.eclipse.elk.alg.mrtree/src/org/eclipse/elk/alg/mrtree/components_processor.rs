@@ -238,7 +238,7 @@ impl ComponentsProcessor {
         let mut ypos = 0.0;
         let mut highest_box = 0.0;
         for graph in &components_sorted {
-            let (size, min) = {
+            let size = {
                 let graph_guard = graph.lock();
                 let mut size = graph_guard
                     .get_property(InternalProperties::BB_LOWRIGHT)
@@ -247,14 +247,14 @@ impl ComponentsProcessor {
                     .get_property(InternalProperties::BB_UPLEFT)
                     .unwrap_or_default();
                 size.sub(&min);
-                (size, min)
+                size
             };
             if xpos + size.x > max_row_width {
                 xpos = 0.0;
                 ypos += highest_box + spacing;
                 highest_box = 0.0;
             }
-            self.move_graph(&result, graph, xpos - min.x, ypos - min.y);
+            self.move_graph(&result, graph, xpos, ypos);
             highest_box = highest_box.max(size.y);
             xpos += size.x + spacing;
         }
