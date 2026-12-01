@@ -239,7 +239,7 @@ impl IGraphImporter<ElkNodeRef> for ElkGraphImporter {
                 .graph_element()
                 .properties_mut();
             props
-                .get_property(MrTreeOptions::PADDING)
+                .get_property_cached(MrTreeOptions::PADDING)
                 .unwrap_or_else(ElkPadding::new)
         };
 

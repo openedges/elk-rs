@@ -29,6 +29,9 @@ pub static EPSILON_PROPERTY: LazyLock<Property<f64>> =
 pub static ITERATION_LIMIT_PROPERTY: LazyLock<Property<i32>> =
     LazyLock::new(|| Property::with_default("org.eclipse.elk.stress.iterationLimit", i32::MAX));
 
+static EDGE_LABELS_INLINE_PROPERTY: LazyLock<Property<bool>> =
+    LazyLock::new(|| Property::from_property(CoreOptions::EDGE_LABELS_INLINE, true));
+
 impl StressOptions {
     pub const ALGORITHM_ID: &'static str = "org.eclipse.elk.stress";
 
@@ -40,7 +43,7 @@ impl StressOptions {
 
     pub const INTERACTIVE: &'static LazyLock<Property<bool>> = CoreOptions::INTERACTIVE;
     pub const EDGE_LABELS_INLINE: &'static LazyLock<Property<bool>> =
-        CoreOptions::EDGE_LABELS_INLINE;
+        &EDGE_LABELS_INLINE_PROPERTY;
     pub const OMIT_NODE_MICRO_LAYOUT: &'static LazyLock<Property<bool>> =
         CoreOptions::OMIT_NODE_MICRO_LAYOUT;
     pub const NODE_SIZE_CONSTRAINTS: &'static LazyLock<Property<EnumSet<SizeConstraint>>> =

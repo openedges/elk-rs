@@ -36,6 +36,27 @@ pub static TEMPERATURE_PROPERTY: LazyLock<Property<f64>> =
 pub static REPULSION_PROPERTY: LazyLock<Property<f64>> =
     LazyLock::new(|| Property::with_default("org.eclipse.elk.force.repulsion", 5.0));
 
+static PRIORITY_PROPERTY: LazyLock<Property<i32>> =
+    LazyLock::new(|| Property::from_property(CoreOptions::PRIORITY, 1));
+static SPACING_NODE_NODE_PROPERTY: LazyLock<Property<f64>> =
+    LazyLock::new(|| Property::from_property(CoreOptions::SPACING_NODE_NODE, 80.0));
+static SPACING_EDGE_LABEL_PROPERTY: LazyLock<Property<f64>> =
+    LazyLock::new(|| Property::from_property(CoreOptions::SPACING_EDGE_LABEL, 5.0));
+static ASPECT_RATIO_PROPERTY: LazyLock<Property<f64>> =
+    LazyLock::new(|| Property::from_property(CoreOptions::ASPECT_RATIO, f64::from(1.6_f32)));
+static RANDOM_SEED_PROPERTY: LazyLock<Property<i32>> =
+    LazyLock::new(|| Property::from_property(CoreOptions::RANDOM_SEED, 1));
+static SEPARATE_CONNECTED_COMPONENTS_PROPERTY: LazyLock<Property<bool>> =
+    LazyLock::new(|| Property::from_property(CoreOptions::SEPARATE_CONNECTED_COMPONENTS, true));
+static PADDING_PROPERTY: LazyLock<Property<ElkPadding>> =
+    LazyLock::new(|| Property::from_property(CoreOptions::PADDING, ElkPadding::with_any(50.0)));
+static EDGE_LABELS_INLINE_PROPERTY: LazyLock<Property<bool>> =
+    LazyLock::new(|| Property::from_property(CoreOptions::EDGE_LABELS_INLINE, false));
+
+static TOPDOWN_NODE_TYPE_PROPERTY: LazyLock<Property<TopdownNodeTypes>> = LazyLock::new(|| {
+    Property::from_property(CoreOptions::TOPDOWN_NODE_TYPE, TopdownNodeTypes::HierarchicalNode)
+});
+
 impl ForceOptions {
     pub const ALGORITHM_ID: &'static str = "org.eclipse.elk.force";
 
@@ -45,20 +66,20 @@ impl ForceOptions {
     pub const TEMPERATURE: &'static LazyLock<Property<f64>> = &TEMPERATURE_PROPERTY;
     pub const REPULSION: &'static LazyLock<Property<f64>> = &REPULSION_PROPERTY;
 
-    pub const PRIORITY: &'static LazyLock<Property<i32>> = CoreOptions::PRIORITY;
-    pub const SPACING_NODE_NODE: &'static LazyLock<Property<f64>> = CoreOptions::SPACING_NODE_NODE;
+    pub const PRIORITY: &'static LazyLock<Property<i32>> = &PRIORITY_PROPERTY;
+    pub const SPACING_NODE_NODE: &'static LazyLock<Property<f64>> = &SPACING_NODE_NODE_PROPERTY;
     pub const SPACING_EDGE_LABEL: &'static LazyLock<Property<f64>> =
-        CoreOptions::SPACING_EDGE_LABEL;
-    pub const ASPECT_RATIO: &'static LazyLock<Property<f64>> = CoreOptions::ASPECT_RATIO;
-    pub const RANDOM_SEED: &'static LazyLock<Property<i32>> = CoreOptions::RANDOM_SEED;
+        &SPACING_EDGE_LABEL_PROPERTY;
+    pub const ASPECT_RATIO: &'static LazyLock<Property<f64>> = &ASPECT_RATIO_PROPERTY;
+    pub const RANDOM_SEED: &'static LazyLock<Property<i32>> = &RANDOM_SEED_PROPERTY;
     pub const SEPARATE_CONNECTED_COMPONENTS: &'static LazyLock<Property<bool>> =
-        CoreOptions::SEPARATE_CONNECTED_COMPONENTS;
-    pub const PADDING: &'static LazyLock<Property<ElkPadding>> = CoreOptions::PADDING;
+        &SEPARATE_CONNECTED_COMPONENTS_PROPERTY;
+    pub const PADDING: &'static LazyLock<Property<ElkPadding>> = &PADDING_PROPERTY;
     pub const INTERACTIVE: &'static LazyLock<Property<bool>> = CoreOptions::INTERACTIVE;
     pub const PORT_CONSTRAINTS: &'static LazyLock<Property<PortConstraints>> =
         CoreOptions::PORT_CONSTRAINTS;
     pub const EDGE_LABELS_INLINE: &'static LazyLock<Property<bool>> =
-        CoreOptions::EDGE_LABELS_INLINE;
+        &EDGE_LABELS_INLINE_PROPERTY;
     pub const OMIT_NODE_MICRO_LAYOUT: &'static LazyLock<Property<bool>> =
         CoreOptions::OMIT_NODE_MICRO_LAYOUT;
     pub const NODE_SIZE_FIXED_GRAPH_SIZE: &'static LazyLock<Property<bool>> =
@@ -79,7 +100,7 @@ impl ForceOptions {
     pub const TOPDOWN_HIERARCHICAL_NODE_ASPECT_RATIO: &'static LazyLock<Property<f64>> =
         CoreOptions::TOPDOWN_HIERARCHICAL_NODE_ASPECT_RATIO;
     pub const TOPDOWN_NODE_TYPE: &'static LazyLock<Property<TopdownNodeTypes>> =
-        CoreOptions::TOPDOWN_NODE_TYPE;
+        &TOPDOWN_NODE_TYPE_PROPERTY;
     pub const NODE_SIZE_MINIMUM: &'static LazyLock<Property<KVector>> =
         CoreOptions::NODE_SIZE_MINIMUM;
 }

@@ -51,6 +51,23 @@ pub static SEARCH_ORDER_PROPERTY: LazyLock<Property<TreeifyingOrder>> = LazyLock
     Property::with_default("org.eclipse.elk.mrtree.searchOrder", TreeifyingOrder::Dfs)
 });
 
+static PADDING_PROPERTY: LazyLock<Property<ElkPadding>> =
+    LazyLock::new(|| Property::from_property(CoreOptions::PADDING, ElkPadding::with_any(20.0)));
+static SPACING_NODE_NODE_PROPERTY: LazyLock<Property<f64>> =
+    LazyLock::new(|| Property::from_property(CoreOptions::SPACING_NODE_NODE, 20.0));
+static SPACING_EDGE_NODE_PROPERTY: LazyLock<Property<f64>> =
+    LazyLock::new(|| Property::from_property(CoreOptions::SPACING_EDGE_NODE, 3.0));
+static ASPECT_RATIO_PROPERTY: LazyLock<Property<f64>> =
+    LazyLock::new(|| Property::from_property(CoreOptions::ASPECT_RATIO, f64::from(1.6_f32)));
+static PRIORITY_PROPERTY: LazyLock<Property<i32>> =
+    LazyLock::new(|| Property::from_property(CoreOptions::PRIORITY, 1));
+static SEPARATE_CONNECTED_COMPONENTS_PROPERTY: LazyLock<Property<bool>> =
+    LazyLock::new(|| Property::from_property(CoreOptions::SEPARATE_CONNECTED_COMPONENTS, true));
+static DIRECTION_PROPERTY: LazyLock<Property<Direction>> =
+    LazyLock::new(|| Property::from_property(CoreOptions::DIRECTION, Direction::Undefined));
+static TOPDOWN_NODE_TYPE_PROPERTY: LazyLock<Property<TopdownNodeTypes>> =
+    LazyLock::new(|| Property::from_property(CoreOptions::TOPDOWN_NODE_TYPE, TopdownNodeTypes::HierarchicalNode));
+
 impl MrTreeOptions {
     pub const ALGORITHM_ID: &'static str = "org.eclipse.elk.mrtree";
 
@@ -66,17 +83,17 @@ impl MrTreeOptions {
         &EDGE_ROUTING_MODE_PROPERTY;
     pub const SEARCH_ORDER: &'static LazyLock<Property<TreeifyingOrder>> = &SEARCH_ORDER_PROPERTY;
 
-    pub const PADDING: &'static LazyLock<Property<ElkPadding>> = CoreOptions::PADDING;
-    pub const SPACING_NODE_NODE: &'static LazyLock<Property<f64>> = CoreOptions::SPACING_NODE_NODE;
-    pub const SPACING_EDGE_NODE: &'static LazyLock<Property<f64>> = CoreOptions::SPACING_EDGE_NODE;
+    pub const PADDING: &'static LazyLock<Property<ElkPadding>> = &PADDING_PROPERTY;
+    pub const SPACING_NODE_NODE: &'static LazyLock<Property<f64>> = &SPACING_NODE_NODE_PROPERTY;
+    pub const SPACING_EDGE_NODE: &'static LazyLock<Property<f64>> = &SPACING_EDGE_NODE_PROPERTY;
     pub const SPACING_INDIVIDUAL: &'static LazyLock<Property<IndividualSpacings>> =
         CoreOptions::SPACING_INDIVIDUAL;
-    pub const ASPECT_RATIO: &'static LazyLock<Property<f64>> = CoreOptions::ASPECT_RATIO;
-    pub const PRIORITY: &'static LazyLock<Property<i32>> = CoreOptions::PRIORITY;
+    pub const ASPECT_RATIO: &'static LazyLock<Property<f64>> = &ASPECT_RATIO_PROPERTY;
+    pub const PRIORITY: &'static LazyLock<Property<i32>> = &PRIORITY_PROPERTY;
     pub const SEPARATE_CONNECTED_COMPONENTS: &'static LazyLock<Property<bool>> =
-        CoreOptions::SEPARATE_CONNECTED_COMPONENTS;
+        &SEPARATE_CONNECTED_COMPONENTS_PROPERTY;
     pub const DEBUG_MODE: &'static LazyLock<Property<bool>> = CoreOptions::DEBUG_MODE;
-    pub const DIRECTION: &'static LazyLock<Property<Direction>> = CoreOptions::DIRECTION;
+    pub const DIRECTION: &'static LazyLock<Property<Direction>> = &DIRECTION_PROPERTY;
     pub const INTERACTIVE: &'static LazyLock<Property<bool>> = CoreOptions::INTERACTIVE;
     pub const INTERACTIVE_LAYOUT: &'static LazyLock<Property<bool>> =
         CoreOptions::INTERACTIVE_LAYOUT;
@@ -102,5 +119,5 @@ impl MrTreeOptions {
     pub const TOPDOWN_HIERARCHICAL_NODE_ASPECT_RATIO: &'static LazyLock<Property<f64>> =
         CoreOptions::TOPDOWN_HIERARCHICAL_NODE_ASPECT_RATIO;
     pub const TOPDOWN_NODE_TYPE: &'static LazyLock<Property<TopdownNodeTypes>> =
-        CoreOptions::TOPDOWN_NODE_TYPE;
+        &TOPDOWN_NODE_TYPE_PROPERTY;
 }

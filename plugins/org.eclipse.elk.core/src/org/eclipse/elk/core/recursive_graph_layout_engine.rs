@@ -311,7 +311,7 @@ impl RecursiveGraphLayoutEngine {
                     continue;
                 }
 
-                let padding = read_node_prop(child, CoreOptions::PADDING)
+                let padding = with_node_properties_mut(child, |props| props.get_property_cached(CoreOptions::PADDING))
                     .unwrap_or_else(ElkPadding::new);
 
                 let mut handled = false;
@@ -358,7 +358,7 @@ impl RecursiveGraphLayoutEngine {
             }
         }
 
-        let padding = read_node_prop(layout_node, CoreOptions::PADDING)
+        let padding = with_node_properties_mut(layout_node, |props| props.get_property_cached(CoreOptions::PADDING))
             .unwrap_or_default();
         let (width, height) = node_dimensions(layout_node);
         let child_area_available_width = width - (padding.left + padding.right);

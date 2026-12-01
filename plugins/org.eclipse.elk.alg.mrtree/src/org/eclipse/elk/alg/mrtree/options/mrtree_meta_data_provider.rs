@@ -157,7 +157,7 @@ fn register_supports(registry: &mut dyn LayoutMetaDataRegistry) {
     );
     registry.add_option_support(algo, CoreOptions::SPACING_NODE_NODE.id(), arc_any(20.0_f64));
     registry.add_option_support(algo, CoreOptions::SPACING_EDGE_NODE.id(), arc_any(3.0_f64));
-    registry.add_option_support(algo, CoreOptions::ASPECT_RATIO.id(), arc_any(1.6_f64));
+    registry.add_option_support(algo, CoreOptions::ASPECT_RATIO.id(), arc_any(f64::from(1.6_f32)));
     registry.add_option_support(algo, CoreOptions::PRIORITY.id(), arc_any(1_i32));
     registry.add_option_support(
         algo,

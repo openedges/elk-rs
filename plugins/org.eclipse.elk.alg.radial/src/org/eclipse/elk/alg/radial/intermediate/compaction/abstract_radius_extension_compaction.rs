@@ -41,8 +41,9 @@ impl AbstractRadiusExtensionCompaction {
             let dy = y_pos - parent_y;
             let length = (dx * dx + dy * dy).sqrt();
 
-            let ux = dx * step / length;
-            let uy = dy * step / length;
+            let factor = step / length;
+            let ux = dx * factor;
+            let uy = dy * factor;
 
             if is_contracting {
                 shape.set_x(x_pos - ux - half_w);
@@ -89,7 +90,7 @@ impl AbstractRadiusExtensionCompaction {
             let y2 = y[j] - half_s;
             let w2 = w[j] + spacing;
             let h2 = h[j] + spacing;
-            if x1 < x2 + w2 && x2 < x1 + w1 && y1 < y2 + h2 && y2 < y1 + h1 {
+            if Self::overlap_bounds((x1, y1, w1, h1), (x2, y2, w2, h2)) {
                 *start_hint = i;
                 return true;
             }
@@ -117,8 +118,9 @@ impl AbstractRadiusExtensionCompaction {
             let dx = cx - parent_x;
             let dy = cy - parent_y;
             let length = (dx * dx + dy * dy).sqrt();
-            let ux = dx * step / length;
-            let uy = dy * step / length;
+            let factor = step / length;
+            let ux = dx * factor;
+            let uy = dy * factor;
             if is_contracting {
                 x[i] = cx - ux - half_w;
                 y[i] = cy - uy - half_h;
@@ -165,10 +167,21 @@ impl AbstractRadiusExtensionCompaction {
     }
 
     pub fn overlap(&self, node1: &ElkNodeRef, node2: &ElkNodeRef) -> bool {
-        let (x1, y1, width1, height1) = node_bounds(node1, self.spacing);
-        let (x2, y2, width2, height2) = node_bounds(node2, self.spacing);
-        let x_overlap = x1 < x2 + width2 && x2 < x1 + width1;
-        let y_overlap = y1 < y2 + height2 && y2 < y1 + height1;
+        Self::overlap_bounds(
+            node_bounds(node1, self.spacing),
+            node_bounds(node2, self.spacing),
+        )
+    }
+
+    #[inline]
+    pub(crate) fn overlap_bounds(
+        (x1, y1, width1, height1): (f64, f64, f64, f64),
+        (x2, y2, width2, height2): (f64, f64, f64, f64),
+    ) -> bool {
+        // Java tests the four possible corner overlaps. A shared left or
+        // top coordinate satisfies none of the strict corner comparisons.
+        let x_overlap = (x2 < x1 && x1 < x2 + width2) || (x1 < x2 && x2 < x1 + width1);
+        let y_overlap = (y2 < y1 && y1 < y2 + height2) || (y1 < y2 && y2 < y1 + height1);
         x_overlap && y_overlap
     }
 
@@ -184,7 +197,7 @@ impl AbstractRadiusExtensionCompaction {
             let j = if i < bounds.len() - 1 { i + 1 } else { 0 };
             let (x1, y1, w1, h1) = bounds[i];
             let (x2, y2, w2, h2) = bounds[j];
-            if x1 < x2 + w2 && x2 < x1 + w1 && y1 < y2 + h2 && y2 < y1 + h1 {
+            if Self::overlap_bounds((x1, y1, w1, h1), (x2, y2, w2, h2)) {
                 overlapping = true;
             }
         }

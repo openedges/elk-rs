@@ -12,6 +12,8 @@ use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ElkGraphUtil;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::{ElkConnectableShapeRef, ElkNodeRef};
 
 use crate::org::eclipse::elk::alg::radial::internal_properties::InternalProperties;
+use crate::org::eclipse::elk::alg::radial::options::AnnulusWedgeCriteria;
+use crate::org::eclipse::elk::alg::radial::p1position::wedge::AnnulusWedgeByNodeSpace;
 
 pub struct RadialUtil;
 
@@ -159,43 +161,53 @@ impl RadialUtil {
     ) {
         let mut successor_cache = HashMap::new();
         let mut leaf_cache = HashMap::new();
-        Self::build_caches_recursive(root, &mut successor_cache, &mut leaf_cache);
+        Self::build_caches_recursive(
+            root,
+            AnnulusWedgeCriteria::LeafNumber,
+            &mut successor_cache,
+            &mut leaf_cache,
+        );
         (successor_cache, leaf_cache)
     }
 
     pub(crate) fn build_tree_caches_fx(
         root: &ElkNodeRef,
+        wedge_criteria: AnnulusWedgeCriteria,
     ) -> (
         FxHashMap<usize, Vec<ElkNodeRef>>,
         FxHashMap<usize, f64>,
     ) {
         let mut successor_cache = FxHashMap::default();
-        let mut leaf_cache = FxHashMap::default();
-        Self::build_caches_recursive(root, &mut successor_cache, &mut leaf_cache);
-        (successor_cache, leaf_cache)
+        let mut wedge_cache = FxHashMap::default();
+        Self::build_caches_recursive(root, wedge_criteria, &mut successor_cache, &mut wedge_cache);
+        (successor_cache, wedge_cache)
     }
 
     fn build_caches_recursive<S: BuildHasher>(
         node: &ElkNodeRef,
+        wedge_criteria: AnnulusWedgeCriteria,
         successor_cache: &mut HashMap<usize, Vec<ElkNodeRef>, S>,
-        leaf_cache: &mut HashMap<usize, f64, S>,
+        wedge_cache: &mut HashMap<usize, f64, S>,
     ) -> f64 {
         let key = node_key(node);
-        if let Some(&count) = leaf_cache.get(&key) {
-            return count;
+        if let Some(&space) = wedge_cache.get(&key) {
+            return space;
         }
         let successors = Self::get_successors(node);
-        let count = if successors.is_empty() {
-            1.0
-        } else {
-            successors
-                .iter()
-                .map(|s| Self::build_caches_recursive(s, successor_cache, leaf_cache))
-                .sum()
+        let child_space = successors
+            .iter()
+            .map(|child| Self::build_caches_recursive(child, wedge_criteria, successor_cache, wedge_cache))
+            .sum();
+        let space = match wedge_criteria {
+            AnnulusWedgeCriteria::LeafNumber if successors.is_empty() => 1.0,
+            AnnulusWedgeCriteria::LeafNumber => child_space,
+            AnnulusWedgeCriteria::NodeSize => {
+                AnnulusWedgeByNodeSpace::combine_wedge_space(node, child_space)
+            }
         };
         successor_cache.insert(key, successors);
-        leaf_cache.insert(key, count);
-        count
+        wedge_cache.insert(key, space);
+        space
     }
 
     pub fn compare_polar(

@@ -1068,4 +1068,62 @@ mod tests {
         let value_err = layout_value(serde_json::from_str(dup_graph).unwrap(), "{}").unwrap_err();
         assert_eq!(streamed_err, value_err);
     }
+
+    #[test]
+    fn topdown_root_keeps_the_core_padding_read_before_algorithm_layout() {
+        for (algorithm, first_x) in [("mrtree", 12.0), ("force", 35.64073876233889)] {
+            let result = layout_value(json!({
+                "id": "root", "width": 300, "height": 300,
+                "layoutOptions": {
+                    "elk.algorithm": algorithm,
+                    "elk.topdownLayout": true,
+                    "elk.topdown.nodeType": "ROOT_NODE"
+                },
+                "children": [{"id":"n0","width":10,"height":10},{"id":"n1","width":10,"height":10}],
+                "edges": [{"id":"e0","sources":["n0"],"targets":["n1"]}]
+            }), "{}").unwrap();
+            assert!(
+                (result["children"][0]["x"].as_f64().unwrap() - first_x).abs() <= 1e-6,
+                "{algorithm}"
+            );
+        }
+    }
+
+    #[test]
+    fn algorithm_specific_defaults_match_java_on_a_fork_and_an_isolated_node() {
+        // ELK v0.12.2, default options. The extra component exercises packing
+        // and the two outgoing edges exercise MRTree's level-dependent routing.
+        for (algorithm, width, height) in [
+            ("force", 387.19922590605574, 352.43072782893483),
+            ("stress", 322.13329596693893, 322.4938787931747),
+            ("mrtree", 140.0, 170.0),
+        ] {
+            let children =
+                ["a", "b", "c", "d"].map(|id| json!({"id": id, "width": 40, "height": 30}));
+            let input = json!({
+                "id": "root",
+                "layoutOptions": {"org.eclipse.elk.algorithm": algorithm},
+                "children": children,
+                "edges": [
+                    {"id": "e0", "sources": ["a"], "targets": ["b"]},
+                    {"id": "e1", "sources": ["a"], "targets": ["c"]}
+                ]
+            });
+            let result = layout_value(input, "{}").unwrap();
+            assert!(
+                (result["width"].as_f64().unwrap() - width).abs() <= 1e-6,
+                "{algorithm}"
+            );
+            assert!(
+                (result["height"].as_f64().unwrap() - height).abs() <= 1e-6,
+                "{algorithm}"
+            );
+            if algorithm == "mrtree" {
+                let section = &result["edges"][0]["sections"][0];
+                assert_eq!(section["bendPoints"].as_array().unwrap().len(), 1);
+                assert_eq!(section["endPoint"]["x"].as_f64(), Some(40.0));
+                assert_eq!(section["endPoint"]["y"].as_f64(), Some(70.0));
+            }
+        }
+    }
 }

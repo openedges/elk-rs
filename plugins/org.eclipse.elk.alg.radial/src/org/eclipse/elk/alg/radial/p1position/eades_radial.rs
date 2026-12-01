@@ -9,8 +9,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::util::IElkProgressMonitor;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef;
 
 use crate::org::eclipse::elk::alg::radial::intermediate::optimization::IEvaluation;
-use crate::org::eclipse::elk::alg::radial::options::RadialOptions;
-use crate::org::eclipse::elk::alg::radial::p1position::wedge::IAnnulusWedgeCriteria;
+use crate::org::eclipse::elk::alg::radial::options::{AnnulusWedgeCriteria, RadialOptions};
 use crate::org::eclipse::elk::alg::radial::radial_layout_phases::RadialLayoutPhases;
 use crate::org::eclipse::elk::alg::radial::radial_util::RadialUtil;
 use crate::org::eclipse::elk::alg::radial::sorting::IRadialSorter;
@@ -29,8 +28,8 @@ struct RadialSoA {
     half_w: Vec<f64>,
     /// Half-height per node (height / 2.0)
     half_h: Vec<f64>,
-    /// Leaf count per node
-    leaf_count: Vec<f64>,
+    /// Wedge space required per node
+    wedge_space: Vec<f64>,
 }
 
 impl RadialSoA {
@@ -38,7 +37,7 @@ impl RadialSoA {
     fn build(
         root: &ElkNodeRef,
         successor_cache: &FxHashMap<usize, Vec<ElkNodeRef>>,
-        leaf_cache: &FxHashMap<usize, f64>,
+        wedge_cache: &FxHashMap<usize, f64>,
     ) -> Self {
         // BFS to discover all nodes
         let mut nodes: Vec<ElkNodeRef> = Vec::new();
@@ -67,7 +66,7 @@ impl RadialSoA {
         let n = nodes.len();
         let mut half_w = vec![0.0; n];
         let mut half_h = vec![0.0; n];
-        let mut leaf_count = vec![1.0; n];
+        let mut wedge_space = vec![1.0; n];
 
         for (i, node) in nodes.iter().enumerate() {
             // Single borrow to extract sizes
@@ -78,8 +77,8 @@ impl RadialSoA {
             drop(node_mut);
 
             let nk = Rc::as_ptr(node) as usize;
-            if let Some(&lc) = leaf_cache.get(&nk) {
-                leaf_count[i] = lc;
+            if let Some(&space) = wedge_cache.get(&nk) {
+                wedge_space[i] = space;
             }
         }
 
@@ -88,7 +87,7 @@ impl RadialSoA {
             key_to_idx,
             half_w,
             half_h,
-            leaf_count,
+            wedge_space,
         }
     }
 
@@ -110,14 +109,14 @@ impl EadesRadial {
         root: &ElkNodeRef,
         radius: f64,
         sorter: &mut Option<Box<dyn IRadialSorter>>,
-        _annulus: &dyn IAnnulusWedgeCriteria,
+        wedge_criteria: AnnulusWedgeCriteria,
         optimizer: Option<&dyn IEvaluation>,
     ) {
-        // Pre-compute successor and leaf count caches (one traversal for the entire tree)
-        let (successor_cache, leaf_cache) = RadialUtil::build_tree_caches_fx(root);
+        // Pre-compute successors and wedge space in one traversal of the tree.
+        let (successor_cache, wedge_cache) = RadialUtil::build_tree_caches_fx(root, wedge_criteria);
 
         // Build SoA for size data
-        let soa = RadialSoA::build(root, &successor_cache, &leaf_cache);
+        let soa = RadialSoA::build(root, &successor_cache, &wedge_cache);
 
         let mut optimal_offset = 0.0;
         let mut optimal_value = f64::MAX;
@@ -178,18 +177,16 @@ impl EadesRadial {
 
         soa.center_node(idx, x_pos, y_pos);
 
-        let number_of_leafs = soa.leaf_count[idx];
+        let wedge_space = soa.wedge_space[idx];
 
-        let ratio = if (current_radius + radius).abs() < f64::EPSILON {
-            1.0
-        } else {
-            (current_radius / (current_radius + radius)).clamp(-1.0, 1.0)
-        };
-        let tau = 2.0 * ratio.acos();
+        // Keep Java's evaluation order. For a positive radius, acos returns NaN
+        // and each successor keeps its share of the assigned wedge.
+        #[allow(clippy::eq_op)]
+        let tau = 2.0 * (current_radius / current_radius + radius).acos();
         let (s, mut alpha) = if tau < max_alpha - min_alpha {
-            (tau / number_of_leafs, (min_alpha + max_alpha - tau) / 2.0)
+            (tau / wedge_space, (min_alpha + max_alpha - tau) / 2.0)
         } else {
-            ((max_alpha - min_alpha) / number_of_leafs, min_alpha)
+            ((max_alpha - min_alpha) / wedge_space, min_alpha)
         };
 
         // Get successor ElkNodeRefs for sorting (sorter needs actual refs)
@@ -210,7 +207,7 @@ impl EadesRadial {
                 Some(&ci) => ci,
                 None => continue,
             };
-            let number_of_child_leafs = soa.leaf_count[child_idx];
+            let child_wedge = s * soa.wedge_space[child_idx];
 
             Self::position_nodes_soa(
                 soa,
@@ -221,10 +218,10 @@ impl EadesRadial {
                 successor_cache,
                 current_radius + radius,
                 alpha,
-                alpha + s * number_of_child_leafs,
+                alpha + child_wedge,
                 optimal_offset,
             );
-            alpha += s * number_of_child_leafs;
+            alpha += child_wedge;
         }
     }
 }
@@ -263,14 +260,14 @@ impl ILayoutPhase<RadialLayoutPhases, ElkNodeRef> for EadesRadial {
             )
         };
         let mut sorter = sorter_opt.unwrap_or_default().create();
-        let annulus = wedge_opt.unwrap_or_default().create();
+        let wedge_criteria = wedge_opt.unwrap_or_default();
         let optimizer = optim_opt.unwrap_or_default().create();
 
         Self::translate(
             &root,
             radius,
             &mut sorter,
-            annulus.as_ref(),
+            wedge_criteria,
             optimizer.as_deref(),
         );
 

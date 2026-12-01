@@ -9,7 +9,7 @@ use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef;
 
 use crate::org::eclipse::elk::alg::radial::intermediate::compaction::AbstractRadiusExtensionCompaction;
 use crate::org::eclipse::elk::alg::radial::intermediate::overlaps::IOverlapRemoval;
-use crate::org::eclipse::elk::alg::radial::options::RadialOptions;
+use crate::org::eclipse::elk::alg::radial::options::{AnnulusWedgeCriteria, RadialOptions};
 use crate::org::eclipse::elk::alg::radial::radial_util::RadialUtil;
 use crate::org::eclipse::elk::alg::radial::sorting::IRadialSorter;
 
@@ -85,8 +85,9 @@ impl RadiusExtensionOverlapRemoval {
                 let dx = cx - root_cx;
                 let dy = cy - root_cy;
                 let len = (dx * dx + dy * dy).sqrt();
-                let vx = dx * step / len;
-                let vy = dy * step / len;
+                let factor = step / len;
+                let vx = dx * factor;
+                let vy = dy * factor;
                 if !vx.is_finite() || !vy.is_finite() {
                     all_finite = false;
                     break;
@@ -100,13 +101,19 @@ impl RadiusExtensionOverlapRemoval {
                     if !(a > lo && a < hi) {
                         return 0;
                     }
-                    let needed = if b > 0.0 {
+                    let mut needed = if b > 0.0 {
                         (hi - a) / b
                     } else if b < 0.0 {
                         (lo - a) / b
                     } else {
                         return 10_000;
                     };
+                    // The corner test also separates a pair when its left or
+                    // top coordinates coincide. Do not jump past that crossing.
+                    let crossing = -a / b;
+                    if crossing > 0.0 {
+                        needed = needed.min(crossing);
+                    }
                     if needed.is_nan() || needed <= 0.0 {
                         0
                     } else if !needed.is_finite() || needed >= 10_000.0 {
@@ -130,7 +137,10 @@ impl RadiusExtensionOverlapRemoval {
                     let y2 = ys[j] - half_s;
                     let w2 = ws[j] + spacing;
                     let h2 = hs[j] + spacing;
-                    if !(x1 < x2 + w2 && x2 < x1 + w1 && y1 < y2 + h2 && y2 < y1 + h1) {
+                    if !AbstractRadiusExtensionCompaction::overlap_bounds(
+                        (x1, y1, w1, h1),
+                        (x2, y2, w2, h2),
+                    ) {
                         continue;
                     }
                     // x1 < x2 + w2  <=>  xs[i] - xs[j] < +(ws[j] + spacing)
@@ -286,7 +296,8 @@ impl IOverlapRemoval for RadiusExtensionOverlapRemoval {
         self.base.set_spacing(spacing);
 
         // Build successor cache once for the entire tree
-        let (successor_cache, _leaf_cache) = RadialUtil::build_tree_caches_fx(&root);
+        let (successor_cache, _leaf_cache) =
+            RadialUtil::build_tree_caches_fx(&root, AnnulusWedgeCriteria::LeafNumber);
 
         // Pre-compute root center once
         let (root_cx, root_cy) = {

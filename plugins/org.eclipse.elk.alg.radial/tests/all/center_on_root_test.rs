@@ -1,5 +1,6 @@
+use org_eclipse_elk_alg_radial::org::eclipse::elk::alg::radial::intermediate::compaction::AbstractRadiusExtensionCompaction;
 use org_eclipse_elk_alg_radial::org::eclipse::elk::alg::radial::options::{
-    RadialMetaDataProvider, RadialOptions,
+    AnnulusWedgeCriteria, RadialMetaDataProvider, RadialOptions,
 };
 use org_eclipse_elk_alg_radial::org::eclipse::elk::alg::radial::RadialLayoutProvider;
 use org_eclipse_elk_core::org::eclipse::elk::core::data::LayoutMetaDataService;
@@ -117,6 +118,103 @@ fn test_larger_graph_centering() {
 
     assert!((parent_w / 2.0 - (root_x + margins.left + root_w / 2.0)).abs() < 0.1);
     assert!((parent_h / 2.0 - (root_y + margins.top + root_h / 2.0)).abs() < 0.1);
+}
+
+#[test]
+fn test_java_positions_on_aligned_star() {
+    init_radial_options();
+
+    // With this radius no overlap removal is needed. Java gives each
+    // child half the root wedge, placing them on opposite sides.
+    let parent = ElkGraphUtil::create_graph();
+    let root = ElkGraphUtil::create_node(Some(parent.clone()));
+    let first = ElkGraphUtil::create_node(Some(parent.clone()));
+    let second = ElkGraphUtil::create_node(Some(parent.clone()));
+    for child in [&first, &second] {
+        ElkGraphUtil::create_simple_edge(
+            ElkConnectableShapeRef::Node(root.clone()),
+            ElkConnectableShapeRef::Node(child.clone()),
+        );
+    }
+    for node in [&root, &first, &second] {
+        set_dimensions(node, 40.0, 30.0);
+    }
+
+    set_node_property(
+        &parent,
+        CoreOptions::ALGORITHM,
+        RadialOptions::ALGORITHM_ID.to_string(),
+    );
+    set_node_property(&parent, RadialOptions::RADIUS, 1000.0);
+    RadialLayoutProvider::new().layout(&parent, &mut BasicProgressMonitor::new());
+
+    for (node, expected_y) in [(&root, 1012.0), (&first, 2012.0), (&second, 12.0)] {
+        let (x, y, _, _) = node_bounds(node);
+        assert!((x - 12.0).abs() < 1e-6, "x = {x}, expected 12");
+        assert!(
+            (y - expected_y).abs() < 1e-6,
+            "y = {y}, expected {expected_y}"
+        );
+    }
+}
+
+#[test]
+fn test_wedge_criteria_use_different_weights_for_unequal_sizes() {
+    init_radial_options();
+    let parent = ElkGraphUtil::create_graph();
+    let root = ElkGraphUtil::create_node(Some(parent.clone()));
+    let first = ElkGraphUtil::create_node(Some(parent.clone()));
+    let second = ElkGraphUtil::create_node(Some(parent.clone()));
+    for child in [&first, &second] {
+        ElkGraphUtil::create_simple_edge(
+            ElkConnectableShapeRef::Node(root.clone()),
+            ElkConnectableShapeRef::Node(child.clone()),
+        );
+    }
+    set_dimensions(&root, 40.0, 30.0);
+    set_dimensions(&first, 40.0, 30.0);
+    set_dimensions(&second, 80.0, 60.0);
+    set_node_property(&parent, RadialOptions::RADIUS, 1000.0);
+
+    // Java's node-size criterion allocates a 1:2 share of the root wedge.
+    // The leaf-number criterion gives both children the same share.
+    for (criteria, expected_x, expected_y) in [
+        (AnnulusWedgeCriteria::NodeSize, 500.0, 866.025403784439),
+        (AnnulusWedgeCriteria::LeafNumber, 0.0, 1000.0),
+    ] {
+        set_node_property(&parent, RadialOptions::WEDGE_CRITERIA, criteria);
+        RadialLayoutProvider::new().layout(&parent, &mut BasicProgressMonitor::new());
+        let (rx, ry, rw, rh) = node_bounds(&root);
+        for (child, sign) in [(&first, 1.0), (&second, -1.0)] {
+            let (x, y, w, h) = node_bounds(child);
+            assert!((x + w / 2.0 - rx - rw / 2.0 - sign * expected_x).abs() < 1e-6);
+            assert!((y + h / 2.0 - ry - rh / 2.0 - sign * expected_y).abs() < 1e-6);
+        }
+    }
+}
+
+#[test]
+fn test_java_corner_overlap_requires_distinct_left_and_top_coordinates() {
+    let first = ElkGraphUtil::create_node(None);
+    let second = ElkGraphUtil::create_node(None);
+    let geometry = AbstractRadiusExtensionCompaction::new();
+    set_dimensions(&first, 40.0, 30.0);
+    set_dimensions(&second, 40.0, 30.0);
+
+    for (x, y, overlaps) in [(0.0, 5.0, false), (5.0, 0.0, false), (5.0, 5.0, true)] {
+        second.borrow_mut().connectable().shape().set_location(x, y);
+        assert_eq!(geometry.overlap(&first, &second), overlaps);
+        assert_eq!(
+            AbstractRadiusExtensionCompaction::overlap_layer_soa(
+                &[0.0, x],
+                &[0.0, y],
+                &[40.0, 40.0],
+                &[30.0, 30.0],
+                0.0,
+            ),
+            overlaps,
+        );
+    }
 }
 
 #[test]

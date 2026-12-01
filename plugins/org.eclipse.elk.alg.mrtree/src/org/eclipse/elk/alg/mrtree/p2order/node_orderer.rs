@@ -82,8 +82,7 @@ impl ILayoutPhase<TreeLayoutPhases, TGraphRef> for NodeOrderer {
         if weighting != OrderWeighting::ModelOrder {
             config.add(std::sync::Arc::new(IntermediateProcessorStrategy::FanProc));
         }
-        // LevelProc removed — InternalProperties::LEVEL is unused
-
+        config.add(std::sync::Arc::new(IntermediateProcessorStrategy::LevelProc));
         Some(config)
     }
 }

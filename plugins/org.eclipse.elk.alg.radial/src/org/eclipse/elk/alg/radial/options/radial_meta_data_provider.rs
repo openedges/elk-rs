@@ -29,6 +29,15 @@ impl ILayoutMetaDataProvider for RadialMetaDataProvider {
 
 const TARGET_PARENTS: [LayoutOptionTarget; 1] = [LayoutOptionTarget::Parents];
 const TARGET_NODES: [LayoutOptionTarget; 1] = [LayoutOptionTarget::Nodes];
+const WEDGE_CRITERIA: [(&str, AnnulusWedgeCriteria); 2] = [
+    ("LEAF_NUMBER", AnnulusWedgeCriteria::LeafNumber),
+    ("NODE_SIZE", AnnulusWedgeCriteria::NodeSize),
+];
+const SORTING_STRATEGIES: [(&str, SortingStrategy); 3] = [
+    ("NONE", SortingStrategy::None),
+    ("POLAR_COORDINATE", SortingStrategy::PolarCoordinate),
+    ("ID", SortingStrategy::Id),
+];
 
 fn register_algorithm(registry: &mut dyn LayoutMetaDataRegistry) {
     let mut data = LayoutAlgorithmData::new(RadialOptions::ALGORITHM_ID);
@@ -230,6 +239,7 @@ fn register_option<T: Clone + Send + Sync + 'static>(
     lower_bound: Option<Arc<dyn Any + Send + Sync>>,
 ) {
     let default_value = property_default_any(property);
+    let type_id = TypeId::of::<T>();
     let mut builder = LayoutOptionData::builder()
         .id(property.id())
         .option_type(option_type)
@@ -238,14 +248,39 @@ fn register_option<T: Clone + Send + Sync + 'static>(
         .description(description)
         .targets(targets.iter().copied().collect::<HashSet<_>>())
         .visibility(visibility)
-        .value_type_id(TypeId::of::<T>());
+        .value_type_id(type_id);
     if let Some(group) = group {
         builder = builder.group(group);
     }
     if lower_bound.is_some() {
         builder = builder.lower_bound(lower_bound);
     }
+    if type_id == TypeId::of::<AnnulusWedgeCriteria>() {
+        builder = builder
+            .choices(WEDGE_CRITERIA.iter().map(|(name, _)| (*name).into()).collect())
+            .parser(Arc::new(|value| {
+                parse_named_enum(value, &WEDGE_CRITERIA)
+                    .map(|criteria| Arc::new(criteria) as Arc<dyn Any + Send + Sync>)
+            }));
+    } else if type_id == TypeId::of::<SortingStrategy>() {
+        builder = builder
+            .choices(SORTING_STRATEGIES.iter().map(|(name, _)| (*name).into()).collect())
+            .parser(Arc::new(|value| {
+                parse_named_enum(value, &SORTING_STRATEGIES)
+                    .map(|strategy| Arc::new(strategy) as Arc<dyn Any + Send + Sync>)
+            }));
+    }
     registry.register_option(builder.create());
+}
+
+fn parse_named_enum<T: Copy>(value: &str, choices: &[(&str, T)]) -> Option<T> {
+    if let Ok(index) = value.parse::<usize>() {
+        return choices.get(index).map(|(_, option)| *option);
+    }
+    choices
+        .iter()
+        .find(|(name, _)| *name == value)
+        .map(|(_, option)| *option)
 }
 
 fn property_default_any<T: Clone + Send + Sync + 'static>(

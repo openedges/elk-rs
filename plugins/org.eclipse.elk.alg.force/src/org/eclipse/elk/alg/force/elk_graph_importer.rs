@@ -319,7 +319,7 @@ impl IGraphImporter<ElkNodeRef> for ElkGraphImporter {
                 .shape()
                 .graph_element()
                 .properties_mut()
-                .get_property(ForceOptions::PADDING)
+                .get_property_cached(ForceOptions::PADDING)
                 .unwrap_or_else(|| ElkPadding::with_any(0.0))
         };
         let offset = KVector::with_values(padding.left - min_x, padding.top - min_y);
