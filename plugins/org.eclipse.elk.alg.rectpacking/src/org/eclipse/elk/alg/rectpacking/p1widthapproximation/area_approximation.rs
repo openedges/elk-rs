@@ -1,8 +1,13 @@
+use std::collections::HashSet;
+use std::rc::Rc;
+
 use org_eclipse_elk_core::org::eclipse::elk::core::math::ElkPadding;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef;
 
 use crate::org::eclipse::elk::alg::rectpacking::options::OptimizationGoal;
-use crate::org::eclipse::elk::alg::rectpacking::p1widthapproximation::calculations::Calculations;
+use crate::org::eclipse::elk::alg::rectpacking::p1widthapproximation::calculations::{
+    Calculations, PlacedRects,
+};
 use crate::org::eclipse::elk::alg::rectpacking::p1widthapproximation::{
     AreaFilter, AspectRatioFilter, BestCandidateFilter, ScaleMeasureFilter,
 };
@@ -29,22 +34,23 @@ impl AreaApproximation {
         node_node_spacing: f64,
         padding: &ElkPadding,
     ) -> DrawingData {
-        let first_rect = rectangles
-            .first()
-            .expect("at least one rectangle needed")
-            .clone();
-        {
-            let mut first_mut = first_rect.borrow_mut();
-            first_mut.connectable().shape().set_location(0.0, 0.0);
-        }
-        let mut placed_rects: Vec<ElkNodeRef> = Vec::new();
-        placed_rects.push(first_rect.clone());
-        let mut last_placed = first_rect.clone();
+        let first_rect = rectangles.first().expect("at least one rectangle needed");
         let (initial_width, initial_height) = {
-            let mut last_mut = last_placed.borrow_mut();
-            let shape = last_mut.connectable().shape();
+            let mut first_mut = first_rect.borrow_mut();
+            let shape = first_mut.connectable().shape();
+            shape.set_location(0.0, 0.0);
             (shape.width(), shape.height())
         };
+        let mut placed_rects = self.lp_shift.then(|| {
+            let mut borders = PlacedRects::with_capacity(rectangles.len());
+            borders.push(0.0 + initial_width, 0.0 + initial_height);
+            let mut nodes = HashSet::with_capacity(rectangles.len());
+            nodes.insert(Rc::as_ptr(first_rect));
+            (borders, nodes)
+        });
+        let mut last_placed = first_rect;
+        let (mut last_x, mut last_y) = (0.0, 0.0);
+        let (mut last_width, mut last_height) = (initial_width, initial_height);
         let mut current_values = DrawingData::new(
             self.aspect_ratio,
             initial_width,
@@ -52,54 +58,100 @@ impl AreaApproximation {
             DrawingDataDescriptor::WholeDrawing,
         );
 
-        for to_place in rectangles.iter().skip(1).cloned() {
-            let opt1 = self.calc_values_for_opt(
+        for (index, to_place) in rectangles.iter().enumerate().skip(1) {
+            let (rect_width, rect_height) = {
+                let mut node = to_place.borrow_mut();
+                let shape = node.connectable().shape();
+                (shape.width(), shape.height())
+            };
+            let drawing_width = current_values.drawing_width();
+            let drawing_height = current_values.drawing_height();
+            let lpr_x = last_x + last_width + node_node_spacing;
+            let lpb_y = last_y + last_height + node_node_spacing;
+            let (lpr_y, lpb_x) = if !self.lp_shift {
+                (last_y, last_x)
+            } else if let Some((borders, _)) = &placed_rects {
+                (
+                    borders.shifted_coordinate::<0>(lpr_x, last_y, node_node_spacing),
+                    borders.shifted_coordinate::<1>(lpb_y, last_x, node_node_spacing),
+                )
+            } else {
+                let placed = &rectangles[..index];
+                (
+                    Calculations::calculate_y_for_lpr(
+                        lpr_x,
+                        placed,
+                        last_placed,
+                        node_node_spacing,
+                    ),
+                    Calculations::calculate_x_for_lpb(
+                        lpb_y,
+                        placed,
+                        last_placed,
+                        node_node_spacing,
+                    ),
+                )
+            };
+            let opt1 = DrawingData::with_coordinates(
+                self.aspect_ratio,
+                Calculations::width_lpr_or_lpb(drawing_width, lpr_x, rect_width),
+                Calculations::height_lpr_or_lpb(drawing_height, lpr_y, rect_height),
                 DrawingDataDescriptor::CandidatePositionLastPlacedRight,
-                &to_place,
-                &last_placed,
-                &current_values,
-                &placed_rects,
-                node_node_spacing,
+                lpr_x,
+                lpr_y,
             );
-            let opt2 = self.calc_values_for_opt(
+            let opt2 = DrawingData::with_coordinates(
+                self.aspect_ratio,
+                Calculations::width_lpr_or_lpb(drawing_width, lpb_x, rect_width),
+                Calculations::height_lpr_or_lpb(drawing_height, lpb_y, rect_height),
                 DrawingDataDescriptor::CandidatePositionLastPlacedBelow,
-                &to_place,
-                &last_placed,
-                &current_values,
-                &placed_rects,
-                node_node_spacing,
+                lpb_x,
+                lpb_y,
             );
-            let opt3 = self.calc_values_for_opt(
+            let wdr_x = drawing_width + node_node_spacing;
+            let opt3 = DrawingData::with_coordinates(
+                self.aspect_ratio,
+                wdr_x + rect_width,
+                drawing_height.max(rect_height),
                 DrawingDataDescriptor::CandidatePositionWholeDrawingRight,
-                &to_place,
-                &last_placed,
-                &current_values,
-                &placed_rects,
-                node_node_spacing,
+                wdr_x,
+                0.0,
             );
-            let opt4 = self.calc_values_for_opt(
+            let wdb_y = drawing_height + node_node_spacing;
+            let opt4 = DrawingData::with_coordinates(
+                self.aspect_ratio,
+                drawing_width.max(rect_width),
+                wdb_y + rect_height,
                 DrawingDataDescriptor::CandidatePositionWholeDrawingBelow,
-                &to_place,
-                &last_placed,
-                &current_values,
-                &placed_rects,
-                node_node_spacing,
+                0.0,
+                wdb_y,
             );
 
-            let best_opt =
-                self.find_best_candidate(opt1, opt2, opt3, opt4, &to_place, &last_placed, padding);
+            let mut best_opt =
+                self.find_best_candidate(opt1, opt2, opt3, opt4, to_place, last_placed, padding);
 
+            last_x = best_opt.next_x_coordinate();
+            last_y = best_opt.next_y_coordinate();
+            last_width = rect_width;
+            last_height = rect_height;
             {
                 let mut to_place_mut = to_place.borrow_mut();
-                let shape = to_place_mut.connectable().shape();
-                shape.set_x(best_opt.next_x_coordinate());
-                shape.set_y(best_opt.next_y_coordinate());
+                to_place_mut
+                    .connectable()
+                    .shape()
+                    .set_location(last_x, last_y);
             }
-            let mut updated = best_opt;
-            updated.set_placement_option(DrawingDataDescriptor::WholeDrawing);
-            current_values = updated;
-            last_placed = to_place.clone();
-            placed_rects.push(to_place);
+            if let Some((borders, nodes)) = &mut placed_rects {
+                if nodes.insert(Rc::as_ptr(to_place)) {
+                    borders.push(last_x + last_width, last_y + last_height);
+                } else {
+                    // Earlier occurrences of this node now have the new position too.
+                    placed_rects = None;
+                }
+            }
+            best_opt.set_placement_option(DrawingDataDescriptor::WholeDrawing);
+            current_values = best_opt;
+            last_placed = to_place;
         }
 
         current_values
@@ -239,84 +291,5 @@ impl AreaApproximation {
         }
 
         drawing1.clone()
-    }
-
-    fn calc_values_for_opt(
-        &self,
-        option: DrawingDataDescriptor,
-        to_place: &ElkNodeRef,
-        last_placed: &ElkNodeRef,
-        drawing: &DrawingData,
-        placed_rects: &[ElkNodeRef],
-        node_node_spacing: f64,
-    ) -> DrawingData {
-        let mut x = 0.0;
-        let mut y = 0.0;
-        let drawing_width = drawing.drawing_width();
-        let drawing_height = drawing.drawing_height();
-        // Single borrow each: extract all geometry upfront
-        let (width_to_place, height_to_place) = {
-            let mut tp = to_place.borrow_mut();
-            let s = tp.connectable().shape();
-            (s.width(), s.height())
-        };
-        let (last_x, last_y, last_width, last_height) = {
-            let mut lp = last_placed.borrow_mut();
-            let s = lp.connectable().shape();
-            (s.x(), s.y(), s.width(), s.height())
-        };
-        let width;
-        let height;
-
-        match option {
-            DrawingDataDescriptor::CandidatePositionLastPlacedRight => {
-                x = last_x + last_width + node_node_spacing;
-                if self.lp_shift {
-                    y = Calculations::calculate_y_for_lpr(
-                        x,
-                        placed_rects,
-                        last_placed,
-                        node_node_spacing,
-                    );
-                } else {
-                    y = last_y;
-                }
-                width = Calculations::width_lpr_or_lpb(drawing_width, x, width_to_place);
-                height = Calculations::height_lpr_or_lpb(drawing_height, y, height_to_place);
-            }
-            DrawingDataDescriptor::CandidatePositionLastPlacedBelow => {
-                y = last_y + last_height + node_node_spacing;
-                if self.lp_shift {
-                    x = Calculations::calculate_x_for_lpb(
-                        y,
-                        placed_rects,
-                        last_placed,
-                        node_node_spacing,
-                    );
-                } else {
-                    x = last_x;
-                }
-                width = Calculations::width_lpr_or_lpb(drawing_width, x, width_to_place);
-                height = Calculations::height_lpr_or_lpb(drawing_height, y, height_to_place);
-            }
-            DrawingDataDescriptor::CandidatePositionWholeDrawingRight => {
-                x = drawing_width + node_node_spacing;
-                y = 0.0;
-                width = drawing_width + node_node_spacing + width_to_place;
-                height = drawing_height.max(height_to_place);
-            }
-            DrawingDataDescriptor::CandidatePositionWholeDrawingBelow => {
-                x = 0.0;
-                y = drawing_height + node_node_spacing;
-                width = drawing_width.max(width_to_place);
-                height = drawing_height + node_node_spacing + height_to_place;
-            }
-            DrawingDataDescriptor::WholeDrawing => {
-                width = drawing_width;
-                height = drawing_height;
-            }
-        }
-
-        DrawingData::with_coordinates(self.aspect_ratio, width, height, option, x, y)
     }
 }

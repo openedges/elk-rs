@@ -1,3 +1,4 @@
+mod area_approximation_test;
 mod interactive_node_reorderer_test;
 mod issue_1214_test;
 mod issue_583_test;

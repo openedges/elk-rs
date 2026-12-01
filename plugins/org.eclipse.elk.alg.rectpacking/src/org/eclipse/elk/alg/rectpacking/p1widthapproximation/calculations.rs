@@ -2,6 +2,64 @@ use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef;
 
 use crate::org::eclipse::elk::alg::rectpacking::util::DrawingData;
 
+const BORDER_BLOCK_LEN: usize = 16;
+
+pub(super) struct PlacedRects {
+    borders: Vec<[f64; 2]>,
+    block_max: Vec<[f64; 2]>,
+}
+
+impl PlacedRects {
+    pub(super) fn with_capacity(capacity: usize) -> Self {
+        Self {
+            borders: Vec::with_capacity(capacity),
+            block_max: Vec::with_capacity(capacity.div_ceil(BORDER_BLOCK_LEN)),
+        }
+    }
+
+    pub(super) fn push(&mut self, right: f64, bottom: f64) {
+        if self.borders.len().is_multiple_of(BORDER_BLOCK_LEN) {
+            self.block_max.push([right, bottom]);
+        } else if let Some(max) = self.block_max.last_mut() {
+            max[0] = max[0].max(right);
+            max[1] = max[1].max(bottom);
+        }
+        self.borders.push([right, bottom]);
+    }
+
+    pub(super) fn shifted_coordinate<const AXIS: usize>(
+        &self,
+        coordinate: f64,
+        last_cross_coordinate: f64,
+        spacing: f64,
+    ) -> f64 {
+        let cross_axis = 1 - AXIS;
+        let mut closest = None;
+        let mut closest_distance = f64::NAN;
+
+        // A block's maximum is the most favorable border for each strict comparison.
+        // Check actual borders in placement order whenever both comparisons can pass.
+        for (borders, max) in self.borders.chunks(BORDER_BLOCK_LEN).zip(&self.block_max) {
+            if coordinate < max[AXIS] + spacing
+                && (closest.is_none() || last_cross_coordinate - max[cross_axis] < closest_distance)
+            {
+                for border in borders {
+                    if coordinate < border[AXIS] + spacing {
+                        let distance = last_cross_coordinate - border[cross_axis];
+                        // The first eligible border wins even when its distance is NaN.
+                        // Strict distance comparison keeps the first of any tied borders.
+                        if closest.is_none() || distance < closest_distance {
+                            closest = Some(border[cross_axis]);
+                            closest_distance = distance;
+                        }
+                    }
+                }
+            }
+        }
+        closest.map_or(0.0, |border| border + spacing)
+    }
+}
+
 pub struct Calculations;
 
 impl Calculations {
@@ -122,5 +180,4 @@ impl Calculations {
             - last_placed.borrow_mut().connectable().shape().y();
         width_lpb * height_lpb
     }
-
 }
