@@ -1,3 +1,4 @@
+pub mod binary_api;
 pub mod elk_graph_json;
 pub mod json_adapter;
 pub mod json_exporter;

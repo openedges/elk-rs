@@ -41,8 +41,22 @@ function getWasm() {
 // --- Command handling (shared between Web Worker and FakeWorker) ---
 
 var workerTextEncoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+var workerTextDecoder = typeof TextDecoder !== 'undefined' ? new TextDecoder('utf-8') : null;
 var workerEmptyOptionsUtf8 = workerTextEncoder ? workerTextEncoder.encode('{}') : null;
 var WORKER_BYTES_MIN_LEN = 256;
+
+var workerWasmMemCache = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+function getWorkerWasmMemory(backend) {
+  if (workerWasmMemCache) {
+    var mem = workerWasmMemCache.get(backend);
+    if (!mem) {
+      mem = backend.wasm_memory();
+      workerWasmMemCache.set(backend, mem);
+    }
+    return mem;
+  }
+  return backend.wasm_memory();
+}
 
 function serializeOptions(layoutOptions) {
   if (!layoutOptions) {
@@ -72,6 +86,23 @@ function handleCommand(backend, msg) {
       var optionsJson = serializeOptions(msg.layoutOptions);
       var resultJson;
       if (workerTextEncoder
+          && workerTextDecoder
+          && typeof backend.layout_json_io === 'function'
+          && typeof backend.wasm_memory === 'function'
+          && typeof backend.io_input_ptr === 'function'
+          && typeof backend.io_output_ptr === 'function'
+          && typeof graphJson === 'string'
+          && graphJson.length >= WORKER_BYTES_MIN_LEN) {
+        var mem = getWorkerWasmMemory(backend);
+        var maxBytes = graphJson.length * 3 + optionsJson.length * 3;
+        var inPtr = backend.io_input_ptr(maxBytes);
+        var inView = new Uint8Array(mem.buffer, inPtr, maxBytes);
+        var gRes = workerTextEncoder.encodeInto(graphJson, inView);
+        var oRes = workerTextEncoder.encodeInto(optionsJson, inView.subarray(gRes.written));
+        var outLen = backend.layout_json_io(gRes.written, oRes.written);
+        var outPtr = backend.io_output_ptr();
+        resultJson = workerTextDecoder.decode(new Uint8Array(mem.buffer, outPtr, outLen));
+      } else if (workerTextEncoder
           && typeof backend.layout_json_bytes === 'function'
           && typeof graphJson === 'string'
           && graphJson.length >= WORKER_BYTES_MIN_LEN) {

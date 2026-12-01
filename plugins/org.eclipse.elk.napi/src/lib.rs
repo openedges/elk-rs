@@ -5,7 +5,9 @@ extern crate napi_derive;
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-use org_eclipse_elk_graph_json::org::eclipse::elk::graph::json::layout_api;
+use napi::bindgen_prelude::{Buffer, Uint8Array};
+
+use org_eclipse_elk_graph_json::org::eclipse::elk::graph::json::{binary_api, layout_api};
 
 /// Run ELK layout on a JSON graph string.
 ///
@@ -16,6 +18,19 @@ use org_eclipse_elk_graph_json::org::eclipse::elk::graph::json::layout_api;
 #[napi(js_name = "layout_json")]
 pub fn layout_json(graph_json: String, options_json: String) -> napi::Result<String> {
     layout_api::layout_json(&graph_json, &options_json)
+        .map_err(napi::Error::from_reason)
+}
+
+/// Run ELK layout on a compact binary-encoded ELK graph (zero-DOM N-API path).
+///
+/// - `input`: ELKB v1 binary payload (read directly from the JS Uint8Array backing store)
+///
+/// Returns an ELKB v1 binary response Buffer (either `STATUS_OK` with geometry/sections
+/// or `STATUS_FALLBACK_JSON` signalling the JS caller to fall back to `layout_json`).
+#[napi(js_name = "layout_binary")]
+pub fn layout_binary(input: Uint8Array) -> napi::Result<Buffer> {
+    binary_api::layout_binary(&input)
+        .map(Buffer::from)
         .map_err(napi::Error::from_reason)
 }
 

@@ -440,7 +440,21 @@ fn layout_imported_graph(
 ///
 /// Returns the laid-out graph JSON string, or an error message.
 pub fn layout_json(graph_json: &str, options_json: &str) -> Result<String, String> {
+    let mut out = Vec::new();
+    layout_json_into(graph_json, options_json, &mut out)?;
+    Ok(String::from_utf8(out).expect("layout_json outputs valid UTF-8"))
+}
+
+/// Run ELK layout on a JSON graph, streaming UTF-8 output directly into `out`.
+///
+/// Reuses `out`'s existing allocation across calls (used by WASM linear-memory I/O).
+pub fn layout_json_into(
+    graph_json: &str,
+    options_json: &str,
+    out: &mut Vec<u8>,
+) -> Result<(), String> {
     ensure_initialized();
+    out.clear();
     catch_layout(|| {
         let input_value: Value = serde_json::from_str(graph_json)
             .map_err(|err| format!("Failed to parse graph JSON: {err}"))?;
@@ -448,13 +462,12 @@ pub fn layout_json(graph_json: &str, options_json: &str) -> Result<String, Strin
         let shared = Rc::new(RefCell::new(input_value));
         let (mut importer, root) = layout_imported_graph(&shared, &defaults)?;
 
-        if defaults.is_empty() {
-            if let Some(serialized) = importer
-                .try_transfer_and_serialize(&root, graph_json.len())
+        if defaults.is_empty()
+            && importer
+                .try_transfer_and_serialize_into(&root, graph_json.len(), out)
                 .map_err(|err| format!("{err}"))?
-            {
-                return Ok(serialized);
-            }
+        {
+            return Ok(());
         }
 
         defaults.materialize(&mut shared.borrow_mut());
@@ -462,10 +475,13 @@ pub fn layout_json(graph_json: &str, options_json: &str) -> Result<String, Strin
             .transfer_layout(&root)
             .map_err(|err| format!("{err}"))?;
         let output = std::mem::take(&mut *shared.borrow_mut());
-        let mut buf = Vec::with_capacity(graph_json.len().saturating_mul(2).max(256));
-        serde_json::to_writer(&mut buf, &output)
+        let est = graph_json.len().saturating_mul(2).max(256);
+        if out.capacity() < est {
+            out.reserve(est);
+        }
+        serde_json::to_writer(&mut *out, &output)
             .map_err(|err| format!("Failed to serialize JSON: {err}"))?;
-        Ok(String::from_utf8(buf).expect("serde_json outputs valid UTF-8"))
+        Ok(())
     })
 }
 
@@ -494,7 +510,7 @@ pub fn layout_value(input_value: Value, options_json: &str) -> Result<Value, Str
     })
 }
 
-fn catch_layout<T>(operation: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+pub(crate) fn catch_layout<T>(operation: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     let result = panic::catch_unwind(AssertUnwindSafe(operation));
     match result {
         Ok(inner) => inner,

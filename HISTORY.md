@@ -5,6 +5,16 @@
 
 ## 0.13.0 성능 최적화 (2026-12-01)
 
+### Track A Phase 4. NAPI·WASM 직접 바이너리 I/O 및 할당기 고도화 (2026-12-01)
+
+- **ELKB v1 콤팩트 바이너리 그래프 프로토콜 (`binary_api.rs`, `binary-codec.js`, `org-eclipse-elk-napi`, `org-eclipse-elk-wasm`)**: 일반 ELK 그래프(`optionsJson === '{}'`)에서 `JSON.stringify → serde_json::Value DOM → JSON 스트리밍 → JSON.parse` 4단계를 제거하고 리틀엔디안 고정폭 레코드 + UTF-8 문자열 테이블로 직접 전송·구축하도록 구현했다. JS에서 끝점 ID를 `(idx << 1) | is_port` 인덱스로 사전 해석하고, `normalize_output_f64`로 JSON 출력과 비트 일치 수치를 보장하며, 특수 옵션·좌표 오버라이드·비원시 속성·`__proto__`·재진입·`STATUS_FALLBACK_JSON` 시 `layout_json`으로 무손실 폴백한다.
+- **WASM 할당기·선형 메모리 재사용 I/O (`org-eclipse-elk-wasm`, `load-wasm.js`, `index.browser.js`, `elk-worker*.js`)**: `WasmSmallBinAlloc`을 `align <= 8`(12클래스 `16..=1024 B`)과 `align == 16`(`clz` 8클래스 `32..=4096 B`, `+simd128` `hashbrown` 테이블 커버, 컴파일 타임 `const` 검증)으로 분리해 `dlmalloc::memalign` 단편화를 제거했다. `wasm_memory`·`io_input_ptr`·`io_output_ptr`·`layout_json_io`·`layout_binary_io` (`std::mem::take`로 `wasm32` 트랩 시 `RefCell` 오염 방지, `layout_json_into`/`try_transfer_and_serialize_into` 직접 스트리밍) 및 JS `WeakMap` 선형 메모리 뷰 캐싱·풀링(`clearPool` in `finally`)을 적용했다.
+- Mac mini `Macmini9,1` (Apple M1, 8 GB RAM, macOS 27.2, Rust 1.97.1 fat LTO + WASM `+simd128`/`wasm-opt -O3`, Node `v24.22.1`) 5라운드 교대 A/B (`d9ad1c31` → Phase 4, 26 합성):
+  - `elk_napi` (`ELK.layout`, 25/26 개선): 평균 `7.140 → 6.189 ms` (**-13.33%**, 1.15×; `layered_xlarge` -11.75%, `force_xlarge` -8.96%, `stress_xlarge` -7.66%, `mrtree_xlarge` -42.43%, `radial_xlarge` -61.78%, `rectpacking_xlarge` -35.09% — `rust_native` `6.198 ms`와 동급)
+  - `elk_wasm` (`ELK.layout`, **26/26 개선**, 회귀 0건): 평균 `9.176 → 7.722 ms` (**-15.84%**, 1.19×; `layered_xlarge` -12.43%, `force_xlarge` -14.75%, `stress_xlarge` -7.75%, `mrtree_xlarge` -55.46%, `radial_xlarge` -66.72%, `rectpacking_xlarge` -47.00%; `WASM/NAPI = 1.248×`)
+  - `raw_napi` (`layout_json`): `6.377 → 6.330 ms` (-0.73%) · `raw_wasm` (`layout_json`): `8.662 → 8.644 ms` (-0.21%)
+- 검증: build/Clippy(`-D warnings`)/WASM(기본·`+simd128`) 경고 0건, `cargo test --workspace` **1,205 passed / 0 failed / 2 ignored** (Rust 테스트 3건 추가), Model parity **1,989/1,989** (`drift=0`, `skipped=9`, `errors=0`), Strict phase-step trace **1,997 정상(`byte_certified=1,996` + `directly_compared=1`) + 1 예상 예외 · 196,407단계 일치** (`failed_models=0`), 전체 1,998모델 릴리스 `memory_allocations` 잔존 0B·0건(74.92s), Vitest **70/70** (`testBinaryProtocol.test.js` 6건 추가, WASM 20회 메모리 증분 0B), 3-way JS parity(`--require-java`) **NAPI · Web WASM · Node CJS WASM 각 550/550 Java 일치 (`PASS 547 + ELKJS_DRIFT 3`, failures 0)**, 2라운드 독립 코드리뷰(`pro`) CLEAN.
+
 ### Track A Phase 3. RectPacking·MRTree·공통 고정 오버헤드 최적화 (2026-12-01)
 
 - `RectPacking`: `PlacedRects::shifted_coordinate`를 16원소 리프 블록 바텀업 이진 세그먼트 최대값 트리(`O(log N)`)로 전환하고(부동소수점 반올림 동률 `idx < closest_idx` 및 비유한값 정확 선형 폴백 유지, 단위 테스트 3건 추가) `area_approximation` 노드 집합을 `FxHashSet`으로 교체했다.

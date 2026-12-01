@@ -317,16 +317,17 @@ impl JsonImporter {
     /// Returns `Ok(None)` when rare coordinate-mode overrides, pre-existing edge
     /// sections, or self-loop/passthrough post-compaction apply, letting the caller
     /// fall back seamlessly to `transfer_layout` + `serde_json::to_writer`.
-    pub(crate) fn try_transfer_and_serialize(
+    pub(crate) fn try_transfer_and_serialize_into(
         &mut self,
         graph: &ElkNodeRef,
         input_json_len: usize,
-    ) -> JsonResult<Option<String>> {
+        out: &mut Vec<u8>,
+    ) -> JsonResult<bool> {
         if !serde_json_map_is_sorted()
             || !self.edge_section_ptr_map.is_empty()
             || ElkTrace::global().json_edge_adjust
         {
-            return Ok(None);
+            return Ok(false);
         }
         let model = self
             .input_model
@@ -334,7 +335,7 @@ impl JsonImporter {
             .ok_or_else(|| JsonImportException::new("No input model available."))?;
         let json_root = model.borrow();
         let Some(root_obj) = json_root.as_object() else {
-            return Ok(None);
+            return Ok(false);
         };
         let include_children_hint = root_obj
             .get("layoutOptions")
@@ -350,18 +351,19 @@ impl JsonImporter {
 
         let Some(index) = self.collect_stream_index(graph, &json_root, include_children_hint)?
         else {
-            return Ok(None);
+            return Ok(false);
         };
 
         let est_cap = input_json_len
             .saturating_mul(2)
             .saturating_add(self.edge_ptr_map.len().saturating_mul(280))
             .max(256);
-        let mut out = Vec::with_capacity(est_cap);
-        self.write_node_object(graph, root_obj, &JsonPath::Root, &index, &mut out);
-        Ok(Some(
-            String::from_utf8(out).expect("streamed JSON is always valid UTF-8"),
-        ))
+        out.clear();
+        if out.capacity() < est_cap {
+            out.reserve(est_cap);
+        }
+        self.write_node_object(graph, root_obj, &JsonPath::Root, &index, out);
+        Ok(true)
     }
 
     fn collect_stream_index(
@@ -3220,7 +3222,7 @@ fn set_json_number(obj: &mut Map<String, Value>, key: &str, value: f64) {
     }
 }
 
-fn parse_direction_option(value: &str) -> Option<Direction> {
+pub(crate) fn parse_direction_option(value: &str) -> Option<Direction> {
     let trimmed = value.trim();
     if let Ok(index) = trimmed.parse::<usize>() {
         return match index {
@@ -3517,7 +3519,7 @@ fn create_bend_point(section: &ElkEdgeSectionRef, x: f64, y: f64) {
     section.borrow_mut().bend_points().push(bend);
 }
 
-fn resolve_property_optional<T: Clone + Send + Sync + 'static>(
+pub(crate) fn resolve_property_optional<T: Clone + Send + Sync + 'static>(
     props: &MapPropertyHolder,
     property: &Property<T>,
 ) -> Option<T> {

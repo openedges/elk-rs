@@ -6,11 +6,46 @@
  * Uses WASM module directly (direct mode) or via Web Worker.
  */
 var ELK = require('./elk-api.js');
+var binaryCodec = require('./binary-codec.js');
 var browserTextEncoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+var browserTextDecoder = typeof TextDecoder !== 'undefined' ? new TextDecoder('utf-8') : null;
 var emptyOptionsUtf8 = browserTextEncoder ? browserTextEncoder.encode('{}') : null;
 var BYTES_FAST_PATH_MIN_LEN = 256;
 
+var browserWasmMemCache = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+
+function getBrowserWasmMemory(wasm) {
+  if (browserWasmMemCache) {
+    var mem = browserWasmMemCache.get(wasm);
+    if (!mem) {
+      mem = wasm.wasm_memory();
+      browserWasmMemCache.set(wasm, mem);
+    }
+    return mem;
+  }
+  return wasm.wasm_memory();
+}
+
 function invokeWasmLayout(wasm, graphJson, optionsJson) {
+  if (browserTextEncoder
+      && browserTextDecoder
+      && typeof wasm.layout_json_io === 'function'
+      && typeof wasm.wasm_memory === 'function'
+      && typeof wasm.io_input_ptr === 'function'
+      && typeof wasm.io_output_ptr === 'function'
+      && typeof graphJson === 'string'
+      && typeof optionsJson === 'string'
+      && graphJson.length >= BYTES_FAST_PATH_MIN_LEN) {
+    var mem = getBrowserWasmMemory(wasm);
+    var maxBytes = graphJson.length * 3 + optionsJson.length * 3;
+    var inPtr = wasm.io_input_ptr(maxBytes);
+    var inView = new Uint8Array(mem.buffer, inPtr, maxBytes);
+    var gRes = browserTextEncoder.encodeInto(graphJson, inView);
+    var oRes = browserTextEncoder.encodeInto(optionsJson, inView.subarray(gRes.written));
+    var outLen = wasm.layout_json_io(gRes.written, oRes.written);
+    var outPtr = wasm.io_output_ptr();
+    return browserTextDecoder.decode(new Uint8Array(mem.buffer, outPtr, outLen));
+  }
   if (browserTextEncoder
       && typeof wasm.layout_json_bytes === 'function'
       && typeof graphJson === 'string'
@@ -54,6 +89,13 @@ class ELKBrowser extends ELK {
         return ready;
       };
       optionsClone.backend = {
+        _tryLayoutBinary: function(graph) {
+          if (resolvedWasm) {
+            return binaryCodec.tryLayoutBinary(resolvedWasm, graph);
+          }
+          // On cold init, fall through so elk-api.js snapshots input JSON synchronously.
+          return undefined;
+        },
         layout_json: function(graph, layoutOptions) {
           if (resolvedWasm) {
             return invokeWasmLayout(resolvedWasm, graph, layoutOptions);

@@ -1,5 +1,7 @@
 'use strict';
 
+var binaryCodec = require('./binary-codec.js');
+
 /**
  * ELK layout API — elkjs-compatible interface backed by elk-rs (WASM/native).
  *
@@ -93,8 +95,14 @@ class ELK {
     // Direct mode
     if (this.backend) {
       try {
-        const graphJson = JSON.stringify(graph);
         const optionsJson = serializeLayoutOptions(layoutOptions);
+        if (optionsJson === '{}' && binaryCodec.supportsBinary(this.backend)) {
+          const binResult = binaryCodec.tryLayoutBinary(this.backend, graph);
+          if (binResult !== undefined) {
+            return Promise.resolve(binResult);
+          }
+        }
+        const graphJson = JSON.stringify(graph);
         const resultJson = this.backend.layout_json(graphJson, optionsJson);
         if (typeof resultJson === 'string') {
           return Promise.resolve(JSON.parse(resultJson));
