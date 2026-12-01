@@ -3261,7 +3261,7 @@ fn step_value(val: &Value, step: PathStep) -> Option<&Value> {
         .get(step.index())
 }
 
-fn serde_json_map_is_sorted() -> bool {
+pub(crate) fn serde_json_map_is_sorted() -> bool {
     static IS_SORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *IS_SORTED.get_or_init(|| {
         let mut probe = Map::new();
@@ -3330,7 +3330,7 @@ fn write_label_object(label: &ElkLabelRef, json_obj: &Map<String, Value>, out: &
 }
 
 #[inline]
-fn write_u64(out: &mut Vec<u8>, mut v: u64) {
+pub(crate) fn write_u64(out: &mut Vec<u8>, mut v: u64) {
     let mut buf = [0u8; 20];
     let mut i = buf.len();
     loop {
@@ -3345,7 +3345,7 @@ fn write_u64(out: &mut Vec<u8>, mut v: u64) {
 }
 
 #[inline]
-fn write_i64(out: &mut Vec<u8>, v: i64) {
+pub(crate) fn write_i64(out: &mut Vec<u8>, v: i64) {
     if v < 0 {
         out.push(b'-');
     }
@@ -3353,7 +3353,7 @@ fn write_i64(out: &mut Vec<u8>, v: i64) {
 }
 
 #[inline]
-fn write_json_f64(out: &mut Vec<u8>, value: f64) {
+pub(crate) fn write_json_f64(out: &mut Vec<u8>, value: f64) {
     if value.is_finite() {
         let rounded = value.round();
         if (value - rounded).abs() <= 1e-6 {
@@ -3373,7 +3373,7 @@ fn write_json_f64(out: &mut Vec<u8>, value: f64) {
 }
 
 #[inline]
-fn write_json_str(out: &mut Vec<u8>, s: &str) {
+pub(crate) fn write_json_str(out: &mut Vec<u8>, s: &str) {
     let bytes = s.as_bytes();
     if bytes.iter().all(|&b| b >= 0x20 && b != b'"' && b != b'\\') {
         out.push(b'"');
@@ -3393,7 +3393,7 @@ fn write_json_id(out: &mut Vec<u8>, id: &JsonId) {
 }
 
 #[inline]
-fn write_point(out: &mut Vec<u8>, x: f64, y: f64) {
+pub(crate) fn write_point(out: &mut Vec<u8>, x: f64, y: f64) {
     out.extend_from_slice(b"{\"x\":");
     write_json_f64(out, x);
     out.extend_from_slice(b",\"y\":");

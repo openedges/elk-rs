@@ -5,6 +5,14 @@
 
 ## 0.13.0 성능 최적화 (2026-12-01)
 
+### Track B Phase 7. `layout_json` Zero-DOM 스트리밍 임포터·직렬화 (`0.13.0`, 2026-12-02)
+
+- **100% Safe Zero-DOM RFC 8259 스트리밍 임포터·직렬화기 (`org.eclipse.elk.graph.json/stream_json.rs`, `layout_api.rs`, `json_importer.rs`)**: `layout_json`/`layout_json_into` 경로에서 `serde_json::Value` DOM 할당을 제거하고 플랫 풀(`StreamGraph<'a>`, zero-copy `Cow<'a, str>`) 단일 패스 파싱, 2패스 DFS 전위 순회 간선 부착, 정렬 키 + 스칼라 캐시 `StreamOptionSetter`, `RetrySequentially` 직렬 재실행, 그리고 `json_importer.rs` 직렬화 헬퍼 재사용을 통한 직접 사전순 JSON 스트리밍 출력을 구현했다. 미지원 필드·사전 작성 섹션·좌표 모드 오버라이드·uncontained 루트 셀프루프·passthrough 압축 등은 `FallbackToDom`으로 무손실 폴백한다.
+- Mac mini `Macmini9,1` (Apple M1, 8 GB RAM, macOS 27.2, Rust 1.97.1, `mimalloc-alloc`) 교대 A/B:
+  - Phase 6 → Phase 7 (`rust_api`): 실제 모델 1,447개 총합 **`1,537.783 → 1,309.434 ms` (-14.85%, 1.174×, `1,418/1,447` 개선)**; 26 합성 평균 **`6.420 → 6.018 ms` (-6.26%, 25/26 개선)** (`layered_xlarge` -7.25%, `mrtree_xlarge` -36.22%, `radial_xlarge` -43.82%, `rectpacking_xlarge` -44.00%).
+  - Phase 4 → Phase 7 (JS 5라운드 교대, Phase 5~7 누적, 26 합성): `raw_napi` **-15.46%** (`8.546 → 7.224 ms`, 25/26), `raw_wasm` **-14.88%** (`14.150 → 12.045 ms`, 24/26), `elk_napi` **-4.62%** (`7.541 → 7.193 ms`), `elk_wasm` **-20.86%** (`12.429 → 9.836 ms`, 24/26).
+- 검증: build/Clippy(`-D warnings`)/WASM(기본·`+simd128`) 경고 0건, `cargo test --workspace` **1,216 passed / 0 failed / 2 ignored**, Model parity **1,989/1,989** (`drift=0`, `skipped=9`, `errors=0`), Strict phase-step trace **1,997 정상(`byte_certified=1,996` + `directly_compared=1`) + 1 예상 예외 · 196,407단계 일치** (`failed_models=0`), 전체 1,998모델 릴리스 `memory_allocations` 잔존 0B·0건(71.11s), Vitest **70/70** (WASM 반복 메모리 증분 0B), 3-way JS parity(`--require-java`) **NAPI · Web WASM · Node CJS WASM 각 550/550 Java 일치 (`PASS 547 + ELKJS_DRIFT 3`, failures 0)**, 2라운드 독립 코드리뷰(`pro`) CLEAN.
+
 ### Track B Phase 6. `MapPropertyHolder` 소형 인라인·언박싱 및 `EnumSet` 비트셋 전환 (`0.13.0`, 2026-12-02)
 
 - 워크스페이스·npm 버전을 `scripts/bump_version.py 0.13.0`으로 `0.13.0`에 일괄 승격했다(공개 JSON API · `elk-layout` facade · `@openedges/elk-layout` npm 100% 호환 유지).

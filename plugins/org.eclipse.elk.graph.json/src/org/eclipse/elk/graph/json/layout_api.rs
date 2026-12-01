@@ -445,6 +445,21 @@ pub fn layout_json(graph_json: &str, options_json: &str) -> Result<String, Strin
     Ok(String::from_utf8(out).expect("layout_json outputs valid UTF-8"))
 }
 
+/// Returns true when `options_json` is empty or an empty JSON object `{}` with optional JSON whitespace.
+#[inline]
+fn is_empty_options_json(options_json: &str) -> bool {
+    if options_json.is_empty() || options_json == "{}" {
+        return true;
+    }
+    let trimmed = options_json.trim_matches(|c| matches!(c, ' ' | '\t' | '\r' | '\n'));
+    let Some(inner) = trimmed.strip_prefix('{').and_then(|s| s.strip_suffix('}')) else {
+        return false;
+    };
+    inner
+        .bytes()
+        .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+}
+
 /// Run ELK layout on a JSON graph, streaming UTF-8 output directly into `out`.
 ///
 /// Reuses `out`'s existing allocation across calls (used by WASM linear-memory I/O).
@@ -456,6 +471,12 @@ pub fn layout_json_into(
     ensure_initialized();
     out.clear();
     catch_layout(|| {
+        if is_empty_options_json(options_json)
+            && super::stream_json::try_layout_json_streaming_into(graph_json, out)?
+        {
+            return Ok(());
+        }
+
         let input_value: Value = serde_json::from_str(graph_json)
             .map_err(|err| format!("Failed to parse graph JSON: {err}"))?;
         let defaults = Rc::new(GlobalOptions::parse(options_json)?);
