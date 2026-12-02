@@ -71,13 +71,11 @@ impl IGraphLayoutEngine for LayeredLayoutProvider {
 
         let hierarchy_handling = {
             let mut graph_mut = layout_graph.borrow_mut();
-            let props = graph_mut
+            graph_mut
                 .connectable()
                 .shape()
                 .graph_element()
                 .properties()
-                .clone();
-            props
                 .get_property(LayeredOptions::HIERARCHY_HANDLING)
                 .unwrap_or(HierarchyHandling::Inherit)
         };

@@ -183,6 +183,59 @@ impl RadialUtil {
         (successor_cache, wedge_cache)
     }
 
+    pub(crate) fn build_successor_cache_fx(
+        root: &ElkNodeRef,
+    ) -> FxHashMap<usize, Vec<ElkNodeRef>> {
+        let mut successor_cache = FxHashMap::default();
+        Self::build_successors_recursive(root, &mut successor_cache);
+        successor_cache
+    }
+
+    fn build_successors_recursive(
+        node: &ElkNodeRef,
+        successor_cache: &mut FxHashMap<usize, Vec<ElkNodeRef>>,
+    ) {
+        let key = node_key(node);
+        if successor_cache.contains_key(&key) {
+            return;
+        }
+        let successors = Self::get_successors(node);
+        for child in &successors {
+            Self::build_successors_recursive(child, successor_cache);
+        }
+        successor_cache.insert(key, successors);
+    }
+
+    pub(crate) fn new_successor_cache_guard() -> SuccessorCacheGuard {
+        SuccessorCacheGuard::new()
+    }
+
+    pub(crate) fn store_cached_successors(
+        root: &ElkNodeRef,
+        cache: FxHashMap<usize, Vec<ElkNodeRef>>,
+    ) {
+        RADIAL_SUCCESSOR_CACHE.with(|cell| {
+            let mut state = cell.borrow_mut();
+            if state.depth > 0 {
+                state.entry = Some((node_key(root), cache));
+            }
+        });
+    }
+
+    pub(crate) fn take_cached_successors(
+        root: &ElkNodeRef,
+    ) -> Option<FxHashMap<usize, Vec<ElkNodeRef>>> {
+        let expected_root = node_key(root);
+        RADIAL_SUCCESSOR_CACHE.with(|cell| {
+            let mut state = cell.borrow_mut();
+            if state.entry.as_ref().is_some_and(|(k, _)| *k == expected_root) {
+                state.entry.take().map(|(_, map)| map)
+            } else {
+                None
+            }
+        })
+    }
+
     fn build_caches_recursive<S: BuildHasher>(
         node: &ElkNodeRef,
         wedge_criteria: AnnulusWedgeCriteria,
@@ -380,4 +433,44 @@ fn fuzzy_equals(a: f64, b: f64, epsilon: f64) -> bool {
 
 fn node_key(node: &ElkNodeRef) -> usize {
     Rc::as_ptr(node) as usize
+}
+
+struct RadialSuccessorCacheState {
+    depth: usize,
+    entry: Option<(usize, FxHashMap<usize, Vec<ElkNodeRef>>)>,
+}
+
+thread_local! {
+    static RADIAL_SUCCESSOR_CACHE: std::cell::RefCell<RadialSuccessorCacheState> =
+        const {
+            std::cell::RefCell::new(RadialSuccessorCacheState {
+                depth: 0,
+                entry: None,
+            })
+        };
+}
+
+pub(crate) struct SuccessorCacheGuard {
+    prev: Option<(usize, FxHashMap<usize, Vec<ElkNodeRef>>)>,
+}
+
+impl SuccessorCacheGuard {
+    fn new() -> Self {
+        let prev = RADIAL_SUCCESSOR_CACHE.with(|cell| {
+            let mut state = cell.borrow_mut();
+            state.depth += 1;
+            state.entry.take()
+        });
+        Self { prev }
+    }
+}
+
+impl Drop for SuccessorCacheGuard {
+    fn drop(&mut self) {
+        RADIAL_SUCCESSOR_CACHE.with(|cell| {
+            let mut state = cell.borrow_mut();
+            state.depth = state.depth.saturating_sub(1);
+            state.entry = self.prev.take();
+        });
+    }
 }

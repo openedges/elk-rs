@@ -25,6 +25,7 @@ impl ComponentsProcessor {
         let incidence = Self::build_incidence_lists(&graph);
 
         let mut components = Vec::new();
+        let mut node_remap: Vec<usize> = vec![usize::MAX; graph.arena.node_id.len()];
         for i in 0..node_count {
             let nid = graph.nodes[i];
             let node_id = graph.arena.node_id[nid.0];
@@ -47,9 +48,8 @@ impl ComponentsProcessor {
             // Build a sub-FGraph by copying arena data for this component
             let mut component = FGraph::new();
             component.copy_properties(graph.properties());
-
-            // Map old node index -> new node index
-            let mut node_remap: std::collections::HashMap<usize, FNodeId> = std::collections::HashMap::new();
+            component.nodes.reserve(comp_node_ids.len());
+            component.edges.reserve(comp_edge_ids.len());
 
             for &old_nid in &comp_node_ids {
                 let new_nid = component.arena.add_node();
@@ -61,7 +61,7 @@ impl ComponentsProcessor {
                 component.arena.node_label[new_nid.0] = graph.arena.node_label[old_nid.0].clone();
                 // parent/children not used in force layout components
                 component.nodes.push(new_nid);
-                node_remap.insert(old_nid.0, new_nid);
+                node_remap[old_nid.0] = new_nid.0;
             }
 
             for &old_eid in &comp_edge_ids {
@@ -70,13 +70,15 @@ impl ComponentsProcessor {
 
                 // Remap source/target
                 if let Some(old_src) = graph.arena.edge_source[old_eid.0] {
-                    if let Some(&new_src) = node_remap.get(&old_src.0) {
-                        component.arena.edge_source[new_eid.0] = Some(new_src);
+                    let mapped = node_remap[old_src.0];
+                    if mapped != usize::MAX {
+                        component.arena.edge_source[new_eid.0] = Some(FNodeId(mapped));
                     }
                 }
                 if let Some(old_tgt) = graph.arena.edge_target[old_eid.0] {
-                    if let Some(&new_tgt) = node_remap.get(&old_tgt.0) {
-                        component.arena.edge_target[new_eid.0] = Some(new_tgt);
+                    let mapped = node_remap[old_tgt.0];
+                    if mapped != usize::MAX {
+                        component.arena.edge_target[new_eid.0] = Some(FNodeId(mapped));
                     }
                 }
 
@@ -104,6 +106,9 @@ impl ComponentsProcessor {
                 component.edges.push(new_eid);
             }
 
+            for &old_nid in &comp_node_ids {
+                node_remap[old_nid.0] = usize::MAX;
+            }
             components.push(component);
         }
 
@@ -332,7 +337,7 @@ impl ComponentsProcessor {
         };
 
         // Copy nodes from source into dest arena with offset
-        let mut node_remap: std::collections::HashMap<usize, FNodeId> = std::collections::HashMap::new();
+        let mut node_remap: Vec<usize> = vec![usize::MAX; source.arena.node_id.len()];
         for &old_nid in &source.nodes {
             let new_nid = dest.arena.add_node();
             dest.arena.node_position[new_nid.0] = source.arena.node_position[old_nid.0];
@@ -343,7 +348,7 @@ impl ComponentsProcessor {
             dest.arena.node_id[new_nid.0] = source.arena.node_id[old_nid.0];
             dest.arena.node_label[new_nid.0] = source.arena.node_label[old_nid.0].clone();
             dest.nodes.push(new_nid);
-            node_remap.insert(old_nid.0, new_nid);
+            node_remap[old_nid.0] = new_nid.0;
         }
 
         for &old_eid in &source.edges {
@@ -351,13 +356,15 @@ impl ComponentsProcessor {
             dest.arena.edge_properties[new_eid.0].copy_properties(&source.arena.edge_properties[old_eid.0]);
 
             if let Some(old_src) = source.arena.edge_source[old_eid.0] {
-                if let Some(&new_src) = node_remap.get(&old_src.0) {
-                    dest.arena.edge_source[new_eid.0] = Some(new_src);
+                let mapped = node_remap[old_src.0];
+                if mapped != usize::MAX {
+                    dest.arena.edge_source[new_eid.0] = Some(FNodeId(mapped));
                 }
             }
             if let Some(old_tgt) = source.arena.edge_target[old_eid.0] {
-                if let Some(&new_tgt) = node_remap.get(&old_tgt.0) {
-                    dest.arena.edge_target[new_eid.0] = Some(new_tgt);
+                let mapped = node_remap[old_tgt.0];
+                if mapped != usize::MAX {
+                    dest.arena.edge_target[new_eid.0] = Some(FNodeId(mapped));
                 }
             }
 

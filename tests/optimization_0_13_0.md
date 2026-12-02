@@ -271,3 +271,47 @@ Apple M1용 NAPI와 Web·Node CJS WASM에서 각각 Java 기준 550/550개가 �
     - `raw_napi` (`layout_json`): 평균 **`6.218 → 5.803 ms` (-6.68%, 1.07×)** (`layered_xlarge` `64.471 → 57.204 ms` -11.27% 7/7, `crossmin_none` -41.28% 7/7, `hierarchy_nested` -36.10% 7/7).
     - `raw_wasm` (`layout_json`): 평균 **`8.295 → 7.673 ms` (-7.50%, 1.08×)** (`layered_small` -26.51% 7/7, `layered_medium` -27.82% 7/7, `layered_large` -16.89%, `layered_xlarge` `83.130 → 73.739 ms` -11.30%, `routing_orthogonal` -33.44% 7/7, `crossmin_none` -38.89% 7/7, `hierarchy_nested` -31.38% 7/7).
 - **검증**: `cargo build --workspace` / `cargo clippy --workspace --all-targets -- -D warnings` / WASM(기본·`+simd128`) 경고 0건; `cargo test --workspace` **1,222 passed / 0 failed / 2 ignored** (단위 테스트 6건 추가); Model parity **1,989/1,989** (`drift=0`, `skipped=9`, `errors=0`, `total_diffs=0`); Strict phase-step trace **1,997 정상(`byte_certified=1,996` + `directly_compared=1`) + 1 예상 예외, 196,407단계 일치** (`failed_models=0`); 전체 1,998모델 릴리스 `memory_allocations` 잔존 **0B·0건**(183.17s); Vitest **70/70** (WASM 정상 상태 60회 반복 메모리 증분 0B); 3-way JS parity(`--require-java`, `elkjs 0.12.2` + Java `0.12.2`) **NAPI · Web WASM · Node CJS WASM 각 550/550 Java 일치 (`PASS 547 + ELKJS_DRIFT 3`, failures 0)**; 독립 코드리뷰(`pro`) 2회전 CLEAN.
+
+## Track B Phase 9: `ElkGraph` 경계·평탄 `ForsterConstraintResolver`·교차 알고리즘 최적화 및 최종 검증 (`0.13.0`, 2026-12-02)
+
+- **측정 환경**: Mac mini `Macmini9,1`, Apple M1 (4P+4E), RAM 8 GB, macOS 27.2 (`26B123`), Rust 1.97.1 (`release`, `--features mimalloc-alloc` 및 fat LTO NAPI/WASM `+simd128` + `wasm-opt -O3`), Node `v24.22.1`. Phase 8(`0c98b420`) 및 기준선 `0.12.3`(`c7279b48`)·Phase 3 JS 번들(`d9ad1c31`) 대비 동일 머신 교대 A/B 측정.
+- **주요 변경**:
+  - **WP 9.1 (메타데이터 CoW·언박싱 옵션 파싱·사전 방문자 융합 — `org.eclipse.elk.core`, `org.eclipse.elk.alg.layered`, `org.eclipse.elk.graph.json`)**:
+    - `LayoutAlgorithmData` 및 `LayoutOptionData`를 `Arc<Inner>` Copy-on-Write 래퍼로 전환(8B 인라인 `PropertyValue::InlineValue` 저장, 조회/복제 시 힙 할당 0건, setter는 `Arc::make_mut`).
+    - `LayoutOptionData::parse_property_value`로 `Bool`/`Int`/`Float` 언박싱 직접 파싱을 제공하고, `core_options_meta.rs` 및 `layered_meta_data_provider.rs`에 등록 시 1회 사전 정규화된 열거형 변형 테이블과 64B 스택 `normalize_enum_token_stack`을 적용해 열거형 파싱당 힙 할당을 제거했다.
+    - `StreamOptionSetter`·`BinaryOptionSetter`가 `Enum`/`EnumSet`까지 포함한 `Option<PropertyValue>`를 캐싱하도록 확장하고, 1-to-1 동일 부모 비루트 간선의 O(1) 컨테이너 부착 fast path를 추가했다.
+    - `RecursiveGraphLayoutEngine`의 기본(`!validate_graph && !validate_options`) 경로에 무복제 융합 순회 `apply_default_pre_visitors`(중첩 `ElkLabel` 지원 포함)·`DeprecatedLayoutOptionReplacer::replace_in_props`·`LayoutAlgorithmResolver::visit_node`를 도입했다.
+  - **WP 9.2 (Layered 경계 무복제·단일 잠금·직접 마진 계산 — `org.eclipse.elk.alg.layered`)**:
+    - `LayeredLayoutProvider::layout` 및 `ElkGraphImporter::with_graph_properties`의 불필요한 `MapPropertyHolder::clone()`을 제거하고, `OriginStore::elements`를 밀집 `Vec<ElkGraphElementRef>`(O(1) 인덱싱)로 전환했다.
+    - `ElkGraphLayoutTransferrer`에서 `lgraph`/`lnode`/`elk_node` 잠금·대여를 단일 블록으로 통합하고(`ns_default_flex` 그래프당 1회 캐싱, 단일 송신 간선 무할당 처리, `nested_graphs` 1패스 수집, `collect_nodes_from_graph` `FxHashSet` 사전 할당), `InnermostNodeMarginCalculator`를 `LGraphAdapters` 없이 `LGraph` 레이어 직접 순회로 교체했다(비트 일치 단위 테스트 추가).
+  - **WP 9.3 (`ForsterConstraintResolver` 평탄화 및 `indexed_order` 전역 해금 — `org.eclipse.elk.alg.layered/p3order/*`)**:
+    - `ForsterConstraintResolver`를 레이어별 정적 제약 캐시(`LayerConstraintCache` O(1) 조기 종료), 아레나 슬롯·스크래치 재사용(`FlatGroup` · `split_at_mut`, 무할당·무해시·무잠금), 역순 `.rev()` LIFO 선행 탐색, 제자리 순환 치환(`nodes`와 `indexed` 동시 스왑) 구조로 전면 재설계했다.
+    - `GraphInfoHolder`의 `&& !bary.constraint_resolver.can_reorder()` 제한을 해제해 북/남 포트 및 레이아웃 유닛 제약이 있는 실제 Ptolemy 모델까지 전량 `indexed_order` 고속 교차 최소화 경로를 타도록 해금했다(`indexed_sweeps_with_forster_constraints_match_reference_order` 단위 테스트 추가).
+  - **WP 9.4 (교차 알고리즘 경계 최적화 — `force`, `radial`, `rectpacking`)**:
+    - `Force`: `ForceLayoutProvider` 불필요 속성 복제 제거, `ElkGraphImporter` 밀집 `Vec` 원점 테이블 + 노드당 5회→1회 대여 통합 + `FxHashMap`/`FxHashSet`, `ComponentsProcessor` `node_remap` 평탄 `Vec` 전환.
+    - `Radial`: `RadialUtil` 언와인드·중첩 안전 RAII `SuccessorCacheGuard`(standalone `depth == 0` 누수 차단)로 `EadesRadial`의 후속자 캐시를 `RadiusExtensionOverlapRemoval`에 직접 전달해 중복 트리 순회를 제거했다.
+    - `RectPacking`: 포트·레이블·간선이 없는 단순 사각형 집합의 크기가 패킹 중 변하지 않은 경우(`to_bits()` 일치) 중복 2차 `NodeMicroLayout` 호출을 생략했다.
+- **교대 A/B 결과 (Phase 8 `0c98b420` → Phase 9)**:
+  - **실제 모델 1,447개 (`rust_api`, 3라운드 교대)**: 총합 **`1,201.057 → 926.219 ms` (-22.88%, 1.297×, `1,379/1,447` 개선)** (재측정 **`1,395.436 → 1,058.998 ms` -24.11%, 1.318×**; `CounterMachine` -46.00%, `CounterMachineWithException` -42.55%, `Trilateration` -33.15%, `EPlusSimulation` -30.27%, `InverseKinematics` -28.48%, `PrintingPress` -26.24%).
+  - **26 합성 시나리오 (`rust_native` 5라운드 교대, 22/26 개선, +5% 초과 0건)**: 평균 **`5.423 → 5.387 ms` (-0.68%; 합계 `141.009 → 140.051 ms`)** (`radial_xlarge` **-12.74%**, `radial_large` -10.73%, `hierarchy_nested` -8.60%, `layered_medium` -6.06% 5/5, `layered_small` -5.66% 5/5, `stress_medium` -5.56%, `crossmin_none` -5.25%, `rectpacking_xlarge` -3.41%, `layered_xlarge` `53.27 ms` 4/5 승).
+  - **26 합성 시나리오 (`rust_api` 5라운드 교대)**: 평균 **`6.393 → 5.743 ms` (-10.16%, 1.11×; 합계 `166.216 → 149.321 ms`)** (`layered_xlarge` `55.14 ms`, `stress_xlarge` `39.54 ms`, `mrtree_xlarge` `1.499 ms`, `radial_xlarge` `1.021 ms`, `rectpacking_xlarge` `0.655 ms`).
+  - **JS 7라운드 모드별 교대 (Phase 8 번들 → Phase 9 번들, 26 합성)**: `raw_napi` **`5.577 → 5.507 ms` (-1.26%, 25/26 개선, +5% 초과 0건)** (`radial_xlarge` -6.27% 7/7, `hierarchy_nested` -5.91% 6/7, `stress_medium` -5.25% 7/7, `rectpacking_xlarge` -3.99% 7/7), `raw_wasm` **`8.687 → 8.246 ms` (-5.08%)**, `elk_wasm` **`10.074 → 9.910 ms` (-1.63%)**. `.wasm` 크기 **`5.4 MB`**(Phase 8 `5.76 MB` 대비 -360 KB), `darwin-arm64` `.node` **`6.8 MB`**.
+- **검증**: `cargo build --workspace` / `cargo clippy --workspace --all-targets -- -D warnings` / WASM(기본·`+simd128`) 경고 0건; `scripts/bump_version.py --check` = `0.13.0`; `cargo test --workspace` **1,224 passed / 0 failed / 2 ignored** (단위 테스트 2건 추가); Model parity **1,989/1,989** (`drift=0`, `skipped=9`, `errors=0`, `total_diffs=0`); Strict phase-step trace **1,997 정상(`byte_certified=1,996` + `directly_compared=1`) + 1 예상 예외, 196,407단계 일치** (`failed_models=0`); 전체 1,998모델 릴리스 `memory_allocations` 잔존 **0B·0건**(60.45s); recursive 60 ms 예산 **8/8 통과**(`box_sparse` 0.07 ms, `fixed_dense` 0.31 ms, 최대 0.71 ms); layered phase wiring parity 통과; Vitest **70/70** (WASM 정상 상태 60회 반복 메모리 증분 0B); 3-way JS parity(`--require-java`, `elkjs 0.12.2` + Java `0.12.2`) **NAPI · Web WASM · Node CJS WASM 각 550/550 Java 일치 (`PASS 547 + ELKJS_DRIFT 3`, failures 0)**; 독립 코드리뷰(`pro`) 2회전 CLEAN.
+
+## 0.13.0 Track A~B 9단계 최종 누적 요약 (`c7279b48` → Phase 9 최종)
+
+동일 머신(Mac mini `Macmini9,1`, Apple M1 4P+4E, 8 GB RAM, macOS 27.2, Rust 1.97.1, `mimalloc-alloc`, Node `v24.22.1`) 정식 교대 A/B 기준:
+
+| 지표 / 엔진 | 기준선 | Phase 9 최종 | 변화율 | 배수 | 개선 수 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| **1,447 실제 모델 합계 (`rust_api`, 3R)** (`c7279b48` 대비) | 2,183.574 ms | **1,052.676 ms** | **-51.79%** | **2.07×** | 1,426 / 1,447 |
+| **26 합성 평균 (`rust_native`, 5R)** (`c7279b48` 대비) | 7.691 ms | **5.889 ms** | **-23.43%** | **1.31×** | **26 / 26** |
+| **26 합성 평균 (`rust_api`, 5R)** (`c7279b48` 대비) | 7.142 ms | **5.530 ms** | **-22.58%** | **1.29×** | **26 / 26** |
+| **26 합성 평균 (`elk_napi`, 5R)** (Phase 3 `dist_p3` 대비) | 7.237 ms | **5.715 ms** | **-21.03%** | **1.27×** | **26 / 26** |
+| **26 합성 평균 (`raw_napi`, 5R)** (Phase 3 `dist_p3` 대비) | 6.447 ms | **5.507 ms** | **-14.58%** | **1.17×** | **26 / 26** |
+| **26 합성 평균 (`elk_wasm`, 5R)** (Phase 3 `dist_p3` 대비) | 12.125 ms | **9.477 ms** | **-21.84%** | **1.28×** | 24 / 26 |
+| **26 합성 평균 (`raw_wasm`, 5R)** (Phase 3 `dist_p3` 대비) | 13.769 ms | **11.136 ms** | **-19.12%** | **1.24×** | 22 / 26 |
+
+- 대형 합성 6대 시나리오 (`rust_api`, `c7279b48` → Phase 9 최종): `layered_xlarge` **`71.202 → 54.155 ms` (-23.94%, 1.31× 5/5)**, `stress_xlarge` **`46.664 → 38.973 ms` (-16.48%, 1.20×)**, `force_xlarge` **`31.174 → 28.788 ms` (-7.65%, 1.08× 5/5)**, `rectpacking_xlarge` **`2.580 → 0.636 ms` (-75.34%, 4.06× 5/5)**, `mrtree_xlarge` **`4.020 → 1.508 ms` (-62.50%, 2.67× 5/5)**, `radial_xlarge` **`2.406 → 1.015 ms` (-57.82%, 2.37× 5/5)**.
+- 대표 Ptolemy 실제 모델 (`rust_api`, `c7279b48` → Phase 9 최종): `InverseKinematics.json` **`38.491 → 10.551 ms` (-72.59%, 3.65×)**, `PrintingPress-Validation` **`26.812 → 7.419 ms` (-72.33%, 3.61×)**, `Trilateration`(hier) **`39.564 → 11.178 ms` (-71.75%, 3.54×)**, `CounterMachineWithException` **`23.865 → 6.933 ms` (-70.95%, 3.44×)**, `Starmac` **`24.453 → 7.175 ms` (-70.66%, 3.41×)**, `EPlusSimulation` **`28.031 → 8.227 ms` (-70.65%, 3.41×)**.
+- 모든 단일 그래프 알고리즘은 엄격한 단일 스레드 제약을 유지했으며, 공개 JSON API · `elk-layout` facade · `@openedges/elk-layout` npm API 100% 호환성과 Java parity(`1,989/1,989` · `196,407`단계 · 3-way JS 각 `550/550` · 메모리 잔존 0B)를 전 단계 무손실 보존했다.

@@ -95,6 +95,7 @@ impl IGraphLayoutEngine for RadialLayoutProvider {
         layout_graph: &ElkNodeRef,
         progress_monitor: &mut dyn IElkProgressMonitor,
     ) {
+        let _successor_cache_guard = RadialUtil::new_successor_cache_guard();
         let algorithm = self.assemble_algorithm(layout_graph);
         progress_monitor.begin("Radial layout", algorithm.len() as f32);
 

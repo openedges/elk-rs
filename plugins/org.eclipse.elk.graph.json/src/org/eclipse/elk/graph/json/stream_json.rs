@@ -10,9 +10,7 @@
 //! checks, or passthrough compaction) cleanly returns `Ok(false)` so `layout_json_into`
 //! transparently falls back to the full `serde_json::Value` DOM path with 100% parity.
 
-use std::any::Any;
 use std::borrow::Cow;
-use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 
@@ -27,7 +25,9 @@ use org_eclipse_elk_core::org::eclipse::elk::core::recursive_graph_layout_engine
 };
 use org_eclipse_elk_core::org::eclipse::elk::core::util::elk_trace::ElkTrace;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::BasicProgressMonitor;
-use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::MapPropertyHolder;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::{
+    MapPropertyHolder, PropertyId, PropertyValue,
+};
 use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ElkGraphUtil;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::{
     ElkConnectableShapeRef, ElkEdge, ElkEdgeRef, ElkEdgeSectionRef, ElkGraphElementRef,
@@ -119,7 +119,7 @@ impl<'a> OptVal<'a> {
 
 struct CachedStreamOption {
     metadata: Option<LayoutOptionData>,
-    scalars: FxHashMap<String, Option<Arc<dyn Any + Send + Sync>>>,
+    scalars: FxHashMap<String, Option<PropertyValue>>,
 }
 
 struct StreamOptionSetter {
@@ -251,19 +251,21 @@ impl StreamOptionSetter {
                         | LayoutOptionType::Int
                         | LayoutOptionType::String
                         | LayoutOptionType::Double
+                        | LayoutOptionType::Enum
+                        | LayoutOptionType::EnumSet
                 ) {
                     if let Some(parsed) = cached.scalars.get(val_str) {
                         parsed.clone()
                     } else {
-                        let parsed = option_data.parse_value(val_str);
+                        let parsed = option_data.parse_property_value(val_str);
                         cached.scalars.insert(val_str.to_owned(), parsed.clone());
                         parsed
                     }
                 } else {
-                    option_data.parse_value(val_str)
+                    option_data.parse_property_value(val_str)
                 };
                 if let Some(parsed) = parsed {
-                    properties.set_property_any(canonical_id, Some(parsed));
+                    properties.set_property_value(PropertyId::owned(canonical_id), parsed);
                 }
             }
         }
@@ -582,8 +584,10 @@ struct StreamParser<'a> {
     sc: JsonScanner<'a>,
     graph: StreamGraph<'a>,
     setter: StreamOptionSetter,
-    node_id_map: FxHashMap<Cow<'a, str>, ElkNodeRef>,
-    port_id_map: FxHashMap<Cow<'a, str>, ElkPortRef>,
+    /// Maps node ID -> `(ElkNodeRef, parent_node_idx)` (`u32::MAX` for root).
+    node_id_map: FxHashMap<Cow<'a, str>, (ElkNodeRef, u32)>,
+    /// Maps port ID -> `(ElkPortRef, owner_parent_node_idx)` (`u32::MAX` if owned by root).
+    port_id_map: FxHashMap<Cow<'a, str>, (ElkPortRef, u32)>,
 }
 
 impl<'a> StreamParser<'a> {
@@ -609,7 +613,7 @@ impl<'a> StreamParser<'a> {
 
     fn parse_root(mut self) -> Option<StreamGraph<'a>> {
         self.sc.skip_ws();
-        self.parse_node(None, 0)?;
+        self.parse_node(None, u32::MAX, 0)?;
         self.sc.skip_ws();
         if self.sc.pos != self.sc.bytes.len() {
             return None;
@@ -836,7 +840,7 @@ impl<'a> StreamParser<'a> {
         Some(())
     }
 
-    fn parse_port(&mut self, owner: &ElkNodeRef) -> Option<()> {
+    fn parse_port(&mut self, owner: &ElkNodeRef, owner_parent_idx: u32) -> Option<()> {
         self.sc.skip_ws();
         self.sc.consume(b'{')?;
 
@@ -951,7 +955,11 @@ impl<'a> StreamParser<'a> {
         }
 
         let id = id?;
-        if self.port_id_map.insert(id.clone(), port.clone()).is_some() {
+        if self
+            .port_id_map
+            .insert(id.clone(), (port.clone(), owner_parent_idx))
+            .is_some()
+        {
             return None;
         }
         {
@@ -1130,7 +1138,12 @@ impl<'a> StreamParser<'a> {
         Some(())
     }
 
-    fn parse_node(&mut self, parent: Option<ElkNodeRef>, depth: usize) -> Option<u32> {
+    fn parse_node(
+        &mut self,
+        parent: Option<ElkNodeRef>,
+        parent_idx: u32,
+        depth: usize,
+    ) -> Option<u32> {
         if depth > MAX_NESTING_DEPTH {
             return None;
         }
@@ -1261,7 +1274,8 @@ impl<'a> StreamParser<'a> {
                             self.sc.pos += 1;
                         } else {
                             loop {
-                                let child_idx = self.parse_node(Some(node.clone()), depth + 1)?;
+                                let child_idx =
+                                    self.parse_node(Some(node.clone()), node_idx, depth + 1)?;
                                 local_children.push(child_idx);
                                 self.sc.skip_ws();
                                 match self.sc.peek()? {
@@ -1289,7 +1303,7 @@ impl<'a> StreamParser<'a> {
                             self.sc.pos += 1;
                         } else {
                             loop {
-                                self.parse_port(&node)?;
+                                self.parse_port(&node, parent_idx)?;
                                 self.sc.skip_ws();
                                 match self.sc.peek()? {
                                     b',' => {
@@ -1361,7 +1375,11 @@ impl<'a> StreamParser<'a> {
         }
 
         let id = id?;
-        if self.node_id_map.insert(id.clone(), node.clone()).is_some() {
+        if self
+            .node_id_map
+            .insert(id.clone(), (node.clone(), parent_idx))
+            .is_some()
+        {
             return None;
         }
         {
@@ -1414,12 +1432,12 @@ impl<'a> StreamParser<'a> {
         Some(node_idx)
     }
 
-    fn resolve_shape(&self, id: &str) -> Option<ElkConnectableShapeRef> {
-        if let Some(node) = self.node_id_map.get(id) {
-            return Some(ElkConnectableShapeRef::Node(node.clone()));
+    fn resolve_shape(&self, id: &str) -> Option<(ElkConnectableShapeRef, u32)> {
+        if let Some((node, parent_idx)) = self.node_id_map.get(id) {
+            return Some((ElkConnectableShapeRef::Node(node.clone()), *parent_idx));
         }
-        if let Some(port) = self.port_id_map.get(id) {
-            return Some(ElkConnectableShapeRef::Port(port.clone()));
+        if let Some((port, owner_parent_idx)) = self.port_id_map.get(id) {
+            return Some((ElkConnectableShapeRef::Port(port.clone()), *owner_parent_idx));
         }
         None
     }
@@ -1454,12 +1472,20 @@ impl<'a> StreamParser<'a> {
             };
             edge.borrow_mut().element().set_identifier(Some(id_str));
 
+            let mut first_src_parent = u32::MAX;
             for i in src_start..src_start + src_len {
-                let shape = self.resolve_shape(self.graph.endpoints[i].as_ref())?;
+                let (shape, parent_idx) = self.resolve_shape(self.graph.endpoints[i].as_ref())?;
+                if i == src_start {
+                    first_src_parent = parent_idx;
+                }
                 ElkEdge::add_source(&edge, shape);
             }
+            let mut first_tgt_parent = u32::MAX;
             for i in tgt_start..tgt_start + tgt_len {
-                let shape = self.resolve_shape(self.graph.endpoints[i].as_ref())?;
+                let (shape, parent_idx) = self.resolve_shape(self.graph.endpoints[i].as_ref())?;
+                if i == tgt_start {
+                    first_tgt_parent = parent_idx;
+                }
                 ElkEdge::add_target(&edge, shape);
             }
 
@@ -1512,7 +1538,21 @@ impl<'a> StreamParser<'a> {
                 lbl.elk = Some(label);
             }
 
-            ElkGraphUtil::update_containment(&edge);
+            // Fast path matching `ElkGraphUtil::find_best_edge_containment`: when a simple 1-to-1
+            // edge connects two endpoints sharing the same parent node (non-root), containment is
+            // already exact if that parent is `node_idx`, or O(1) reassignment otherwise.
+            if src_len == 1
+                && tgt_len == 1
+                && first_src_parent == first_tgt_parent
+                && first_src_parent != u32::MAX
+            {
+                if first_src_parent != node_idx {
+                    let target_container = self.graph.nodes[first_src_parent as usize].elk.clone();
+                    ElkEdge::set_containing_node(&edge, Some(target_container));
+                }
+            } else {
+                ElkGraphUtil::update_containment(&edge);
+            }
             self.graph.edges[e_idx].elk = Some(edge);
         }
 

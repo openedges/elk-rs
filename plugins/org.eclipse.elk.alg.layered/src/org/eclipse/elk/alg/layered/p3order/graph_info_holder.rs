@@ -414,10 +414,7 @@ impl GraphInfoHolder {
             .downcast_mut::<BarycenterHeuristic>()
         {
             bary.set_snapshot(snapshot.clone());
-            if snapshot.deferred_port_sync()
-                && snapshot.has_unique_nodes()
-                && !bary.constraint_resolver.can_reorder()
-            {
+            if snapshot.deferred_port_sync() && snapshot.has_unique_nodes() {
                 let mut next = 0u32;
                 holder.indexed_order = Some(order.iter().map(|layer| {
                     let start = next;
@@ -1262,6 +1259,135 @@ mod tests {
                 indexed.snapshot().copy_all_live_ports(&mut ports);
                 references.snapshot().copy_all_live_ports(&mut expected_ports);
                 assert_eq!(ports, expected_ports);
+            }
+        }
+    }
+
+    #[test]
+    fn indexed_sweeps_with_forster_constraints_match_reference_order() {
+        use crate::org::eclipse::elk::alg::layered::graph::NodeType;
+        crate::org::eclipse::elk::alg::layered::plain_java_initialization::initialize_plain_java_layout();
+        for between_non_dummies in [false, true] {
+            let graph = LGraph::new();
+            graph.lock().set_property(
+                InternalProperties::IN_LAYER_SUCCESSOR_CONSTRAINTS_BETWEEN_NON_DUMMIES,
+                Some(between_non_dummies),
+            );
+            let layers: Vec<_> = (0..3)
+                .map(|_| {
+                    let layer = Layer::new(&graph);
+                    graph.lock().layers_mut().push(layer.clone());
+                    (0..5)
+                        .map(|_| {
+                            let node = LNode::new(&graph);
+                            LNode::set_layer(&node, Some(layer.clone()));
+                            node
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+
+            // Set up a layout unit (node 1 + NorthSouthPort dummy node 0, and node 3 + dummy node 4)
+            // plus in-layer successor constraints forcing reversed barycenter order to merge & reorder.
+            {
+                let mut d0 = layers[1][0].lock();
+                d0.set_node_type(NodeType::NorthSouthPort);
+                d0.set_property(
+                    InternalProperties::IN_LAYER_LAYOUT_UNIT,
+                    Some(Arc::downgrade(&layers[1][1])),
+                );
+                d0.set_property(
+                    InternalProperties::IN_LAYER_SUCCESSOR_CONSTRAINTS,
+                    Some(vec![Arc::downgrade(&layers[1][1])]),
+                );
+            }
+            {
+                let mut n1 = layers[1][1].lock();
+                n1.set_property(
+                    InternalProperties::IN_LAYER_LAYOUT_UNIT,
+                    Some(Arc::downgrade(&layers[1][1])),
+                );
+                n1.set_property(
+                    InternalProperties::IN_LAYER_SUCCESSOR_CONSTRAINTS,
+                    Some(vec![Arc::downgrade(&layers[1][2])]),
+                );
+            }
+            {
+                let mut n3 = layers[1][3].lock();
+                n3.set_property(
+                    InternalProperties::IN_LAYER_LAYOUT_UNIT,
+                    Some(Arc::downgrade(&layers[1][3])),
+                );
+                n3.set_property(
+                    InternalProperties::IN_LAYER_SUCCESSOR_CONSTRAINTS,
+                    Some(vec![Arc::downgrade(&layers[1][4])]),
+                );
+            }
+            {
+                let mut d4 = layers[1][4].lock();
+                d4.set_node_type(NodeType::NorthSouthPort);
+                d4.set_property(
+                    InternalProperties::IN_LAYER_LAYOUT_UNIT,
+                    Some(Arc::downgrade(&layers[1][3])),
+                );
+            }
+
+            let add_port = |node: &LNodeRef, side| {
+                let port = LPort::new();
+                port.lock().set_side(side);
+                LPort::set_node(&port, Some(node.clone()));
+                port
+            };
+            // Connect crossing edges that incentivize reversing layer 1 against its constraints.
+            for i in 0..5 {
+                let e1 = LEdge::new();
+                LEdge::set_source(&e1, Some(add_port(&layers[0][i], PortSide::East)));
+                LEdge::set_target(&e1, Some(add_port(&layers[1][4 - i], PortSide::West)));
+                let e2 = LEdge::new();
+                LEdge::set_source(&e2, Some(add_port(&layers[1][i], PortSide::East)));
+                LEdge::set_target(&e2, Some(add_port(&layers[2][4 - i], PortSide::West)));
+            }
+
+            let make_holder = || {
+                GraphInfoHolder::new_with_graph(
+                    graph.clone(),
+                    &mut graph.lock(),
+                    CrossMinType::Barycenter,
+                    &mut Random::new(7),
+                )
+            };
+            let mut indexed = make_holder();
+            let mut references = make_holder();
+            assert!(indexed.indexed_order.is_some());
+            references.current_node_order_mut();
+            assert!(references.indexed_order.is_none());
+
+            for forward in [true, false, true] {
+                let indices = if forward { [0, 1, 2] } else { [2, 1, 0] };
+                for holder in [&mut indexed, &mut references] {
+                    holder.set_first_layer_order(forward);
+                    holder.distribute_ports_while_sweeping(indices[0], forward);
+                    for &layer in &indices[1..] {
+                        holder.minimize_crossings_on_layer(layer, forward, true);
+                        holder.distribute_ports_while_sweeping(layer, forward);
+                    }
+                    holder.update_currently_best_from_current();
+                }
+                assert_eq!(
+                    indexed.count_current_crossings(),
+                    references.count_current_crossings()
+                );
+                let expected = references
+                    .currently_best_node_and_port_order()
+                    .unwrap()
+                    .node_indices();
+                assert_eq!(indexed.indexed_order.as_ref().unwrap(), expected);
+                // Verify constraints actually held in layer 1: d0 before n1 before n2, n3 before d4
+                let l1 = &indexed.current_node_order()[1];
+                let pos_of = |target: &LNodeRef| l1.iter().position(|n| Arc::ptr_eq(n, target)).unwrap();
+                assert!(pos_of(&layers[1][0]) < pos_of(&layers[1][1]));
+                assert!(pos_of(&layers[1][1]) < pos_of(&layers[1][2]));
+                assert!(pos_of(&layers[1][3]) < pos_of(&layers[1][4]));
             }
         }
     }

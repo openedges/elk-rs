@@ -129,9 +129,38 @@ impl IGraphLayoutEngine for RectPackingLayoutProvider {
             graph_mut.children().iter().cloned().collect::<Vec<_>>()
         };
 
-        if !property(layout_graph, RectPackingOptions::OMIT_NODE_MICRO_LAYOUT).unwrap_or(false) {
+        let omit_micro =
+            property(layout_graph, RectPackingOptions::OMIT_NODE_MICRO_LAYOUT).unwrap_or(false);
+        if !omit_micro {
             NodeMicroLayout::for_graph(layout_graph.clone()).execute();
         }
+        // Snapshot dimensions of plain portless/labelless/edgeless rectangles so we can skip
+        // the trailing second NodeMicroLayout when packing did not alter any child size.
+        let initial_plain_dims: Option<Vec<(u64, u64)>> = if !omit_micro {
+            let mut dims = Vec::with_capacity(rectangles.len());
+            let mut all_plain = true;
+            for rect in &rectangles {
+                let mut r = rect.borrow_mut();
+                let has_ports = !r.ports().is_empty();
+                let conn = r.connectable();
+                let has_edges = !conn.incoming_edges().is_empty() || !conn.outgoing_edges().is_empty();
+                let shape = conn.shape();
+                let (w, h) = (shape.width(), shape.height());
+                let has_labels = !shape.graph_element().labels().is_empty();
+                if has_ports || has_edges || has_labels {
+                    all_plain = false;
+                    break;
+                }
+                dims.push((w.to_bits(), h.to_bits()));
+            }
+            if all_plain {
+                Some(dims)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
 
         let mut stackable = false;
         if try_box && rectangles.len() >= 3 {
@@ -198,10 +227,18 @@ impl IGraphLayoutEngine for RectPackingLayoutProvider {
 
         let mut real_width: f64 = 0.0;
         let mut real_height: f64 = 0.0;
-        for rect in &rectangles {
+        let mut any_dim_changed = initial_plain_dims.is_none();
+        for (i, rect) in rectangles.iter().enumerate() {
             let (x, y, width, height) = node_bounds(rect);
             real_width = real_width.max(x + width);
             real_height = real_height.max(y + height);
+            if !any_dim_changed {
+                if let Some(ref dims) = initial_plain_dims {
+                    if dims[i] != (width.to_bits(), height.to_bits()) {
+                        any_dim_changed = true;
+                    }
+                }
+            }
         }
 
         let drawing_width =
@@ -227,7 +264,7 @@ impl IGraphLayoutEngine for RectPackingLayoutProvider {
             );
         }
 
-        if !property(layout_graph, RectPackingOptions::OMIT_NODE_MICRO_LAYOUT).unwrap_or(false) {
+        if !omit_micro && any_dim_changed {
             NodeMicroLayout::for_graph(layout_graph.clone()).execute();
         }
 

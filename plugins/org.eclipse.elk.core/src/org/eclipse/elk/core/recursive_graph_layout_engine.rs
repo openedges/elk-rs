@@ -857,10 +857,7 @@ impl RecursiveGraphLayoutEngine {
                 panic!("{}", error);
             }
         } else {
-            ElkUtil::apply_visitors(
-                layout_graph,
-                &mut [&mut deprecated_replacer, &mut resolver],
-            );
+            apply_default_pre_visitors(layout_graph, &mut resolver);
             if let Some(error) = resolver.errors().first() {
                 panic!("{}", error);
             }
@@ -936,6 +933,88 @@ fn get_resolved_algorithm(node: &ElkNodeRef) -> Option<LayoutAlgorithmData> {
     with_node_properties_mut(node, |props| {
         props.get_property(CoreOptions::RESOLVED_ALGORITHM)
     })
+}
+
+fn replace_deprecated_in_label_tree(
+    label: &org_eclipse_elk_graph::org::eclipse::elk::graph::ElkLabelRef,
+) {
+    let nested = {
+        let mut label_mut = label.borrow_mut();
+        let ge = label_mut.shape().graph_element();
+        DeprecatedLayoutOptionReplacer::replace_in_props(ge.properties_mut());
+        if ge.labels().is_empty() {
+            return;
+        }
+        ge.labels().iter().cloned().collect::<Vec<_>>()
+    };
+    for child_label in &nested {
+        replace_deprecated_in_label_tree(child_label);
+    }
+}
+
+/// Zero-clone fused traversal of `DeprecatedLayoutOptionReplacer` + `LayoutAlgorithmResolver`
+/// for the default `!validate_graph && !validate_options` path. Preserves exact DFS pre-order
+/// node visiting without cloning `ports`/`contained_edges`/`labels` vectors or boxing into
+/// `ElkGraphElementRef`.
+fn apply_default_pre_visitors(node: &ElkNodeRef, resolver: &mut LayoutAlgorithmResolver) {
+    {
+        let mut node_mut = node.borrow_mut();
+        DeprecatedLayoutOptionReplacer::replace_in_props(
+            node_mut
+                .connectable()
+                .shape()
+                .graph_element()
+                .properties_mut(),
+        );
+        for port in node_mut.ports().iter() {
+            let mut port_mut = port.borrow_mut();
+            DeprecatedLayoutOptionReplacer::replace_in_props(
+                port_mut
+                    .connectable()
+                    .shape()
+                    .graph_element()
+                    .properties_mut(),
+            );
+            for label in port_mut
+                .connectable()
+                .shape()
+                .graph_element()
+                .labels()
+                .iter()
+            {
+                replace_deprecated_in_label_tree(label);
+            }
+        }
+        for edge in node_mut.contained_edges().iter() {
+            let mut edge_mut = edge.borrow_mut();
+            DeprecatedLayoutOptionReplacer::replace_in_props(edge_mut.element().properties_mut());
+            for label in edge_mut.element().labels().iter() {
+                replace_deprecated_in_label_tree(label);
+            }
+        }
+        for label in node_mut
+            .connectable()
+            .shape()
+            .graph_element()
+            .labels()
+            .iter()
+        {
+            replace_deprecated_in_label_tree(label);
+        }
+    }
+    resolver.visit_node(node);
+
+    let children: Vec<ElkNodeRef> = {
+        let mut node_mut = node.borrow_mut();
+        let children_list = node_mut.children();
+        if children_list.is_empty() {
+            return;
+        }
+        children_list.iter().cloned().collect()
+    };
+    for child in &children {
+        apply_default_pre_visitors(child, resolver);
+    }
 }
 
 fn with_node_properties_mut<R>(

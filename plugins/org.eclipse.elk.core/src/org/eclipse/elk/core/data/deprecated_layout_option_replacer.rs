@@ -10,6 +10,40 @@ impl DeprecatedLayoutOptionReplacer {
     pub fn new() -> Self {
         DeprecatedLayoutOptionReplacer
     }
+
+    #[inline]
+    pub(crate) fn replace_in_props(props: &mut MapPropertyHolder) {
+        if props.is_empty() {
+            return;
+        }
+
+        // Replace PORT_LABELS_NEXT_TO_PORT_IF_POSSIBLE with PortLabelPlacement::NextToPortIfPossible.
+        if props.has_property(CoreOptions::PORT_LABELS_NEXT_TO_PORT_IF_POSSIBLE) {
+            let mut placement = props
+                .get_property(CoreOptions::PORT_LABELS_PLACEMENT)
+                .unwrap_or_else(PortLabelPlacement::outside);
+            placement.insert(PortLabelPlacement::NextToPortIfPossible);
+            props.set_property(CoreOptions::PORT_LABELS_PLACEMENT, Some(placement));
+            props.set_property(CoreOptions::PORT_LABELS_NEXT_TO_PORT_IF_POSSIBLE, None);
+        }
+
+        // Move SizeOptions::SpaceEfficientPortLabels to PortLabelPlacement::SpaceEfficient.
+        if props.has_property(CoreOptions::NODE_SIZE_OPTIONS) {
+            if let Some(mut size_options_value) = props.get_property(CoreOptions::NODE_SIZE_OPTIONS)
+            {
+                if size_options_value.contains(&SizeOptions::SpaceEfficientPortLabels) {
+                    size_options_value.remove(&SizeOptions::SpaceEfficientPortLabels);
+                    props.set_property(CoreOptions::NODE_SIZE_OPTIONS, Some(size_options_value));
+
+                    let mut placement = props
+                        .get_property(CoreOptions::PORT_LABELS_PLACEMENT)
+                        .unwrap_or_else(PortLabelPlacement::outside);
+                    placement.insert(PortLabelPlacement::SpaceEfficient);
+                    props.set_property(CoreOptions::PORT_LABELS_PLACEMENT, Some(placement));
+                }
+            }
+        }
+    }
 }
 
 impl Default for DeprecatedLayoutOptionReplacer {
@@ -20,42 +54,7 @@ impl Default for DeprecatedLayoutOptionReplacer {
 
 impl IGraphElementVisitor for DeprecatedLayoutOptionReplacer {
     fn visit(&mut self, element: &ElkGraphElementRef) {
-        with_properties_mut(element, |props| {
-            if props.is_empty() {
-                return;
-            }
-
-            // Replace PORT_LABELS_NEXT_TO_PORT_IF_POSSIBLE with PortLabelPlacement::NextToPortIfPossible.
-            if props.has_property(CoreOptions::PORT_LABELS_NEXT_TO_PORT_IF_POSSIBLE) {
-                let mut placement = props
-                    .get_property(CoreOptions::PORT_LABELS_PLACEMENT)
-                    .unwrap_or_else(PortLabelPlacement::outside);
-                placement.insert(PortLabelPlacement::NextToPortIfPossible);
-                props.set_property(CoreOptions::PORT_LABELS_PLACEMENT, Some(placement));
-                props.set_property(CoreOptions::PORT_LABELS_NEXT_TO_PORT_IF_POSSIBLE, None);
-            }
-
-            // Move SizeOptions::SpaceEfficientPortLabels to PortLabelPlacement::SpaceEfficient.
-            if props.has_property(CoreOptions::NODE_SIZE_OPTIONS) {
-                if let Some(mut size_options_value) =
-                    props.get_property(CoreOptions::NODE_SIZE_OPTIONS)
-                {
-                    if size_options_value.contains(&SizeOptions::SpaceEfficientPortLabels) {
-                        size_options_value.remove(&SizeOptions::SpaceEfficientPortLabels);
-                        props.set_property(
-                            CoreOptions::NODE_SIZE_OPTIONS,
-                            Some(size_options_value),
-                        );
-
-                        let mut placement = props
-                            .get_property(CoreOptions::PORT_LABELS_PLACEMENT)
-                            .unwrap_or_else(PortLabelPlacement::outside);
-                        placement.insert(PortLabelPlacement::SpaceEfficient);
-                        props.set_property(CoreOptions::PORT_LABELS_PLACEMENT, Some(placement));
-                    }
-                }
-            }
-        });
+        with_properties_mut(element, Self::replace_in_props);
     }
 }
 

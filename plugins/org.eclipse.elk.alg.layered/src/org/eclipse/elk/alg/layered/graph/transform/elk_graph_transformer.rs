@@ -13,8 +13,7 @@ use crate::org::eclipse::elk::alg::layered::options::internal_properties::Origin
 
 #[derive(Default)]
 pub struct OriginStore {
-    next_id: OriginId,
-    elements: FxHashMap<OriginId, ElkGraphElementRef>,
+    elements: Vec<ElkGraphElementRef>,
     index: FxHashMap<usize, OriginId>,
     ledges: FxHashMap<OriginId, LEdgeRef>,
 }
@@ -22,8 +21,7 @@ pub struct OriginStore {
 impl OriginStore {
     pub fn new() -> Self {
         OriginStore {
-            next_id: 0,
-            elements: FxHashMap::default(),
+            elements: Vec::new(),
             index: FxHashMap::default(),
             ledges: FxHashMap::default(),
         }
@@ -34,9 +32,8 @@ impl OriginStore {
         if let Some(existing) = self.index.get(&key) {
             return *existing;
         }
-        let id = self.next_id;
-        self.next_id += 1;
-        self.elements.insert(id, element);
+        let id = self.elements.len();
+        self.elements.push(element);
         self.index.insert(key, id);
         id
     }
@@ -47,7 +44,7 @@ impl OriginStore {
     }
 
     pub fn get(&self, id: OriginId) -> Option<ElkGraphElementRef> {
-        self.elements.get(&id).cloned()
+        self.elements.get(id).cloned()
     }
 
     pub fn get_node(&self, id: OriginId) -> Option<ElkNodeRef> {

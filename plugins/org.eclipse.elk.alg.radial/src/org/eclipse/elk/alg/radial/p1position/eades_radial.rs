@@ -155,6 +155,7 @@ impl EadesRadial {
             2.0 * PI,
             optimal_offset,
         );
+        RadialUtil::store_cached_successors(root, successor_cache);
     }
 
     #[allow(clippy::too_many_arguments)]

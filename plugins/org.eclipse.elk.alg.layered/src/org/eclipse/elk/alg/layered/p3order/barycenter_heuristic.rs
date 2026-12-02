@@ -611,7 +611,7 @@ impl BarycenterHeuristic {
 
     fn minimize_crossings_layer(
         &mut self,
-        layer: &mut Vec<LNodeRef>,
+        layer: &mut [LNodeRef],
         mut indexed: Option<&mut [u32]>,
         pre_ordered: bool,
         randomize: bool,
@@ -780,7 +780,8 @@ impl BarycenterHeuristic {
                 self.barys_buf = barys;
                 self.indices_buf = indices;
             }
-            self.constraint_resolver.process_constraints(layer);
+            self.constraint_resolver
+                .process_constraints_with_indexed(layer, indexed);
             if let Some(sort_start) = sort_start {
                 eprintln!(
                     "crossmin: barycenter sort+constraints done in {} ms (len={})",

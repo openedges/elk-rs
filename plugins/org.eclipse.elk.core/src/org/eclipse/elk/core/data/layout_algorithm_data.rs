@@ -17,7 +17,7 @@ pub type ValidatorFactory = Arc<dyn Fn() -> Box<dyn IValidatingGraphElementVisit
 type KnownOptions = HashMap<String, Option<Arc<dyn Any + Send + Sync>>>;
 
 #[derive(Clone)]
-pub struct LayoutAlgorithmData {
+struct LayoutAlgorithmDataInner {
     id: String,
     name: String,
     description: String,
@@ -31,84 +31,104 @@ pub struct LayoutAlgorithmData {
     known_options: Arc<KnownOptions>,
 }
 
+/// Metadata descriptor for a layout algorithm.
+///
+/// Backed by a copy-on-write `Arc` so cloning during algorithm resolution and
+/// `MapPropertyHolder` inline storage (`8` bytes) incurs zero heap allocations.
+#[derive(Clone)]
+pub struct LayoutAlgorithmData {
+    inner: Arc<LayoutAlgorithmDataInner>,
+}
+
 impl LayoutAlgorithmData {
     pub fn new(id: impl Into<String>) -> Self {
         LayoutAlgorithmData {
-            id: id.into(),
-            name: String::new(),
-            description: String::new(),
-            category_id: None,
-            bundle_name: None,
-            defining_bundle_id: None,
-            preview_image_path: None,
-            validator_factory: None,
-            provider_pool: None,
-            supported_features: HashSet::new(),
-            known_options: Arc::default(),
+            inner: Arc::new(LayoutAlgorithmDataInner {
+                id: id.into(),
+                name: String::new(),
+                description: String::new(),
+                category_id: None,
+                bundle_name: None,
+                defining_bundle_id: None,
+                preview_image_path: None,
+                validator_factory: None,
+                provider_pool: None,
+                supported_features: HashSet::new(),
+                known_options: Arc::default(),
+            }),
         }
     }
 
     pub fn with_validator(id: impl Into<String>, factory: ValidatorFactory) -> Self {
         LayoutAlgorithmData {
-            id: id.into(),
-            name: String::new(),
-            description: String::new(),
-            category_id: None,
-            bundle_name: None,
-            defining_bundle_id: None,
-            preview_image_path: None,
-            validator_factory: Some(factory),
-            provider_pool: None,
-            supported_features: HashSet::new(),
-            known_options: Arc::default(),
+            inner: Arc::new(LayoutAlgorithmDataInner {
+                id: id.into(),
+                name: String::new(),
+                description: String::new(),
+                category_id: None,
+                bundle_name: None,
+                defining_bundle_id: None,
+                preview_image_path: None,
+                validator_factory: Some(factory),
+                provider_pool: None,
+                supported_features: HashSet::new(),
+                known_options: Arc::default(),
+            }),
         }
     }
 
+    #[inline]
     pub fn id(&self) -> &str {
-        &self.id
+        &self.inner.id
     }
 
+    #[inline]
     pub fn name(&self) -> &str {
-        &self.name
+        &self.inner.name
     }
 
+    #[inline]
     pub fn description(&self) -> &str {
-        &self.description
+        &self.inner.description
     }
 
+    #[inline]
     pub fn category_id(&self) -> Option<&str> {
-        self.category_id.as_deref()
+        self.inner.category_id.as_deref()
     }
 
+    #[inline]
     pub fn bundle_name(&self) -> Option<&str> {
-        self.bundle_name.as_deref()
+        self.inner.bundle_name.as_deref()
     }
 
+    #[inline]
     pub fn defining_bundle_id(&self) -> Option<&str> {
-        self.defining_bundle_id.as_deref()
+        self.inner.defining_bundle_id.as_deref()
     }
 
+    #[inline]
     pub fn preview_image_path(&self) -> Option<&str> {
-        self.preview_image_path.as_deref()
+        self.inner.preview_image_path.as_deref()
     }
 
     pub fn set_name(&mut self, name: impl Into<String>) -> &mut Self {
-        self.name = name.into();
+        Arc::make_mut(&mut self.inner).name = name.into();
         self
     }
 
     pub fn set_description(&mut self, description: impl Into<String>) -> &mut Self {
-        self.description = description.into();
+        Arc::make_mut(&mut self.inner).description = description.into();
         self
     }
 
     pub fn set_category_id(&mut self, category_id: Option<impl Into<String>>) -> &mut Self {
-        self.category_id = category_id.map(Into::into);
+        Arc::make_mut(&mut self.inner).category_id = category_id.map(Into::into);
         self
     }
 
     pub fn set_bundle_name(&mut self, bundle_name: Option<impl Into<String>>) -> &mut Self {
-        self.bundle_name = bundle_name.map(Into::into);
+        Arc::make_mut(&mut self.inner).bundle_name = bundle_name.map(Into::into);
         self
     }
 
@@ -116,7 +136,7 @@ impl LayoutAlgorithmData {
         &mut self,
         defining_bundle_id: Option<impl Into<String>>,
     ) -> &mut Self {
-        self.defining_bundle_id = defining_bundle_id.map(Into::into);
+        Arc::make_mut(&mut self.inner).defining_bundle_id = defining_bundle_id.map(Into::into);
         self
     }
 
@@ -124,28 +144,30 @@ impl LayoutAlgorithmData {
         &mut self,
         preview_image_path: Option<impl Into<String>>,
     ) -> &mut Self {
-        self.preview_image_path = preview_image_path.map(Into::into);
+        Arc::make_mut(&mut self.inner).preview_image_path = preview_image_path.map(Into::into);
         self
     }
 
+    #[inline]
     pub fn validator_factory(&self) -> Option<&ValidatorFactory> {
-        self.validator_factory.as_ref()
+        self.inner.validator_factory.as_ref()
     }
 
     pub fn set_validator_factory(&mut self, factory: Option<ValidatorFactory>) -> &mut Self {
-        self.validator_factory = factory;
+        Arc::make_mut(&mut self.inner).validator_factory = factory;
         self
     }
 
+    #[inline]
     pub fn provider_pool(&self) -> Option<Arc<InstancePool<Box<dyn AbstractLayoutProvider>>>> {
-        self.provider_pool.clone()
+        self.inner.provider_pool.clone()
     }
 
     pub fn set_provider_pool(
         &mut self,
         pool: Option<Arc<InstancePool<Box<dyn AbstractLayoutProvider>>>>,
     ) -> &mut Self {
-        self.provider_pool = pool;
+        Arc::make_mut(&mut self.inner).provider_pool = pool;
         self
     }
 
@@ -153,12 +175,13 @@ impl LayoutAlgorithmData {
         mut self,
         pool: Arc<InstancePool<Box<dyn AbstractLayoutProvider>>>,
     ) -> Self {
-        self.provider_pool = Some(pool);
+        Arc::make_mut(&mut self.inner).provider_pool = Some(pool);
         self
     }
 
     pub fn add_known_option_id(&mut self, option_id: impl Into<String>) {
-        Arc::make_mut(&mut self.known_options).insert(option_id.into(), None);
+        let inner = Arc::make_mut(&mut self.inner);
+        Arc::make_mut(&mut inner.known_options).insert(option_id.into(), None);
     }
 
     pub fn add_known_option_default(
@@ -166,38 +189,47 @@ impl LayoutAlgorithmData {
         option_id: impl Into<String>,
         default_value: Option<Arc<dyn Any + Send + Sync>>,
     ) {
-        Arc::make_mut(&mut self.known_options).insert(option_id.into(), default_value);
+        let inner = Arc::make_mut(&mut self.inner);
+        Arc::make_mut(&mut inner.known_options).insert(option_id.into(), default_value);
     }
 
+    #[inline]
     pub fn knows_option(&self, option_id: &str) -> bool {
-        self.known_options.contains_key(option_id)
+        self.inner.known_options.contains_key(option_id)
     }
 
+    #[inline]
     pub fn known_option_ids(&self) -> impl Iterator<Item = &String> {
-        self.known_options.keys()
+        self.inner.known_options.keys()
     }
 
+    #[inline]
     pub fn default_value_any(&self, option_id: &str) -> Option<Arc<dyn Any + Send + Sync>> {
-        self.known_options
+        self.inner
+            .known_options
             .get(option_id)
             .and_then(|value| value.as_ref().map(Arc::clone))
     }
 
+    #[inline]
     pub fn supports_feature(&self, feature: GraphFeature) -> bool {
-        self.supported_features.contains(&feature)
+        self.inner.supported_features.contains(&feature)
     }
 
+    #[inline]
     pub fn supported_features(&self) -> &HashSet<GraphFeature> {
-        &self.supported_features
+        &self.inner.supported_features
     }
 
     pub fn add_supported_feature(&mut self, feature: GraphFeature) -> &mut Self {
-        self.supported_features.insert(feature);
+        Arc::make_mut(&mut self.inner)
+            .supported_features
+            .insert(feature);
         self
     }
 
     pub fn set_supported_features(&mut self, features: HashSet<GraphFeature>) -> &mut Self {
-        self.supported_features = features;
+        Arc::make_mut(&mut self.inner).supported_features = features;
         self
     }
 }
@@ -219,14 +251,14 @@ impl ILayoutMetaData for LayoutAlgorithmData {
 impl std::fmt::Debug for LayoutAlgorithmData {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LayoutAlgorithmData")
-            .field("id", &self.id)
+            .field("id", &self.inner.id)
             .finish()
     }
 }
 
 impl PartialEq for LayoutAlgorithmData {
     fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
+        Arc::ptr_eq(&self.inner, &other.inner) || self.inner.id == other.inner.id
     }
 }
 
@@ -234,7 +266,7 @@ impl Eq for LayoutAlgorithmData {}
 
 impl Hash for LayoutAlgorithmData {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.id.hash(state);
+        self.inner.id.hash(state);
     }
 }
 

@@ -88,13 +88,10 @@ impl IGraphLayoutEngine for ForceLayoutProvider {
 
         let omit_micro = {
             let mut root = layout_graph.borrow_mut();
-            let props = root
-                .connectable()
+            root.connectable()
                 .shape()
                 .graph_element()
                 .properties()
-                .clone();
-            props
                 .get_property(ForceOptions::OMIT_NODE_MICRO_LAYOUT)
                 .unwrap_or(false)
         };

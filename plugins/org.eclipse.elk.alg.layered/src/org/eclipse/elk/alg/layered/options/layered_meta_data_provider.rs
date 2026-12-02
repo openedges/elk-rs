@@ -2388,11 +2388,41 @@ fn layered_enum_support<T: Send + Sync + 'static>() -> Option<(Vec<String>, Pars
 fn enum_support<T: Copy + fmt::Debug + Send + Sync + 'static>(
     variants: &'static [T],
 ) -> (Vec<String>, ParserFn) {
+    let entries: Vec<(String, Arc<dyn Any + Send + Sync>)> = variants
+        .iter()
+        .map(|&v| {
+            (
+                normalize_enum_token(&format!("{:?}", v)),
+                Arc::new(v) as Arc<dyn Any + Send + Sync>,
+            )
+        })
+        .collect();
     (
         enum_choices(variants),
         Arc::new(move |value| {
-            parse_enum_value(value, variants)
-                .map(|parsed| Arc::new(parsed) as Arc<dyn Any + Send + Sync>)
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            if let Ok(index) = trimmed.parse::<usize>() {
+                return entries.get(index).map(|(_, arc)| Arc::clone(arc));
+            }
+            let mut stack_buf = [0u8; 64];
+            if let Some(norm) = normalize_enum_token_stack(trimmed, &mut stack_buf) {
+                for (key, arc) in &entries {
+                    if key.as_bytes() == norm {
+                        return Some(Arc::clone(arc));
+                    }
+                }
+                return None;
+            }
+            let normalized = normalize_enum_token(trimmed);
+            for (key, arc) in &entries {
+                if *key == normalized {
+                    return Some(Arc::clone(arc));
+                }
+            }
+            None
         }),
     )
 }
@@ -2404,21 +2434,19 @@ fn enum_choices<T: fmt::Debug>(variants: &'static [T]) -> Vec<String> {
         .collect()
 }
 
-fn parse_enum_value<T: Copy + fmt::Debug>(value: &str, variants: &'static [T]) -> Option<T> {
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if let Ok(index) = trimmed.parse::<usize>() {
-        return variants.get(index).copied();
-    }
-    let normalized = normalize_enum_token(trimmed);
-    for &variant in variants {
-        if normalize_enum_token(&format!("{:?}", variant)) == normalized {
-            return Some(variant);
+#[inline]
+fn normalize_enum_token_stack<'a>(value: &str, buf: &'a mut [u8; 64]) -> Option<&'a [u8]> {
+    let mut len = 0usize;
+    for b in value.bytes() {
+        if b.is_ascii_alphanumeric() {
+            if len >= buf.len() {
+                return None;
+            }
+            buf[len] = b.to_ascii_uppercase();
+            len += 1;
         }
     }
-    None
+    Some(&buf[..len])
 }
 
 fn normalize_enum_token(value: &str) -> String {

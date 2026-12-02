@@ -6,9 +6,7 @@
 //! section topologies return `STATUS_FALLBACK_JSON` so the JS caller transparently falls
 //! back to `layout_json`).
 
-use std::any::Any;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 
@@ -23,7 +21,9 @@ use org_eclipse_elk_core::org::eclipse::elk::core::recursive_graph_layout_engine
 };
 use org_eclipse_elk_core::org::eclipse::elk::core::util::elk_trace::ElkTrace;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::BasicProgressMonitor;
-use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::MapPropertyHolder;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::{
+    MapPropertyHolder, PropertyId, PropertyValue,
+};
 use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ElkGraphUtil;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::{
     ElkConnectableShapeRef, ElkEdge, ElkEdgeRef, ElkGraphElementRef, ElkLabelRef, ElkNodeRef,
@@ -238,7 +238,7 @@ impl<'a> ParsedHeader<'a> {
 
 struct CachedBinaryOption<'a> {
     metadata: Option<LayoutOptionData>,
-    scalars: FxHashMap<&'a str, Option<Arc<dyn Any + Send + Sync>>>,
+    scalars: FxHashMap<&'a str, Option<PropertyValue>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -347,19 +347,21 @@ impl<'a> BinaryOptionSetter<'a> {
                     | LayoutOptionType::Int
                     | LayoutOptionType::String
                     | LayoutOptionType::Double
+                    | LayoutOptionType::Enum
+                    | LayoutOptionType::EnumSet
             ) {
                 if let Some(parsed) = cached.scalars.get(value) {
                     parsed.clone()
                 } else {
-                    let parsed = option_data.parse_value(value);
+                    let parsed = option_data.parse_property_value(value);
                     cached.scalars.insert(value, parsed.clone());
                     parsed
                 }
             } else {
-                option_data.parse_value(value)
+                option_data.parse_property_value(value)
             };
             if let Some(parsed) = parsed {
-                properties.set_property_any(canonical_id, Some(parsed));
+                properties.set_property_value(PropertyId::owned(canonical_id), parsed);
             }
         }
     }
@@ -398,7 +400,9 @@ fn import_binary_graph<'a>(
 ) -> Result<ImportedBinaryGraph, String> {
     let mut setter = BinaryOptionSetter::new();
     let mut nodes: Vec<ElkNodeRef> = Vec::with_capacity(hdr.node_count);
+    let mut node_parent_idx: Vec<u32> = Vec::with_capacity(hdr.node_count);
     let mut ports: Vec<ElkPortRef> = Vec::with_capacity(hdr.port_count);
+    let mut port_owner_idx: Vec<u32> = Vec::with_capacity(hdr.port_count);
     let mut edges: Vec<ElkEdgeRef> = Vec::with_capacity(hdr.edge_count);
     let mut labels: Vec<ElkLabelRef> = Vec::with_capacity(hdr.label_count);
     let mut edge_meta: Vec<(u32, u32, u32)> = Vec::with_capacity(hdr.edge_count);
@@ -462,6 +466,7 @@ fn import_binary_graph<'a>(
             apply_shape_layout(shape, flags, x, y, w, h);
         }
         nodes.push(node);
+        node_parent_idx.push(parent_idx);
     }
 
     // 2. Create ports.
@@ -509,6 +514,7 @@ fn import_binary_graph<'a>(
             apply_shape_layout(shape, flags, x, y, w, h);
         }
         ports.push(port);
+        port_owner_idx.push(owner_idx as u32);
     }
 
     // 3. Create edges & update containment (DFS pre-order matching JsonImporter::transform_edges).
@@ -598,7 +604,28 @@ fn import_binary_graph<'a>(
             }
         }
 
-        ElkGraphUtil::update_containment(&edge);
+        let endpoint_parent = |tagged: u32| -> u32 {
+            let idx = (tagged >> 1) as usize;
+            let owner_node = if (tagged & 1) == 0 {
+                idx
+            } else {
+                port_owner_idx[idx] as usize
+            };
+            node_parent_idx[owner_node]
+        };
+        if src_count == 1 && tgt_count == 1 {
+            let sp = endpoint_parent(first_src_tagged);
+            let tp = endpoint_parent(first_tgt_tagged);
+            if sp == tp && sp != NONE_U32 {
+                if sp != container_idx_u32 {
+                    ElkEdge::set_containing_node(&edge, Some(nodes[sp as usize].clone()));
+                }
+            } else {
+                ElkGraphUtil::update_containment(&edge);
+            }
+        } else {
+            ElkGraphUtil::update_containment(&edge);
+        }
         edges.push(edge);
         edge_meta.push((container_idx_u32, first_src_tagged, first_tgt_tagged));
     }

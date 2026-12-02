@@ -10,6 +10,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::util::EnumSet;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::{
     ElkConnectableShapeRef, ElkEdgeRef, ElkEdgeSection, ElkGraphElementRef, ElkNodeRef, ElkPortRef,
 };
+use rustc_hash::FxHashSet;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -39,17 +40,36 @@ impl<'a> ElkGraphLayoutTransferrer<'a> {
     }
 
     pub fn apply_layout(&self, lgraph: &LGraphRef) {
-        // 1. Extract parent ElkNode from LGraph's ORIGIN property
-        // 2. Get offset from LGraph (offset + padding.left/top)
-        // 3. Get padding
-        let (origin, offset, padding) = {
+        // 1-3 & 5. Read LGraph metadata, parent_node, all_nodes, and NetworkSimplex flexibility in one lock
+        let (origin, offset, padding, parent_node, all_nodes, ns_default_flex) = {
             let graph_guard = lgraph.lock();
             let origin = graph_guard.get_property(InternalProperties::ORIGIN);
             let mut offset = *graph_guard.offset_ref();
             let padding = graph_guard.padding_ref().clone();
             offset.x += padding.left;
             offset.y += padding.top;
-            (origin, offset, padding)
+            let parent_node = graph_guard.parent_node();
+            let all_nodes = collect_nodes_from_graph(&graph_guard);
+            let ns_default_flex = if graph_guard
+                .get_property(LayeredOptions::NODE_PLACEMENT_STRATEGY)
+                .unwrap_or_default()
+                == NodePlacementStrategy::NetworkSimplex
+            {
+                Some(
+                    graph_guard
+                        .get_property(
+                            LayeredOptions::NODE_PLACEMENT_NETWORK_SIMPLEX_NODE_FLEXIBILITY_DEFAULT,
+                        )
+                        .or_else(|| {
+                            LayeredOptions::NODE_PLACEMENT_NETWORK_SIMPLEX_NODE_FLEXIBILITY_DEFAULT
+                                .get_default()
+                        })
+                        .unwrap_or(NodeFlexibility::None),
+                )
+            } else {
+                None
+            };
+            (origin, offset, padding, parent_node, all_nodes, ns_default_flex)
         };
 
         let Some(Origin::ElkNode(graph_id)) = origin else {
@@ -60,90 +80,188 @@ impl<'a> ElkGraphLayoutTransferrer<'a> {
         };
 
         // 4. Set computed padding if NODE_SIZE_OPTIONS.COMPUTE_PADDING on the ElkNode
-        {
+        //    and read edge_routing + contained elk_edges in one borrow
+        let (elk_edges, edge_routing) = {
             let mut elk_node_mut = elk_node.borrow_mut();
-            let props = elk_node_mut
-                .connectable()
-                .shape()
-                .graph_element()
-                .properties_mut();
-            let size_options = props
-                .get_property(CoreOptions::NODE_SIZE_OPTIONS)
-                .unwrap_or_else(EnumSet::none_of);
-            if size_options.contains(&SizeOptions::ComputePadding) {
-                let elk_padding =
-                    org_eclipse_elk_core::org::eclipse::elk::core::math::elk_padding::ElkPadding::with_values(
-                        padding.top, padding.right, padding.bottom, padding.left,
-                    );
-                props.set_property(CoreOptions::PADDING, Some(elk_padding));
-            }
-        }
-
-        // 5. Process layerless nodes and collect from layers
-        let parent_node = lgraph.lock().parent_node();
-        let all_nodes = {
-            let graph_guard = lgraph.lock();
-            collect_nodes_from_graph(&graph_guard)
+            let edge_routing = {
+                let props = elk_node_mut
+                    .connectable()
+                    .shape()
+                    .graph_element()
+                    .properties_mut();
+                let size_options = props
+                    .get_property(CoreOptions::NODE_SIZE_OPTIONS)
+                    .unwrap_or_else(EnumSet::none_of);
+                if size_options.contains(&SizeOptions::ComputePadding) {
+                    let elk_padding =
+                        org_eclipse_elk_core::org::eclipse::elk::core::math::elk_padding::ElkPadding::with_values(
+                            padding.top, padding.right, padding.bottom, padding.left,
+                        );
+                    props.set_property(CoreOptions::PADDING, Some(elk_padding));
+                }
+                props
+                    .get_property(LayeredOptions::EDGE_ROUTING)
+                    .unwrap_or(EdgeRouting::Undefined)
+            };
+            let elk_edges = elk_node_mut
+                .contained_edges()
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>();
+            (elk_edges, edge_routing)
         };
 
-        let elk_edges = elk_node
-            .borrow_mut()
-            .contained_edges()
-            .iter()
-            .cloned()
-            .collect::<Vec<_>>();
         let mut edge_list: Vec<LEdgeRef> = Vec::new();
+        let mut nested_graphs: Vec<LGraphRef> = Vec::new();
 
         for lnode in &all_nodes {
-            let (node_origin, node_type) = {
-                let node_guard = lnode.lock();
-                (
-                    node_guard.get_property(InternalProperties::ORIGIN),
-                    node_guard.node_type(),
-                )
+            let (node_origin, node_type, ports, node_layout_data) = {
+                let mut node_guard = lnode.lock();
+                let node_origin = node_guard.get_property(InternalProperties::ORIGIN);
+                let node_type = node_guard.node_type();
+                let nested_graph = node_guard.nested_graph();
+                let has_nested_graph = nested_graph.is_some();
+                if let Some(ng) = nested_graph {
+                    nested_graphs.push(ng);
+                }
+                let ports = if node_guard.ports().is_empty() {
+                    Vec::new()
+                } else {
+                    node_guard.ports().clone()
+                };
+                let layout_data = if let Some(Origin::ElkNode(node_id)) = node_origin {
+                    let position = *node_guard.shape().position_ref();
+                    let size = *node_guard.shape().size_ref();
+                    let labels = if node_guard.labels().is_empty() {
+                        Vec::new()
+                    } else {
+                        node_guard.labels().clone()
+                    };
+                    let node_has_label_placement = if labels.is_empty() {
+                        false
+                    } else {
+                        !node_guard
+                            .get_property(LayeredOptions::NODE_LABELS_PLACEMENT)
+                            .unwrap_or_else(EnumSet::none_of)
+                            .is_empty()
+                    };
+                    let port_labels_are_fixed = if ports.is_empty() {
+                        true
+                    } else {
+                        PortLabelPlacement::is_fixed(
+                            &node_guard
+                                .get_property(CoreOptions::PORT_LABELS_PLACEMENT)
+                                .unwrap_or_else(PortLabelPlacement::outside),
+                        )
+                    };
+                    let layer_id = node_guard
+                        .get_property(LayeredOptions::LAYERING_LAYER_ID)
+                        .unwrap_or(-1);
+                    let position_id = node_guard
+                        .get_property(LayeredOptions::CROSSING_MINIMIZATION_POSITION_ID)
+                        .unwrap_or(-1);
+                    let is_ns_flexible = match ns_default_flex {
+                        Some(default_flex) if node_guard.graph().is_some() => {
+                            let flex = if node_guard
+                                .shape()
+                                .graph_element()
+                                .properties()
+                                .has_property(
+                                    LayeredOptions::NODE_PLACEMENT_NETWORK_SIMPLEX_NODE_FLEXIBILITY,
+                                ) {
+                                node_guard
+                                    .get_property(
+                                        LayeredOptions::NODE_PLACEMENT_NETWORK_SIMPLEX_NODE_FLEXIBILITY,
+                                    )
+                                    .unwrap_or(default_flex)
+                            } else {
+                                default_flex
+                            };
+                            flex.is_flexible_size_where_space_permits()
+                        }
+                        _ => false,
+                    };
+                    Some((
+                        node_id,
+                        position,
+                        size,
+                        labels,
+                        has_nested_graph,
+                        node_has_label_placement,
+                        port_labels_are_fixed,
+                        layer_id,
+                        position_id,
+                        is_ns_flexible,
+                    ))
+                } else {
+                    None
+                };
+                (node_origin, node_type, ports, layout_data)
             };
 
-            match &node_origin {
-                Some(Origin::ElkNode(_)) => {
-                    // If node ORIGIN is ElkNode -> apply_node_layout
-                    self.apply_node_layout(lnode, offset);
-                }
-                Some(Origin::ElkPort(port_id))
-                    // External port dummy — its origin is an ElkPort
-                    if node_type == NodeType::ExternalPort && parent_node.is_none() => {
-                        if let Some(elk_port) = self.origin_store.get_port(*port_id) {
-                            let (port_width, port_height) = {
-                                let mut port_mut = elk_port.borrow_mut();
-                                let shape = port_mut.connectable().shape();
-                                (shape.width(), shape.height())
-                            };
-                            let port_pos = LGraphUtil::get_external_port_position(
-                                lgraph,
-                                lnode,
-                                port_width,
-                                port_height,
-                            );
+            if let Some((
+                node_id,
+                position,
+                size,
+                labels,
+                has_nested_graph,
+                node_has_label_placement,
+                port_labels_are_fixed,
+                layer_id,
+                position_id,
+                is_ns_flexible,
+            )) = node_layout_data
+            {
+                self.apply_node_layout_with_data(
+                    node_id,
+                    position,
+                    size,
+                    &ports,
+                    &labels,
+                    has_nested_graph,
+                    node_has_label_placement,
+                    port_labels_are_fixed,
+                    layer_id,
+                    position_id,
+                    is_ns_flexible,
+                    offset,
+                );
+            } else if let Some(Origin::ElkPort(port_id)) = node_origin {
+                if node_type == NodeType::ExternalPort && parent_node.is_none() {
+                    if let Some(elk_port) = self.origin_store.get_port(port_id) {
+                        let (port_width, port_height) = {
                             let mut port_mut = elk_port.borrow_mut();
                             let shape = port_mut.connectable().shape();
-                            shape.set_location(port_pos.x, port_pos.y);
-                        }
+                            (shape.width(), shape.height())
+                        };
+                        let port_pos = LGraphUtil::get_external_port_position(
+                            lgraph,
+                            lnode,
+                            port_width,
+                            port_height,
+                        );
+                        let mut port_mut = elk_port.borrow_mut();
+                        let shape = port_mut.connectable().shape();
+                        shape.set_location(port_pos.x, port_pos.y);
                     }
-                _ => {}
+                }
             }
 
-            let ports = {
-                let node_guard = lnode.lock();
-                node_guard.ports().clone()
-            };
-            for port in ports {
-                let outgoing_edges = {
+            for port in &ports {
+                let (single_edge, multi_edges) = {
                     let port_guard = port.lock();
-                    port_guard.outgoing_edges().clone()
+                    let outgoing = port_guard.outgoing_edges();
+                    match outgoing.len() {
+                        0 => (None, None),
+                        1 => (Some(outgoing[0].clone()), None),
+                        _ => (None, Some(outgoing.clone())),
+                    }
                 };
-                for edge in outgoing_edges {
+                if let Some(edge) = single_edge {
                     let include_edge = {
                         let edge_guard = edge.lock();
-                        edge_guard.target()
+                        edge_guard
+                            .target()
                             .and_then(|target_port| {
                                 let p = target_port.lock();
                                 p.node()
@@ -153,6 +271,23 @@ impl<'a> ElkGraphLayoutTransferrer<'a> {
                     };
                     if include_edge {
                         edge_list.push(edge);
+                    }
+                } else if let Some(outgoing_edges) = multi_edges {
+                    for edge in outgoing_edges {
+                        let include_edge = {
+                            let edge_guard = edge.lock();
+                            edge_guard
+                                .target()
+                                .and_then(|target_port| {
+                                    let p = target_port.lock();
+                                    p.node()
+                                })
+                                .map(|target_node| !LGraphUtil::is_descendant(&target_node, lnode))
+                                .unwrap_or(true)
+                        };
+                        if include_edge {
+                            edge_list.push(edge);
+                        }
                     }
                 }
             }
@@ -166,6 +301,9 @@ impl<'a> ElkGraphLayoutTransferrer<'a> {
             for port in ports {
                 let outgoing_edges = {
                     let port_guard = port.lock();
+                    if port_guard.outgoing_edges().is_empty() {
+                        continue;
+                    }
                     port_guard.outgoing_edges().clone()
                 };
                 for edge in outgoing_edges {
@@ -194,19 +332,8 @@ impl<'a> ElkGraphLayoutTransferrer<'a> {
             );
         }
 
-        // 6. Edges are collected from the ElkNode container via OriginStore.
-
-        // 7. Get edge_routing from ElkNode property
-        let edge_routing = {
-            let mut elk_node_mut = elk_node.borrow_mut();
-            elk_node_mut
-                .connectable()
-                .shape()
-                .graph_element()
-                .properties_mut()
-                .get_property(LayeredOptions::EDGE_ROUTING)
-                .unwrap_or(EdgeRouting::Undefined)
-        };
+        // 6-7. Edges are collected from the ElkNode container via OriginStore.
+        //      edge_routing was read above alongside padding/edges.
 
         if ElkTrace::global().edge_apply {
             eprintln!(
@@ -246,14 +373,8 @@ impl<'a> ElkGraphLayoutTransferrer<'a> {
         self.apply_parent_node_layout(lgraph);
 
         // 10. Recursively process nested subgraphs
-        for node in &all_nodes {
-            let nested_graph = {
-                let node_guard = node.lock();
-                node_guard.nested_graph()
-            };
-            if let Some(nested_graph) = nested_graph {
-                self.apply_layout(&nested_graph);
-            }
+        for nested_graph in &nested_graphs {
+            self.apply_layout(nested_graph);
         }
 
         // 11. Ensure every contained edge has at least a fallback section
@@ -409,111 +530,62 @@ impl<'a> ElkGraphLayoutTransferrer<'a> {
         }
     }
 
-    fn apply_node_layout(&self, lnode: &LNodeRef, offset: KVector) {
-        let (
-            origin,
-            position,
-            size,
-            ports,
-            labels,
-            has_nested_graph,
-            node_has_label_placement,
-            port_labels_are_fixed,
-        ) = {
-            let mut node_guard = lnode.lock();
-            let origin = node_guard.get_property(InternalProperties::ORIGIN);
-            let position = *node_guard.shape().position_ref();
-            let size = *node_guard.shape().size_ref();
-            let ports = node_guard.ports().clone();
-            let labels = node_guard.labels().clone();
-            let has_nested_graph = node_guard.nested_graph().is_some();
-            let node_has_label_placement = !node_guard
-                .get_property(LayeredOptions::NODE_LABELS_PLACEMENT)
-                .unwrap_or_else(EnumSet::none_of)
-                .is_empty();
-            let port_labels_are_fixed = PortLabelPlacement::is_fixed(
-                &node_guard
-                    .get_property(CoreOptions::PORT_LABELS_PLACEMENT)
-                    .unwrap_or_else(PortLabelPlacement::outside),
-            );
-            (
-                origin,
-                position,
-                size,
-                ports,
-                labels,
-                has_nested_graph,
-                node_has_label_placement,
-                port_labels_are_fixed,
-            )
-        };
-
-        let Some(Origin::ElkNode(node_id)) = origin else {
-            return;
-        };
+    #[allow(clippy::too_many_arguments)]
+    fn apply_node_layout_with_data(
+        &self,
+        node_id: OriginId,
+        position: KVector,
+        size: KVector,
+        ports: &[LPortRef],
+        labels: &[LLabelRef],
+        has_nested_graph: bool,
+        node_has_label_placement: bool,
+        port_labels_are_fixed: bool,
+        layer_id: i32,
+        position_id: i32,
+        is_ns_flexible: bool,
+        offset: KVector,
+    ) {
         let Some(elk_node) = self.origin_store.get_node(node_id) else {
             return;
         };
 
-        // Get layer_id and position_id from lnode
-        let (layer_id, position_id) = {
-            let node_guard = lnode.lock();
-            let lid = node_guard
-                .get_property(LayeredOptions::LAYERING_LAYER_ID)
-                .unwrap_or(-1);
-            let pid = node_guard
-                .get_property(LayeredOptions::CROSSING_MINIMIZATION_POSITION_ID)
-                .unwrap_or(-1);
-            (lid, pid)
-        };
-
-        // Set CROSSING_MINIMIZATION_POSITION_ID and LAYERING_LAYER_ID on ElkNode
-        let elk_size_constraints = {
-            let mut elk_node_mut = elk_node.borrow_mut();
-            let props = elk_node_mut
-                .connectable()
-                .shape()
-                .graph_element()
-                .properties_mut();
-            // Set CROSSING_MINIMIZATION_POSITION_ID and LAYERING_LAYER_ID on ElkNode
-            props.set_property(
-                LayeredOptions::CROSSING_MINIMIZATION_POSITION_ID,
-                Some(position_id),
-            );
-            props.set_property(LayeredOptions::LAYERING_LAYER_ID, Some(layer_id));
-
-            props
-                .get_property(LayeredOptions::NODE_SIZE_CONSTRAINTS)
-                .unwrap_or_else(EnumSet::none_of)
-        };
-
-        // Set position
+        // Coalesce property updates, position, and optional size into a single borrow_mut
         {
             let mut elk_node_mut = elk_node.borrow_mut();
             let shape = elk_node_mut.connectable().shape();
             shape.set_x(position.x + offset.x);
             shape.set_y(position.y + offset.y);
-        }
 
-        // Java parity: set node size when size constraints are non-empty
-        // or network-simplex node flexibility allows size adaptation.
-        let should_set_size = !elk_size_constraints.is_empty()
-            || has_nested_graph
-            || uses_network_simplex_flexible_size(lnode);
-        if should_set_size {
-            let mut elk_node_mut = elk_node.borrow_mut();
-            let shape = elk_node_mut.connectable().shape();
-            shape.set_dimensions(size.x, size.y);
+            let elk_size_constraints = {
+                let props = shape.graph_element().properties_mut();
+                props.set_property(
+                    LayeredOptions::CROSSING_MINIMIZATION_POSITION_ID,
+                    Some(position_id),
+                );
+                props.set_property(LayeredOptions::LAYERING_LAYER_ID, Some(layer_id));
+                props
+                    .get_property(LayeredOptions::NODE_SIZE_CONSTRAINTS)
+                    .unwrap_or_else(EnumSet::none_of)
+            };
+
+            // Java parity: set node size when size constraints are non-empty
+            // or network-simplex node flexibility allows size adaptation.
+            if !elk_size_constraints.is_empty() || has_nested_graph || is_ns_flexible {
+                shape.set_dimensions(size.x, size.y);
+            }
         }
 
         // Set port positions and PORT_SIDE
-        for port in &ports {
+        for port in ports {
             self.apply_port_layout(port, !port_labels_are_fixed);
         }
 
         // Java parity: set node label positions only when node/label placement is configured.
-        for label in &labels {
-            let label_has_label_placement = {
+        for label in labels {
+            let apply_label = if node_has_label_placement {
+                true
+            } else {
                 let mut label_guard = label.lock();
                 label_guard
                     .shape()
@@ -521,7 +593,7 @@ impl<'a> ElkGraphLayoutTransferrer<'a> {
                     .properties()
                     .has_property(LayeredOptions::NODE_LABELS_PLACEMENT)
             };
-            if node_has_label_placement || label_has_label_placement {
+            if apply_label {
                 self.apply_label_layout_with_size(label);
             }
         }
@@ -533,7 +605,11 @@ impl<'a> ElkGraphLayoutTransferrer<'a> {
             let origin = port_guard.get_property(InternalProperties::ORIGIN);
             let position = *port_guard.shape().position_ref();
             let size = *port_guard.shape().size_ref();
-            let labels = port_guard.labels().clone();
+            let labels = if apply_labels && !port_guard.labels().is_empty() {
+                port_guard.labels().clone()
+            } else {
+                Vec::new()
+            };
             let side = port_guard.side();
             (origin, position, size, labels, side)
         };
@@ -556,10 +632,8 @@ impl<'a> ElkGraphLayoutTransferrer<'a> {
                 .set_property(CoreOptions::PORT_SIDE, Some(side));
         }
 
-        if apply_labels {
-            for label in labels {
-                self.apply_label_layout_with_size(&label);
-            }
+        for label in &labels {
+            self.apply_label_layout_with_size(label);
         }
     }
 
@@ -596,7 +670,11 @@ impl<'a> ElkGraphLayoutTransferrer<'a> {
             let edge_guard = ledge.lock();
             let source = edge_guard.source();
             let target = edge_guard.target();
-            let labels = edge_guard.labels().clone();
+            let labels = if edge_guard.labels().is_empty() {
+                Vec::new()
+            } else {
+                edge_guard.labels().clone()
+            };
             (source, target, labels)
         };
 
@@ -1039,59 +1117,12 @@ impl<'a> ElkGraphLayoutTransferrer<'a> {
     }
 }
 
-fn uses_network_simplex_flexible_size(lnode: &LNodeRef) -> bool {
-    let graph_ref = {
-        let node_guard = lnode.lock();
-        node_guard.graph()
-    };
-    let Some(graph_ref) = graph_ref else {
-        return false;
-    };
-
-    let node_placement_strategy = {
-        let graph_guard = graph_ref.lock();
-        graph_guard.get_property(LayeredOptions::NODE_PLACEMENT_STRATEGY)
-            .unwrap_or_default()
-    };
-    if node_placement_strategy != NodePlacementStrategy::NetworkSimplex {
-        return false;
-    }
-
-    let node_flexibility = {
-        let mut node_guard = lnode.lock();
-        if node_guard
-            .shape()
-            .graph_element()
-            .properties()
-            .has_property(LayeredOptions::NODE_PLACEMENT_NETWORK_SIMPLEX_NODE_FLEXIBILITY)
-        {
-            node_guard.get_property(
-                LayeredOptions::NODE_PLACEMENT_NETWORK_SIMPLEX_NODE_FLEXIBILITY,
-            )
-        } else {
-            None
-        }
-    }
-    .or_else(|| {
-        let graph_guard = graph_ref.lock();
-        graph_guard.get_property(
-            LayeredOptions::NODE_PLACEMENT_NETWORK_SIMPLEX_NODE_FLEXIBILITY_DEFAULT,
-        )
-    })
-    .or_else(|| {
-        LayeredOptions::NODE_PLACEMENT_NETWORK_SIMPLEX_NODE_FLEXIBILITY_DEFAULT.get_default()
-    })
-    .unwrap_or(NodeFlexibility::None);
-
-    node_flexibility.is_flexible_size_where_space_permits()
-}
-
 fn collect_nodes_from_graph(
     graph: &crate::org::eclipse::elk::alg::layered::graph::LGraph,
 ) -> Vec<LNodeRef> {
-    use std::collections::HashSet;
-    let mut seen: HashSet<usize> = HashSet::new();
-    let mut nodes = Vec::new();
+    let est = graph.layerless_nodes().len() + graph.layers().len() * 4;
+    let mut seen: FxHashSet<usize> = FxHashSet::with_capacity_and_hasher(est, Default::default());
+    let mut nodes = Vec::with_capacity(est);
 
     for node in graph.layerless_nodes() {
         let key = Arc::as_ptr(node) as usize;

@@ -102,20 +102,8 @@ impl LayoutAlgorithmResolver {
 
         !has_resolved && (has_children || inside_self_loops)
     }
-}
-
-impl Default for LayoutAlgorithmResolver {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl IGraphElementVisitor for LayoutAlgorithmResolver {
-    fn visit(&mut self, element: &ElkGraphElementRef) {
-        let ElkGraphElementRef::Node(node) = element else {
-            return;
-        };
-
+    #[inline]
+    pub(crate) fn visit_node(&mut self, node: &ElkNodeRef) {
         let (no_layout, algorithm_id, has_children, props_empty) = {
             let mut node_mut = node.borrow_mut();
             let has_children = !node_mut.children().is_empty();
@@ -154,6 +142,21 @@ impl IGraphElementVisitor for LayoutAlgorithmResolver {
         if let Err(error) = self.resolve_algorithm(node, algorithm_id, has_children, props_empty) {
             self.errors.push(error);
         }
+    }
+}
+
+impl Default for LayoutAlgorithmResolver {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl IGraphElementVisitor for LayoutAlgorithmResolver {
+    fn visit(&mut self, element: &ElkGraphElementRef) {
+        let ElkGraphElementRef::Node(node) = element else {
+            return;
+        };
+        self.visit_node(node);
     }
 }
 

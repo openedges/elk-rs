@@ -2174,8 +2174,7 @@ impl<'a> ElkGraphImporter<'a> {
         element: &impl GraphPropertyOwner,
         property: &org_eclipse_elk_graph::org::eclipse::elk::graph::properties::Property<T>,
     ) -> Option<T> {
-        let props = element.graph_properties();
-        props.get_property(property)
+        element.with_graph_properties(|props| props.get_property(property))
     }
 
     fn has_graph_property<T: Clone + Send + Sync + 'static>(
@@ -2183,35 +2182,26 @@ impl<'a> ElkGraphImporter<'a> {
         element: &impl GraphPropertyOwner,
         property: &org_eclipse_elk_graph::org::eclipse::elk::graph::properties::Property<T>,
     ) -> bool {
-        let props = element.graph_properties();
-        props.has_property(property)
+        element.with_graph_properties(|props| props.has_property(property))
     }
 }
 
 trait GraphPropertyOwner {
-    fn graph_properties(&self) -> MapPropertyHolder;
+    fn with_graph_properties<R>(&self, f: impl FnOnce(&MapPropertyHolder) -> R) -> R;
 }
 
 impl GraphPropertyOwner for ElkNodeRef {
-    fn graph_properties(&self) -> MapPropertyHolder {
+    fn with_graph_properties<R>(&self, f: impl FnOnce(&MapPropertyHolder) -> R) -> R {
         let mut node_mut = self.borrow_mut();
-        node_mut
-            .connectable()
-            .shape()
-            .graph_element()
-            .properties()
-            .clone()
+        let props = node_mut.connectable().shape().graph_element().properties();
+        f(props)
     }
 }
 
 impl GraphPropertyOwner for ElkPortRef {
-    fn graph_properties(&self) -> MapPropertyHolder {
+    fn with_graph_properties<R>(&self, f: impl FnOnce(&MapPropertyHolder) -> R) -> R {
         let mut port_mut = self.borrow_mut();
-        port_mut
-            .connectable()
-            .shape()
-            .graph_element()
-            .properties()
-            .clone()
+        let props = port_mut.connectable().shape().graph_element().properties();
+        f(props)
     }
 }

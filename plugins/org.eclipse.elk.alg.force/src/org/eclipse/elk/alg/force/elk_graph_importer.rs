@@ -1,5 +1,6 @@
-use std::collections::HashMap;
 use std::rc::Rc;
+
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use org_eclipse_elk_core::org::eclipse::elk::core::math::elk_padding::ElkPadding;
 use org_eclipse_elk_core::org::eclipse::elk::core::math::kvector::KVector;
@@ -8,8 +9,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::options::port_constraints::Po
 use org_eclipse_elk_core::org::eclipse::elk::core::util::ElkUtil;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ElkGraphUtil;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::{
-    ElkBendPoint, ElkEdgeRef, ElkEdgeSection, ElkGraphElementRef, ElkGraphFactory, ElkLabelRef,
-    ElkNodeRef,
+    ElkBendPoint, ElkEdgeRef, ElkEdgeSection, ElkGraphFactory, ElkLabelRef, ElkNodeRef,
 };
 
 use crate::org::eclipse::elk::alg::force::graph::{FGraph, FNodeId};
@@ -20,27 +20,39 @@ use crate::org::eclipse::elk::alg::force::options::{
 use org_eclipse_elk_core::org::eclipse::elk::core::UnsupportedGraphException;
 
 pub struct ElkGraphImporter {
-    node_map: HashMap<OriginId, ElkNodeRef>,
-    edge_map: HashMap<OriginId, ElkEdgeRef>,
-    label_map: HashMap<OriginId, ElkLabelRef>,
+    nodes: Vec<ElkNodeRef>,
+    edges: Vec<ElkEdgeRef>,
+    labels: Vec<ElkLabelRef>,
 }
 
 impl ElkGraphImporter {
     pub fn new() -> Self {
         ElkGraphImporter {
-            node_map: HashMap::new(),
-            edge_map: HashMap::new(),
-            label_map: HashMap::new(),
+            nodes: Vec::new(),
+            edges: Vec::new(),
+            labels: Vec::new(),
         }
     }
 
-    fn origin_id(element: &ElkGraphElementRef) -> OriginId {
-        match element {
-            ElkGraphElementRef::Node(node) => Rc::as_ptr(node) as usize,
-            ElkGraphElementRef::Edge(edge) => Rc::as_ptr(edge) as usize,
-            ElkGraphElementRef::Port(port) => Rc::as_ptr(port) as usize,
-            ElkGraphElementRef::Label(label) => Rc::as_ptr(label) as usize,
-        }
+    #[inline]
+    fn store_node(&mut self, node: ElkNodeRef) -> OriginId {
+        let id = self.nodes.len();
+        self.nodes.push(node);
+        id
+    }
+
+    #[inline]
+    fn store_edge(&mut self, edge: ElkEdgeRef) -> OriginId {
+        let id = self.edges.len();
+        self.edges.push(edge);
+        id
+    }
+
+    #[inline]
+    fn store_label(&mut self, label: ElkLabelRef) -> OriginId {
+        let id = self.labels.len();
+        self.labels.push(label);
+        id
     }
 
     fn ensure_single_section(
@@ -89,185 +101,139 @@ impl IGraphImporter<ElkNodeRef> for ElkGraphImporter {
     fn import_graph(&mut self, elkgraph: &ElkNodeRef) -> Option<FGraph> {
         let mut fgraph = FGraph::new();
 
-        let graph_props = {
-            let mut root = elkgraph.borrow_mut();
-            root.connectable()
-                .shape()
-                .graph_element()
-                .properties()
-                .clone()
-        };
-        fgraph.copy_properties(&graph_props);
-
-        let origin_id = Self::origin_id(&ElkGraphElementRef::Node(elkgraph.clone()));
-        fgraph.set_property(InternalProperties::ORIGIN, Some(Origin::ElkNode(origin_id)));
-        self.node_map.insert(origin_id, elkgraph.clone());
-
         let children: Vec<ElkNodeRef> = {
             let mut root = elkgraph.borrow_mut();
+            let props = root.connectable().shape().graph_element().properties();
+            fgraph.copy_properties(props);
             root.children().iter().cloned().collect()
         };
-        // Map from origin_id -> FNodeId (arena index)
-        let mut elem_map: HashMap<OriginId, FNodeId> = HashMap::new();
+
+        let root_origin = self.store_node(elkgraph.clone());
+        fgraph.set_property(InternalProperties::ORIGIN, Some(Origin::ElkNode(root_origin)));
+
+        let n_children = children.len();
+        self.nodes.reserve(n_children);
+        fgraph.nodes.reserve(n_children);
+        // Map from ElkNode Rc pointer -> FNodeId (arena index)
+        let mut elem_map: FxHashMap<usize, FNodeId> =
+            FxHashMap::with_capacity_and_hasher(n_children, Default::default());
 
         for (index, elknode) in children.iter().enumerate() {
-            let label = {
-                let mut node_mut = elknode.borrow_mut();
-                let labels: Vec<_> = node_mut
-                    .connectable()
-                    .shape()
-                    .graph_element()
-                    .labels()
-                    .iter()
-                    .cloned()
-                    .collect();
-                labels
-                    .first()
-                    .map(|label| label.borrow().text().to_string())
-                    .unwrap_or_default()
-            };
-
             let nid = fgraph.arena.add_node();
             fgraph.arena.node_id[nid.0] = index;
-            fgraph.arena.node_label[nid.0] = Some(label);
 
-            let node_props = {
-                let mut node_mut = elknode.borrow_mut();
-                node_mut
-                    .connectable()
-                    .shape()
-                    .graph_element()
-                    .properties()
-                    .clone()
-            };
-            fgraph.arena.node_properties[nid.0].copy_properties(&node_props);
-
-            let (x, y, w, h) = {
+            let (label, x, y, w, h) = {
                 let mut node_mut = elknode.borrow_mut();
                 let shape = node_mut.connectable().shape();
-                (shape.x(), shape.y(), shape.width(), shape.height())
-            };
-            fgraph.arena.node_position[nid.0].x = x + w / 2.0;
-            fgraph.arena.node_position[nid.0].y = y + h / 2.0;
-            fgraph.arena.node_size[nid.0].x = w.max(1.0);
-            fgraph.arena.node_size[nid.0].y = h.max(1.0);
-
-            let node_origin = Self::origin_id(&ElkGraphElementRef::Node(elknode.clone()));
-            fgraph.arena.node_properties[nid.0].set_property(
-                InternalProperties::ORIGIN,
-                Some(Origin::ElkNode(node_origin)),
-            );
-            self.node_map.insert(node_origin, elknode.clone());
-            elem_map.insert(node_origin, nid);
-
-            fgraph.nodes.push(nid);
-
-            let port_constraints = {
-                let mut node_mut = elknode.borrow_mut();
-                let props = node_mut
-                    .connectable()
-                    .shape()
-                    .graph_element()
-                    .properties_mut();
-                if props.has_property(ForceOptions::PORT_CONSTRAINTS) {
+                let (x, y, w, h) = (shape.x(), shape.y(), shape.width(), shape.height());
+                let ge = shape.graph_element();
+                let label = ge
+                    .labels()
+                    .get(0)
+                    .map(|l| l.borrow().text().to_string())
+                    .unwrap_or_default();
+                let props = ge.properties_mut();
+                fgraph.arena.node_properties[nid.0].copy_properties(props);
+                let port_constraints = if props.has_property(ForceOptions::PORT_CONSTRAINTS) {
                     props
                         .get_property(ForceOptions::PORT_CONSTRAINTS)
                         .unwrap_or(PortConstraints::Undefined)
                 } else {
                     PortConstraints::Undefined
+                };
+                if port_constraints == PortConstraints::Undefined {
+                    props.set_property(ForceOptions::PORT_CONSTRAINTS, Some(PortConstraints::Free));
                 }
+                (label, x, y, w, h)
             };
-            if port_constraints == PortConstraints::Undefined {
-                let mut node_mut = elknode.borrow_mut();
-                node_mut
-                    .connectable()
-                    .shape()
-                    .graph_element()
-                    .properties_mut()
-                    .set_property(ForceOptions::PORT_CONSTRAINTS, Some(PortConstraints::Free));
-            }
+
+            fgraph.arena.node_label[nid.0] = Some(label);
+            fgraph.arena.node_position[nid.0].x = x + w / 2.0;
+            fgraph.arena.node_position[nid.0].y = y + h / 2.0;
+            fgraph.arena.node_size[nid.0].x = w.max(1.0);
+            fgraph.arena.node_size[nid.0].y = h.max(1.0);
+
+            let node_origin = self.store_node(elknode.clone());
+            fgraph.arena.node_properties[nid.0].set_property(
+                InternalProperties::ORIGIN,
+                Some(Origin::ElkNode(node_origin)),
+            );
+            elem_map.insert(Rc::as_ptr(elknode) as usize, nid);
+            fgraph.nodes.push(nid);
         }
 
-        let mut seen_edges: HashMap<OriginId, ()> = HashMap::new();
+        let mut seen_edges: FxHashSet<usize> =
+            FxHashSet::with_capacity_and_hasher(n_children * 2, Default::default());
         for elknode in &children {
+            let source_ptr = Rc::as_ptr(elknode) as usize;
+            let Some(&source_nid) = elem_map.get(&source_ptr) else {
+                continue;
+            };
             for elkedge in ElkGraphUtil::all_outgoing_edges(elknode) {
-                let edge_guard = elkedge.borrow();
-                if edge_guard.is_hyperedge() {
-                    panic!(
-                        "{}",
-                        UnsupportedGraphException::new("Graph must not contain hyperedges.")
-                    );
-                }
-                if edge_guard.is_hierarchical() || edge_guard.is_selfloop() {
-                    continue;
-                }
-                drop(edge_guard);
-
-                let origin_id = Self::origin_id(&ElkGraphElementRef::Edge(elkedge.clone()));
-                if seen_edges.contains_key(&origin_id) {
-                    continue;
-                }
-
-                let source_node_id = Self::origin_id(&ElkGraphElementRef::Node(elknode.clone()));
                 let target_node = {
-                    let edge_borrow = elkedge.borrow();
-                    let target_shape = edge_borrow.targets_ro().get(0);
+                    let edge_guard = elkedge.borrow();
+                    if edge_guard.is_hyperedge() {
+                        panic!(
+                            "{}",
+                            UnsupportedGraphException::new("Graph must not contain hyperedges.")
+                        );
+                    }
+                    if edge_guard.is_hierarchical() || edge_guard.is_selfloop() {
+                        continue;
+                    }
+                    let target_shape = edge_guard.targets_ro().get(0);
                     target_shape.and_then(|shape| ElkGraphUtil::connectable_shape_to_node(&shape))
                 };
+
+                let edge_ptr = Rc::as_ptr(&elkedge) as usize;
+                if seen_edges.contains(&edge_ptr) {
+                    continue;
+                }
                 let Some(target_node) = target_node else {
                     continue;
                 };
-                let target_node_id =
-                    Self::origin_id(&ElkGraphElementRef::Node(target_node.clone()));
+                let target_ptr = Rc::as_ptr(&target_node) as usize;
 
-                let source = elem_map.get(&source_node_id).copied();
-                let target = elem_map.get(&target_node_id).copied();
-
-                if let (Some(source_nid), Some(target_nid)) = (source, target) {
+                if let Some(&target_nid) = elem_map.get(&target_ptr) {
                     let eid = fgraph.arena.add_edge();
-                    let edge_props = {
+                    let labels: Vec<ElkLabelRef> = {
                         let mut edge_mut = elkedge.borrow_mut();
-                        edge_mut.element().properties().clone()
+                        let elem = edge_mut.element();
+                        fgraph.arena.edge_properties[eid.0].copy_properties(elem.properties());
+                        if elem.labels().is_empty() {
+                            Vec::new()
+                        } else {
+                            elem.labels().iter().cloned().collect()
+                        }
                     };
-                    fgraph.arena.edge_properties[eid.0].copy_properties(&edge_props);
+                    let edge_origin = self.store_edge(elkedge.clone());
                     fgraph.arena.edge_properties[eid.0].set_property(
                         InternalProperties::ORIGIN,
-                        Some(Origin::ElkEdge(origin_id)),
+                        Some(Origin::ElkEdge(edge_origin)),
                     );
                     fgraph.arena.set_edge_source(eid, source_nid);
                     fgraph.arena.set_edge_target(eid, target_nid);
 
                     fgraph.edges.push(eid);
-                    self.edge_map.insert(origin_id, elkedge.clone());
-                    seen_edges.insert(origin_id, ());
+                    seen_edges.insert(edge_ptr);
 
-                    let labels: Vec<ElkLabelRef> = {
-                        let mut edge_mut = elkedge.borrow_mut();
-                        edge_mut.element().labels().iter().cloned().collect()
-                    };
                     for label in labels {
-                        let label_text = label.borrow().text().to_string();
                         let lid = fgraph.arena.add_label(eid);
-                        fgraph.arena.label_text[lid.0] = Some(label_text);
-
-                        let label_props = {
+                        let (label_text, w, h) = {
                             let mut label_mut = label.borrow_mut();
-                            label_mut.shape().graph_element().properties().clone()
+                            let text = label_mut.text().to_string();
+                            let shape = label_mut.shape();
+                            let (w, h) = (shape.width(), shape.height());
+                            fgraph.arena.label_properties[lid.0]
+                                .copy_properties(shape.graph_element().properties());
+                            (text, w, h)
                         };
-                        fgraph.arena.label_properties[lid.0].copy_properties(&label_props);
-                        let label_origin =
-                            Self::origin_id(&ElkGraphElementRef::Label(label.clone()));
+                        fgraph.arena.label_text[lid.0] = Some(label_text);
+                        let label_origin = self.store_label(label.clone());
                         fgraph.arena.label_properties[lid.0].set_property(
                             InternalProperties::ORIGIN,
                             Some(Origin::ElkLabel(label_origin)),
                         );
-                        self.label_map.insert(label_origin, label.clone());
-
-                        let (w, h) = {
-                            let mut label_mut = label.borrow_mut();
-                            let shape = label_mut.shape();
-                            (shape.width(), shape.height())
-                        };
                         fgraph.arena.label_size[lid.0].x = w.max(1.0);
                         fgraph.arena.label_size[lid.0].y = h.max(1.0);
                         fgraph.refresh_label_position(lid);
@@ -286,7 +252,7 @@ impl IGraphImporter<ElkNodeRef> for ElkGraphImporter {
         let Some(Origin::ElkNode(root_id)) = origin else {
             return;
         };
-        let Some(elkgraph) = self.node_map.get(&root_id) else {
+        let Some(elkgraph) = self.nodes.get(root_id) else {
             return;
         };
 
@@ -330,21 +296,16 @@ impl IGraphImporter<ElkNodeRef> for ElkGraphImporter {
             let Some(Origin::ElkNode(node_id)) = origin else {
                 continue;
             };
-            let Some(elknode) = self.node_map.get(&node_id) else {
+            let Some(elknode) = self.nodes.get(node_id) else {
                 continue;
             };
 
             let mut node_pos = KVector::from_vector(&fgraph.arena.node_position[nid.0]);
             node_pos.add(&offset);
             let mut elk_mut = elknode.borrow_mut();
-            let (width, height) = {
-                let shape = elk_mut.connectable().shape();
-                (shape.width(), shape.height())
-            };
-            elk_mut
-                .connectable()
-                .shape()
-                .set_location(node_pos.x - width / 2.0, node_pos.y - height / 2.0);
+            let shape = elk_mut.connectable().shape();
+            let (width, height) = (shape.width(), shape.height());
+            shape.set_location(node_pos.x - width / 2.0, node_pos.y - height / 2.0);
         }
 
         for &eid in &fgraph.edges {
@@ -353,7 +314,7 @@ impl IGraphImporter<ElkNodeRef> for ElkGraphImporter {
             let Some(Origin::ElkEdge(edge_id)) = origin else {
                 continue;
             };
-            let Some(elkedge) = self.edge_map.get(&edge_id) else {
+            let Some(elkedge) = self.edges.get(edge_id) else {
                 continue;
             };
 
@@ -387,7 +348,7 @@ impl IGraphImporter<ElkNodeRef> for ElkGraphImporter {
             let Some(Origin::ElkLabel(label_id)) = origin else {
                 continue;
             };
-            let Some(elklabel) = self.label_map.get(&label_id) else {
+            let Some(elklabel) = self.labels.get(label_id) else {
                 continue;
             };
 

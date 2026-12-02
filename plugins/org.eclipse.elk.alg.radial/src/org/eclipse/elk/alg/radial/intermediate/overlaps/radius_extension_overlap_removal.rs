@@ -9,7 +9,7 @@ use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef;
 
 use crate::org::eclipse::elk::alg::radial::intermediate::compaction::AbstractRadiusExtensionCompaction;
 use crate::org::eclipse::elk::alg::radial::intermediate::overlaps::IOverlapRemoval;
-use crate::org::eclipse::elk::alg::radial::options::{AnnulusWedgeCriteria, RadialOptions};
+use crate::org::eclipse::elk::alg::radial::options::RadialOptions;
 use crate::org::eclipse::elk::alg::radial::radial_util::RadialUtil;
 use crate::org::eclipse::elk::alg::radial::sorting::IRadialSorter;
 
@@ -295,9 +295,9 @@ impl IOverlapRemoval for RadiusExtensionOverlapRemoval {
         self.sorter = sorter_opt.unwrap_or_default().create();
         self.base.set_spacing(spacing);
 
-        // Build successor cache once for the entire tree
-        let (successor_cache, _leaf_cache) =
-            RadialUtil::build_tree_caches_fx(&root, AnnulusWedgeCriteria::LeafNumber);
+        // Reuse successor cache built during P1 placement when available.
+        let successor_cache = RadialUtil::take_cached_successors(&root)
+            .unwrap_or_else(|| RadialUtil::build_successor_cache_fx(&root));
 
         // Pre-compute root center once
         let (root_cx, root_cy) = {
