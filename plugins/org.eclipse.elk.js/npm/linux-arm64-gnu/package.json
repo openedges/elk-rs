@@ -1,6 +1,6 @@
 {
   "name": "@openedges/elk-layout-linux-arm64-gnu",
-  "version": "0.13.0",
+  "version": "0.12.4",
   "os": ["linux"],
   "cpu": ["arm64"],
   "libc": ["glibc"],

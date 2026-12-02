@@ -298,7 +298,9 @@ Apple M1용 NAPI와 Web·Node CJS WASM에서 각각 Java 기준 550/550개가 �
   - **JS 7라운드 모드별 교대 (Phase 8 번들 → Phase 9 번들, 26 합성)**: `raw_napi` **`5.577 → 5.507 ms` (-1.26%, 25/26 개선, +5% 초과 0건)** (`radial_xlarge` -6.27% 7/7, `hierarchy_nested` -5.91% 6/7, `stress_medium` -5.25% 7/7, `rectpacking_xlarge` -3.99% 7/7), `raw_wasm` **`8.687 → 8.246 ms` (-5.08%)**, `elk_wasm` **`10.074 → 9.910 ms` (-1.63%)**. `.wasm` 크기 **`5.4 MB`**(Phase 8 `5.76 MB` 대비 -360 KB), `darwin-arm64` `.node` **`6.8 MB`**.
 - **검증**: `cargo build --workspace` / `cargo clippy --workspace --all-targets -- -D warnings` / WASM(기본·`+simd128`) 경고 0건; `scripts/bump_version.py --check` = `0.13.0`; `cargo test --workspace` **1,224 passed / 0 failed / 2 ignored** (단위 테스트 2건 추가); Model parity **1,989/1,989** (`drift=0`, `skipped=9`, `errors=0`, `total_diffs=0`); Strict phase-step trace **1,997 정상(`byte_certified=1,996` + `directly_compared=1`) + 1 예상 예외, 196,407단계 일치** (`failed_models=0`); 전체 1,998모델 릴리스 `memory_allocations` 잔존 **0B·0건**(60.45s); recursive 60 ms 예산 **8/8 통과**(`box_sparse` 0.07 ms, `fixed_dense` 0.31 ms, 최대 0.71 ms); layered phase wiring parity 통과; Vitest **70/70** (WASM 정상 상태 60회 반복 메모리 증분 0B); 3-way JS parity(`--require-java`, `elkjs 0.12.2` + Java `0.12.2`) **NAPI · Web WASM · Node CJS WASM 각 550/550 Java 일치 (`PASS 547 + ELKJS_DRIFT 3`, failures 0)**; 독립 코드리뷰(`pro`) 2회전 CLEAN.
 
-## 0.13.0 Track A~B 9단계 최종 누적 요약 (`c7279b48` → Phase 9 최종)
+## 0.12.4 Track A~B 9단계 최종 누적 요약 (`c7279b48` → Phase 9 최종, `v0.12.4` 릴리스)
+
+> **버전 동기화 참고**: Phase 6~9 개발 중 임시로 `0.13.0` 버전을 사용했으나, `VERSIONING.md` § 1의 ELK Java `MAJOR.MINOR` 정렬 원칙(현재 `external/elk` = `v0.12.2`)에 따라 최종 배포 버전을 **`0.12.4`** (`v0.12.4` on `releases/0.12.0`)로 확정·동기화했다.
 
 동일 머신(Mac mini `Macmini9,1`, Apple M1 4P+4E, 8 GB RAM, macOS 27.2, Rust 1.97.1, `mimalloc-alloc`, Node `v24.22.1`) 정식 교대 A/B 기준:
 

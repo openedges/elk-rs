@@ -3,9 +3,13 @@
 - 본 문서는 기존 `AGENTS.md`의 `진행된 작업` 섹션을 분리 보관한 기록이다.
 - 신규 단계 완료 시 이 문서에 누적 기록하고, `AGENTS.md`의 핵심 스냅샷/우선순위를 동기화한다.
 
-## 0.13.0 성능 최적화 (2026-12-01)
+## 0.12.4 성능 최적화 (2026-12-01 ~ 2026-12-02; 개발 중 `0.13.0` 브랜치 작업 → `VERSIONING.md` § 1에 따라 `0.12.4`로 버전 동기화·릴리스)
 
-### Track B Phase 9. `ElkGraph` 경계·평탄 `ForsterConstraintResolver`·교차 알고리즘 최적화 및 최종 검증 (`0.13.0`, 2026-12-02)
+### 릴리스 준비 (`0.12.4`, 2026-12-02)
+
+- `VERSIONING.md` § 1의 ELK Java `MAJOR.MINOR` 일치 원칙(ELK Java `v0.12.2` 고정, 추후 ELK `0.13.0` 포팅 충돌 방지)에 따라 `scripts/bump_version.py 0.12.4`로 전체 워크스페이스·npm 버전을 `0.12.4`로 동기화했다. `CHANGELOG.md`, `README.md`, `VERSIONING.md`, `.rules`, `HISTORY.md`, `tests/optimization_0_13_0.md`를 `0.12.4` 릴리스 기준으로 갱신하고, `main`·`releases/0.12.0` 병합 및 태그 `v0.12.4`로 `release.yml` 배포를 진행한다.
+
+### Track B Phase 9. `ElkGraph` 경계·평탄 `ForsterConstraintResolver`·교차 알고리즘 최적화 및 최종 검증 (`0.12.4`, 2026-12-02)
 
 - **메타데이터·옵션 파싱·방문자 (`org.eclipse.elk.core`, `org.eclipse.elk.alg.layered`, `org.eclipse.elk.graph.json`)**: `LayoutAlgorithmData`/`LayoutOptionData` `Arc<Inner>` Copy-on-Write 래퍼(8B `InlineValue` 인라인 저장, 무할당 조회/복제), `parse_property_value` 언박싱 직접 파싱, 등록 시 사전 정규화 열거형 테이블 + 64B 스택 `normalize_enum_token_stack`, `StreamOptionSetter`/`BinaryOptionSetter` `Enum`/`EnumSet` 포함 `Option<PropertyValue>` 캐싱 및 1-to-1 동일 부모 비루트 간선 O(1) 컨테이너 fast path, 기본 경로 무복제 융합 순회 `apply_default_pre_visitors`(중첩 `ElkLabel` 지원)를 적용했다.
 - **Layered 경계·평탄 `ForsterConstraintResolver`·교차 알고리즘 (`layered`, `force`, `radial`, `rectpacking`)**: `LayeredLayoutProvider`·`ElkGraphImporter::with_graph_properties`의 `MapPropertyHolder::clone()` 제거, 밀집 `Vec` `OriginStore`, `ElkGraphLayoutTransferrer` 단일 잠금·대여 통합 및 `ns_default_flex` 그래프당 1회 캐싱, `InnermostNodeMarginCalculator` 무어댑터 직접 `LGraph` 계산(비트 일치 단위 테스트 추가), `ForsterConstraintResolver` 평탄 아레나/스크래치 재사용·레이어 O(1) 스킵·제자리 순환 치환 + `GraphInfoHolder` `indexed_order` 제약 그래프 해금(단위 테스트 추가), `Force` 밀집 `Vec` 원점/`node_remap`·단일 대여·`FxHashMap`, `Radial` RAII `SuccessorCacheGuard`(중복 트리 순회 제거, standalone `depth == 0` 누수 차단), `RectPacking` 무변경 단순 사각형 2차 `NodeMicroLayout` 스킵을 적용했다.

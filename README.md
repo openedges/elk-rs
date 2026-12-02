@@ -15,7 +15,7 @@ Pure Rust port of the [Eclipse Layout Kernel (ELK)](https://eclipse.dev/elk/), e
 ## Highlights
 
 - **1:1 Parity with Java ELK 0.12.2**: `1,989 / 1,989` comparable models match on the full `elk-models` corpus (`0` drift), `196,407` intermediate layered processor states verified across all `1,998` inputs, and `550 / 550` Java matches across NAPI, Web WASM, and Node.js WASM.
-- **High Performance**: On Apple M1 across 26 synthetic benchmarks, **14.6x–16.0x faster** than Java ELK `0.12.2` (native/NAPI), **11.0x–11.2x faster** in WASM, and **138x–189x faster** than `elkjs 0.12.2`.
+- **High Performance**: On Apple M1 across 26 synthetic benchmarks (`0.12.4`), `rust_api` averages **5.53 ms** (**2.07x faster** across 1,447 realworld models vs `0.12.3` baseline), NAPI `ELK.layout` averages **5.72 ms** (within **0.19 ms** of raw Rust), and WASM (`simd128` + ELKB v1 binary I/O) averages **9.48 ms** (`5.4 MB` `.wasm` binary) — **~12x–21x faster** than Java ELK `0.12.2` and **~153x–263x faster** than `elkjs 0.12.2`.
 - **Drop-In `elkjs` API**: Compatible `layout()`, `knownLayoutAlgorithms()`, `knownLayoutOptions()`, `knownLayoutCategories()`, Web Worker, and Node.js `worker_threads` support with no GWT runtime overhead.
 - **Cross-Platform Delivery**: Prebuilt native NAPI binaries for 6 platforms (macOS, Linux glibc/musl, Windows) with transparent WASM fallback for browsers and other targets.
 - **Full Algorithm Coverage**: Layered, Stress, Force, MrTree, Radial, DisCo, Rect Packing, SPOrE (Overlap & Compaction), Top-down Packing, VertiFlex, Box, Fixed, and Random.
@@ -148,31 +148,31 @@ All underlying ELK plugins (`org-eclipse-elk-graph`, `org-eclipse-elk-core`, `or
 | VertiFlex | `org.eclipse.elk.vertiflex` |
 | Box / Fixed / Random | `org.eclipse.elk.box`, `org.eclipse.elk.fixed`, `org.eclipse.elk.random` |
 
-## Performance (`0.12.3`)
+## Performance (`0.12.4`)
 
-Measured on a single machine (**Mac mini `Macmini9,1`, Apple M1 8-core 4P+4E, 8 GB RAM, macOS 27.2, Rust 1.97.1, Node.js 24**) across **26 synthetic scenarios** (10 iterations, 3 warmups, 3-round alternating medians):
+Measured on a single machine (**Mac mini `Macmini9,1`, Apple M1 8-core 4P+4E, 8 GB RAM, macOS 27.2, Rust 1.97.1, Node.js 24**) using alternating A/B medians across **26 synthetic scenarios** (10 iterations, 3 warmups, 5 rounds) and the **1,447-model realworld corpus** (3 rounds):
 
-| Engine | 26-Scenario Mean (ms) | vs `elk-rs 0.12.2` | vs Java ELK `0.12.2` (`115.28 ms`) | vs `elkjs 0.12.2` (`1,452.95 ms`) |
+| Benchmark / Engine | Baseline | `0.12.4` | Speedup |
+|---|---:|---:|---:|
+| **1,447 realworld models total** (`rust_api`, vs `0.12.3` `c7279b48`) | 2,183.57 ms | **1,052.68 ms** | **2.07x** (-51.8%) |
+| **26 synthetic mean — `rust_native`** (`mimalloc-alloc`, vs `c7279b48`) | 7.69 ms | **5.89 ms** | **1.31x** (-23.4%, 26/26) |
+| **26 synthetic mean — `rust_api`** (`layout_json`, vs `c7279b48`) | 7.14 ms | **5.53 ms** | **1.29x** (-22.6%, 26/26) |
+| **26 synthetic mean — NAPI `ELK.layout`** (`darwin-arm64`, vs Phase 3 `dist_p3`) | 7.24 ms | **5.72 ms** | **1.27x** (-21.0%, 26/26) |
+| **26 synthetic mean — WASM `ELK.layout`** (`simd128` + ELKB v1, vs `dist_p3`) | 12.13 ms | **9.48 ms** | **1.28x** (-21.8%, 24/26) |
+
+Selected `0.12.4` synthetic scenarios (ms, lower is faster; same-machine Java ELK `0.12.2` reference from [`tests/upgrade_0_12_2.md`](tests/upgrade_0_12_2.md)):
+
+| Scenario | `rust_api` (`0.12.4`) | NAPI `ELK.layout` | WASM `ELK.layout` | Java ELK `0.12.2` (ref) |
 |---|---:|---:|---:|---:|
-| **`rust_native`** (`mimalloc-alloc`) | **7.18** | **3.82x** (-73.8%) | **16.05x** | — |
-| **`rust_api`** (`layout_json`, `mimalloc-alloc`) | **7.67** | **3.76x** (-73.4%) | **15.02x** | **189.4x** |
-| **NAPI** (`darwin-arm64`, `mimalloc`, `fat LTO`) | **7.88** | **3.83x** (-73.9%) | **14.64x** | **184.5x** |
-| **WASM** (`layout_json_bytes`, `simd128`, `fat LTO`) | **10.34** | **4.16x** (-76.0%) | **11.15x** | **140.5x** |
-| **WASM** (`layout_json`, `simd128`, `fat LTO`) | **10.51** | **4.10x** (-75.6%) | **10.97x** | **138.2x** |
+| `layered_medium` | 0.75 | 0.89 | 3.74 | 11.40 |
+| `layered_xlarge` | 54.16 | 54.77 | 96.72 | 457.77 |
+| `force_xlarge` | 28.79 | 30.74 | 37.70 | 1,059.44 |
+| `stress_xlarge` | 38.97 | 38.83 | 51.78 | 1,122.14 |
+| `radial_xlarge` | 1.02 | 1.23 | 4.08 | 17.41 |
+| `mrtree_xlarge` | 1.51 | 1.79 | 5.38 | 31.81 |
+| `rectpacking_xlarge` | 0.64 | 0.95 | 1.77 | 7.99 |
 
-Selected scenarios (ms, lower is faster):
-
-| Scenario | `rust_native` | NAPI | WASM (`layout_json_bytes`) | Java ELK `0.12.2` |
-|---|---:|---:|---:|---:|
-| `layered_medium` | 1.37 | 1.44 | 2.05 | 11.40 |
-| `layered_xlarge` | 76.83 | 84.19 | 106.79 | 457.77 |
-| `force_xlarge` | 30.74 | 32.63 | 43.59 | 1,059.44 |
-| `stress_xlarge` | 45.62 | 46.72 | 60.72 | 1,122.14 |
-| `radial_xlarge` | 1.15 | 2.64 | 4.02 | 17.41 |
-| `mrtree_xlarge` | 2.68 | 4.36 | 5.78 | 31.81 |
-| `rectpacking_xlarge` | 2.25 | 3.14 | 5.46 | 7.99 |
-
-Every engine outperformed Java ELK `0.12.2` across all 26/26 scenarios. Full methodology, per-scenario CSVs, binary hashes, and end-to-end JS object API timings are published in [`tests/upgrade_0_12_2.md`](tests/upgrade_0_12_2.md).
+Full 9-phase methodology, alternating A/B tables, and verification records are published in [`tests/optimization_0_13_0.md`](tests/optimization_0_13_0.md) and [`tests/upgrade_0_12_2.md`](tests/upgrade_0_12_2.md).
 
 ## Parity & Quality Verification
 
@@ -181,10 +181,10 @@ Each release is validated against pinned upstream references (`external/elk` `v0
 - **Model Parity**: `1,989 / 1,989` comparable models match Java ELK `v0.12.2` (`0` drift, `0` errors).
 - **Strict Phase-Step Trace**: `196,407` intermediate layered processor states match across all `1,998` corpus inputs (`1,997` layouts + `1` matching `UnsupportedGraphException`).
 - **3-Way JS Parity**: `550 / 550` Java matches on NAPI, browser ESM WASM, and Node.js CJS WASM (`547 PASS` + `3 ELKJS_DRIFT`, `0` failures).
-- **Static Metadata & Wiring**: `12 / 12` strict parity checks (`441` layout option pairs across `21` algorithms).
-- **Memory & Lifetime Regression**: `1,998 / 1,998` full-corpus release `memory_allocations` pass with `0` retained bytes and `0` retained allocations (including exception unwind paths), plus `0` bytes WASM heap growth across 30 consecutive `layered_xlarge` runs.
+- **Workspace & JS Tests**: `1,224` Rust tests + `70` Vitest tests (`0` failures), plus recursive 60 ms runtime budget `8 / 8` (max `0.71 ms`).
+- **Memory & Lifetime Regression**: `1,998 / 1,998` full-corpus release `memory_allocations` pass with `0` retained bytes and `0` retained allocations (including exception unwind paths), plus `0` bytes steady-state WASM heap growth across 60 consecutive layouts.
 
-See [`tests/upgrade_0_12_2.md`](tests/upgrade_0_12_2.md) and [`CHANGELOG.md`](CHANGELOG.md) for the complete `0.12.3` verification report and release notes.
+See [`tests/optimization_0_13_0.md`](tests/optimization_0_13_0.md), [`tests/upgrade_0_12_2.md`](tests/upgrade_0_12_2.md), and [`CHANGELOG.md`](CHANGELOG.md) for the complete `0.12.4` verification report and release notes.
 
 ## Building from Source
 
@@ -226,6 +226,7 @@ npm test
 | [`CHANGELOG.md`](CHANGELOG.md) | User-facing release history |
 | [`VERSIONING.md`](VERSIONING.md) | Versioning, branching, submodule pinning, and publishing policy |
 | [`TESTING.md`](TESTING.md) | Environment setup, verification gates, and release checklist |
+| [`tests/optimization_0_13_0.md`](tests/optimization_0_13_0.md) | `0.12.4` 9-phase optimization benchmarks and verification gates |
 | [`tests/upgrade_0_12_2.md`](tests/upgrade_0_12_2.md) | `0.12.3` (ELK `0.12.2`) porting, parity, and performance report |
 | [`tests/PARITY.md`](tests/PARITY.md) | Parity verification architecture and rules |
 

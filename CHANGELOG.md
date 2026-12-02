@@ -5,6 +5,35 @@ All notable changes to elk-rs are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions correspond to the target ELK Java version (see `VERSIONING.md`).
 
+## [0.12.4] - 2026-12-02
+
+Major performance release on ELK Java `v0.12.2` / `elkjs 0.12.2` delivering 9 phases of single-thread kernel, zero-copy arena, streaming JSON, and binary NAPI/WASM optimizations with 100% public API (`elk-layout` facade, `layout_json`/`layout_value`, and `@openedges/elk-layout` npm) compatibility and zero parity drift.
+Takes package version `0.12.4` on `releases/0.12.0` per `VERSIONING.md` § 1 so `0.12.x` stays aligned with ELK Java `0.12.2` (reserving `0.13.0` for the future ELK Java `0.13.0` port). See [optimization report](tests/optimization_0_13_0.md).
+
+### Added
+
+- Added the ELKB v1 compact binary JS↔NAPI/WASM graph protocol (`binary_api.rs`, `binary-codec.js`, NAPI `layout_binary`, WASM `layout_binary_io`) with pre-resolved endpoint indices and lossless fallback to `layout_json`, plus reused WASM linear-memory I/O (`wasm_memory`, `io_input_ptr`, `io_output_ptr`, `layout_json_io`, `layout_json_into`).
+- Added a 100% safe zero-DOM single-pass RFC 8259 streaming JSON importer and sorted serializer (`stream_json.rs`) with automatic fallback to the DOM path for custom/override options.
+- Added a bounded persistent worker pool (`OnceLock<PersistentPool>`) for independent hierarchical subgraphs (`independent_hierarchy.rs`) with deterministic request teardown (`SessionGuard` / `WorkerExitGuard`) and expanded safe single-plane option allowlist (including `org.eclipse.elk.randomSeed` and 14 canonical layered options).
+
+### Changed
+
+- **Layered pipeline & arenas**: Extended `deferred_port_sync` to self-contained hyperedges and complete North/South metadata, added static `HyperedgeLayerCache` CSR + 1-indexed Fenwick BIT crossing counter, single-side fused port distribution, 12B `SegmentDep` / 32B `CycleNode` / 64B `ActiveSeg` P5 orthogonal routing, flat SoA `FlatNetworkSimplex` and single-pass CSR `NetworkSimplexLayerer` / `GreedyCycleBreaker`, inline `8×8` `Spacings`, native flat SoA Brandes & Koepf (`p4nodes/bk/*`), direct fast paths in `LabelAndNodeSizeProcessor` and `InnermostNodeMarginCalculator`, and a flat zero-lock/zero-hash `ForsterConstraintResolver` that unlocks `GraphInfoHolder::indexed_order` for constrained graphs.
+- **Properties, metadata, and `ElkGraph` boundary**: Introduced lightweight 16B/8B `PropertyId`, unboxed scalar + 16B `UnsafeCell` inline `PropertyValue`, 4-tier `MapPropertyHolder` (`Empty`/`One`/`Small`/`Map`), 8B `Copy` `u64` bitset `EnumSet<T>`, `Arc<Inner>` Copy-on-Write `LayoutAlgorithmData`/`LayoutOptionData`, pre-normalized enum parser tables + 64B stack token normalizer, zero-clone fused `apply_default_pre_visitors`, dense `OriginStore`, and single-lock `ElkGraphLayoutTransferrer`.
+- **Cross-algorithm & WASM/NAPI optimizations**: Upgraded Force/Stress with sparse upper-triangle CSR + 4× unrolled NEON/WASM `simd128` / 2× SSE2 + hop-table BFS + single-division Stress kernel; RectPacking with 16-leaf bottom-up segment max-tree (`O(log N)`) and redundant 2nd `NodeMicroLayout` skip for unchanged plain rectangles; MRTree with `Weak` `direct_children` and single-pass `O(E)` component splitting; Radial with RAII `SuccessorCacheGuard` reusing P1 successor caches; single-thread `wasm32` lock-free `RefCell` `elk_mutex` and separated `align == 16` `WasmSmallBinAlloc` free-list bins (shrinking fat-LTO `.wasm` to `5.4 MB` and `darwin-arm64` `.node` to `6.8 MB`).
+- **Low-level Rust crate internal API note**: The public JSON API (`layout_json`, `layout_value`), `elk-layout` facade re-exports, and `@openedges/elk-layout` npm package remain 100% compatible. Callers depending directly on internal low-level crates should note `MapPropertyHolder::get_all_properties()` was replaced by zero-allocation `MapPropertyHolder::iter()`, `PropertyValue` added unboxed/inline variants, `EnumSet::iter()` now yields values `T`, and `p4nodes::bk` internal structs (`NeighborhoodInformation`/`BKNodePlacer`) moved to flat SoA layouts.
+- **Same-machine alternating A/B performance on Apple M1** (Mac mini `Macmini9,1`, 8 GB RAM, macOS 27.2, Rust 1.97.1, `mimalloc-alloc`, Node 24):
+  - **1,447 realworld models** (`rust_api`, 3R vs `c7279b48`): **`2,183.574 → 1,052.676 ms` (-51.79%, 2.07×, `1,426/1,447` improved)**; Phase 8→9 low-load pass reached **`926.219 ms`** (`InverseKinematics` -72.59%, `PrintingPress-Validation` -72.33%, `Trilateration` -71.75%, `Starmac` -70.66%).
+  - **26 synthetic scenarios** (5R vs `c7279b48`): `rust_native` **`7.691 → 5.889 ms` (-23.43%, 1.31×, 26/26 improved)**, `rust_api` **`7.142 → 5.530 ms` (-22.58%, 1.29×, 26/26 improved; `layered_xlarge` -23.94%, `stress_xlarge` -16.48%, `force_xlarge` -7.65%, `rectpacking_xlarge` -75.34%, `mrtree_xlarge` -62.50%, `radial_xlarge` -57.82%)**.
+  - **JS bindings** (5R vs Phase 3 bundle `dist_p3`, Phases 4–9 cumulative): `elk_napi` **`7.237 → 5.715 ms` (-21.03%, 1.27×, 26/26)**, `raw_napi` **`6.447 → 5.507 ms` (-14.58%, 1.17×, 26/26)**, `elk_wasm` **`12.125 → 9.477 ms` (-21.84%, 1.28×, 24/26)**, `raw_wasm` **`13.769 → 11.136 ms` (-19.12%, 1.24×, 22/26)**.
+- **Verification**: Warning-free build, Clippy (`-D warnings`), and WASM (`wasm32-unknown-unknown` default & `+simd128`); **1,224 passed / 0 failed / 2 ignored** workspace tests; **1,989/1,989** model parity (`0` drift); **196,407/196,407** strict phase-step trace across all **1,998** inputs (`status: pass`); **1,998/1,998** full-corpus release `memory_allocations` (**0 B / 0 retained**, `60.45s`); recursive 60 ms runtime budget **8/8** (max `0.71 ms`); **70/70** Vitest (0 B steady-state WASM growth); **550/550** Java matches across NAPI, Web WASM, and Node CJS WASM (`547 PASS + 3 ELKJS_DRIFT`, `0` failures).
+
+### Fixed
+
+- Fixed detached `LabelDummy` port owner lifetime in `SplineSegment` (`source_port_owner`/`target_port_owner`), cleared `SPLINE_SURVIVING_EDGE` self-cycles in `FinalSplineBendpointsCalculator`, and added zero-cost `SplineCleanupGuard` in `ElkLayered` for cancellation/unwind cleanup.
+- Eliminated strong `TNode::direct_children` reference cycles in MRTree by switching to `Weak` references with dirty tracking.
+- Aligned Java algorithm defaults and geometry edge cases across Force (coincident bendpoint sync, `Inf` comparisons), Stress (`Integer.MAX_VALUE` unreachable distance, inline edge label defaults), MRTree (level calculator ordering), and Radial (`wedgeCriteria`/`sorter` parsing and angle/overlap order).
+
 ## [0.12.3] - 2026-11-30
 
 ELK Java `v0.12.1` + `v0.12.2` and `elkjs 0.12.2` port plus API-compatible, parity-preserving performance optimizations across Rust, NAPI, and WASM.

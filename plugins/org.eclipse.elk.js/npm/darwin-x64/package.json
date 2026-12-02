@@ -1,6 +1,6 @@
 {
   "name": "@openedges/elk-layout-darwin-x64",
-  "version": "0.13.0",
+  "version": "0.12.4",
   "os": ["darwin"],
   "cpu": ["x64"],
   "main": "elk-layout.darwin-x64.node",
