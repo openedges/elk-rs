@@ -2,7 +2,6 @@ use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_processor::ILay
 use org_eclipse_elk_core::org::eclipse::elk::core::labels::LabelManagementOptions;
 use org_eclipse_elk_core::org::eclipse::elk::core::math::kvector::KVector;
 use org_eclipse_elk_core::org::eclipse::elk::core::math::kvector_chain::KVectorChain;
-use org_eclipse_elk_core::org::eclipse::elk::core::options::core_options::CoreOptions;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::edge_routing::EdgeRouting;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_side::PortSide;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::IElkProgressMonitor;
@@ -16,7 +15,6 @@ use crate::org::eclipse::elk::alg::layered::intermediate::loops::{
 };
 use crate::org::eclipse::elk::alg::layered::options::{InternalProperties, LayeredOptions};
 use crate::org::eclipse::elk::alg::layered::p5edges::splines::{NubSpline, SplinesMath};
-use org_eclipse_elk_core::org::eclipse::elk::core::util::elk_trace::ElkTrace;
 
 const EPSILON: f64 = 1e-3;
 const POLYLINE_SELF_LOOP_CORNER_DISTANCE: f64 = 10.0;
@@ -148,25 +146,6 @@ fn route_node(
                 let port_guard = sl_target.lock();
                 port_guard.l_port().clone()
             };
-
-            let inside_self_loop_yo = {
-                let edge_guard = l_edge.lock();
-                edge_guard.get_property(CoreOptions::INSIDE_SELF_LOOPS_YO).unwrap_or(false)
-            };
-            if ElkTrace::global().inside_yo {
-                let edge_key = std::sync::Arc::as_ptr(&l_edge) as usize;
-                eprintln!(
-                    "[self-loop-router] edge={} inside_self_loop_yo={}",
-                    edge_key, inside_self_loop_yo
-                );
-            }
-            if inside_self_loop_yo {
-                {
-                    let mut edge_guard = l_edge.lock();
-                    edge_guard.bend_points().clear();
-                }
-                continue;
-            }
 
             let source_point =
                 route_point_for_port(&source_port, &routing_slot_positions, sl_loop, node_size);

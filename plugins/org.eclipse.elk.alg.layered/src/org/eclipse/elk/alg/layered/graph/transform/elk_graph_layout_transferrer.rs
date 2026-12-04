@@ -682,32 +682,6 @@ impl<'a> ElkGraphLayoutTransferrer<'a> {
             return;
         };
 
-        let inside_self_loop_yo = {
-            let mut edge_mut = elk_edge.borrow_mut();
-            edge_mut
-                .element()
-                .properties_mut()
-                .get_property(CoreOptions::INSIDE_SELF_LOOPS_YO)
-                .unwrap_or(false)
-        };
-        if inside_self_loop_yo {
-            let already_has_geometry = {
-                let mut edge_mut = elk_edge.borrow_mut();
-                if let Some(section) = edge_mut.sections().get(0) {
-                    let section_ref = section.borrow();
-                    section_ref.start_x() != 0.0
-                        || section_ref.start_y() != 0.0
-                        || section_ref.end_x() != 0.0
-                        || section_ref.end_y() != 0.0
-                } else {
-                    false
-                }
-            };
-            if already_has_geometry {
-                return;
-            }
-        }
-
         if ElkTrace::global().trace {
             let edge_id_str = {
                 let mut edge_mut = elk_edge.borrow_mut();

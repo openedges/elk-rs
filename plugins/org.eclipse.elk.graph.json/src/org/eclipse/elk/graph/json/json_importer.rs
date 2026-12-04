@@ -2405,7 +2405,7 @@ impl JsonImporter {
         let has_shifted_ports = !self.shifted_east_port_x_delta.is_empty()
             || !self.shifted_south_port_y_delta.is_empty();
 
-        let (sections, is_self_loop, junction_points, inside_self_loop_yo, containing_node, shape_opt, edge_opt) = {
+        let (sections, is_self_loop, junction_points, containing_node, shape_opt, edge_opt) = {
             let mut edge_mut = edge.borrow_mut();
             let containing_node = edge_mut.containing_node();
             let sections = {
@@ -2432,22 +2432,19 @@ impl JsonImporter {
                 false
             };
             let props = edge_mut.element().properties();
-            let (jps, yo, s_opt, e_opt) = if props.is_empty() {
-                (None, false, None, None)
+            let (jps, s_opt, e_opt) = if props.is_empty() {
+                (None, None, None)
             } else {
                 let jps = if props.has_property(CoreOptions::JUNCTION_POINTS) {
                     props.get_property(CoreOptions::JUNCTION_POINTS)
                 } else {
                     None
                 };
-                let yo = props
-                    .get_property(CoreOptions::INSIDE_SELF_LOOPS_YO)
-                    .unwrap_or(false);
                 let s_opt = resolve_property_optional(props, CoreOptions::JSON_SHAPE_COORDS);
                 let e_opt = resolve_property_optional(props, CoreOptions::JSON_EDGE_COORDS);
-                (jps, yo, s_opt, e_opt)
+                (jps, s_opt, e_opt)
             };
-            (sections, is_self_loop, jps, yo, containing_node, s_opt, e_opt)
+            (sections, is_self_loop, jps, containing_node, s_opt, e_opt)
         };
 
         if shape_opt.is_some()
@@ -2469,12 +2466,7 @@ impl JsonImporter {
 
         let mut json_sections = Vec::with_capacity(sections.len());
         if !sections.is_empty() {
-            let adj = self.compute_edge_adjust_with(
-                edge,
-                ekey,
-                inside_self_loop_yo,
-                containing_node.as_ref(),
-            )?;
+            let adj = self.compute_edge_adjust_with(edge, ekey, containing_node.as_ref())?;
             let mut edge_id_cache: Option<String> = None;
             for (index, section) in sections.iter().enumerate() {
                 let mut sec = section.borrow_mut();
@@ -2628,12 +2620,7 @@ impl JsonImporter {
             if !jps.is_empty() {
                 let adj = match edge_adjust_cache {
                     Some(a) => a,
-                    None => self.compute_edge_adjust_with(
-                        edge,
-                        ekey,
-                        inside_self_loop_yo,
-                        containing_node.as_ref(),
-                    )?,
+                    None => self.compute_edge_adjust_with(edge, ekey, containing_node.as_ref())?,
                 };
                 let mut json_jps = Vec::with_capacity(jps.len());
                 for jp in jps.iter() {
@@ -2914,7 +2901,6 @@ impl JsonImporter {
         &self,
         edge: &ElkEdgeRef,
         ekey: usize,
-        inside_self_loop_yo: bool,
         containing_node: Option<&ElkNodeRef>,
     ) -> JsonResult<EdgeAdjust> {
         let containing_node =
@@ -2935,25 +2921,17 @@ impl JsonImporter {
 
         let (offset_x, offset_y) = match mode {
             EdgeCoords::Root => {
-                if inside_self_loop_yo {
-                    (0.0, 0.0)
-                } else {
-                    self.resolve_global_xy(&ElkGraphElementRef::Node(containing_node.clone()))
-                }
+                self.resolve_global_xy(&ElkGraphElementRef::Node(containing_node.clone()))
             }
             EdgeCoords::Parent => {
-                if inside_self_loop_yo {
-                    (0.0, 0.0)
-                } else {
-                    let orig_parent = original_parent.ok_or_else(|| {
-                        JsonImportException::new("Edge has no original parent.")
-                    })?;
-                    let (cx, cy) = self
-                        .resolve_global_xy(&ElkGraphElementRef::Node(containing_node.clone()));
-                    let (ox, oy) =
-                        self.resolve_global_xy(&ElkGraphElementRef::Node(orig_parent.clone()));
-                    (cx - ox, cy - oy)
-                }
+                let orig_parent = original_parent.ok_or_else(|| {
+                    JsonImportException::new("Edge has no original parent.")
+                })?;
+                let (cx, cy) = self
+                    .resolve_global_xy(&ElkGraphElementRef::Node(containing_node.clone()));
+                let (ox, oy) =
+                    self.resolve_global_xy(&ElkGraphElementRef::Node(orig_parent.clone()));
+                (cx - ox, cy - oy)
             }
             _ => (0.0, 0.0),
         };
@@ -2992,20 +2970,8 @@ impl JsonImporter {
 
     fn compute_edge_adjust(&self, edge: &ElkEdgeRef) -> JsonResult<EdgeAdjust> {
         let ekey = edge_key(edge);
-        let (inside_self_loop_yo, containing_node) = {
-            let mut edge_mut = edge.borrow_mut();
-            let cn = edge_mut.containing_node();
-            let props = edge_mut.element().properties();
-            let yo = if props.is_empty() {
-                false
-            } else {
-                props
-                    .get_property(CoreOptions::INSIDE_SELF_LOOPS_YO)
-                    .unwrap_or(false)
-            };
-            (yo, cn)
-        };
-        self.compute_edge_adjust_with(edge, ekey, inside_self_loop_yo, containing_node.as_ref())
+        let containing_node = edge.borrow().containing_node();
+        self.compute_edge_adjust_with(edge, ekey, containing_node.as_ref())
     }
 
     fn adjust_edge_x(&self, edge: &ElkEdgeRef, x: f64) -> JsonResult<f64> {

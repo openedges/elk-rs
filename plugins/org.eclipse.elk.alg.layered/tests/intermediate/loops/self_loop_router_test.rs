@@ -15,6 +15,7 @@ use org_eclipse_elk_alg_layered::org::eclipse::elk::alg::layered::options::{
 };
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_processor::ILayoutProcessor;
 use org_eclipse_elk_core::org::eclipse::elk::core::data::LayoutMetaDataService;
+use org_eclipse_elk_core::org::eclipse::elk::core::options::core_options::CoreOptions;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::edge_routing::EdgeRouting;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_constraints::PortConstraints;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_side::PortSide;
@@ -1635,4 +1636,55 @@ fn self_loop_router_routes_corner_and_dummy_combined_loops_with_labels() {
             "self-loop should route outside node bounds for corner/dummy mix"
         );
     }
+}
+
+#[test]
+fn self_loop_router_routes_edge_with_inside_self_loops_yo_property() {
+    init_layered_metadata();
+    let graph = LGraph::new();
+    let node = LNode::new(&graph);
+    {
+        let mut node_guard = node.lock();
+        node_guard.shape().size().x = 140.0;
+        node_guard.shape().size().y = 32.0;
+    }
+    graph.lock().layerless_nodes_mut().push(node.clone());
+
+    let p1 = create_port(&node, PortSide::North, 140.0 / 3.0, 0.0);
+    let p2 = create_port(&node, PortSide::North, 280.0 / 3.0, 0.0);
+    let edge = add_edge(&p1, &p2);
+    edge.lock()
+        .set_property(CoreOptions::INSIDE_SELF_LOOPS_YO, Some(true));
+
+    let mut pre = SelfLoopPreProcessor;
+    run_processor(&mut pre, &graph);
+
+    let layer = Layer::new(&graph);
+    graph.lock().layers_mut().push(layer.clone());
+    LNode::set_layer(&node, Some(layer));
+    graph
+        .lock()
+        .layerless_nodes_mut()
+        .retain(|candidate| !Arc::ptr_eq(candidate, &node));
+
+    let mut restorer = SelfLoopPortRestorer;
+    run_processor(&mut restorer, &graph);
+    let mut router = SelfLoopRouter;
+    run_processor(&mut router, &graph);
+    let mut post = SelfLoopPostProcessor;
+    run_processor(&mut post, &graph);
+
+    let edge_guard = edge.lock();
+    assert_eq!(
+        edge_guard.bend_points_ref().len(),
+        2,
+        "SelfLoopRouter must route self-loops even when insideSelfLoops.yo is set on the edge"
+    );
+    drop(edge_guard);
+
+    let top_margin = node.lock().margin().top;
+    assert!(
+        top_margin >= 10.0 - 1e-6,
+        "SelfLoopRouter must update node top margin for the routed self-loop, got {top_margin}"
+    );
 }

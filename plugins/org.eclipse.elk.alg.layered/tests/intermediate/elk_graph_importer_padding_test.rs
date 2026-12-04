@@ -6,7 +6,9 @@ use org_eclipse_elk_core::org::eclipse::elk::core::math::ElkPadding;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::{CoreOptions, NodeLabelPlacement};
 use org_eclipse_elk_core::org::eclipse::elk::core::util::{EnumSet, IndividualSpacings};
 use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ElkGraphUtil;
-use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkGraphElementRef;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::{
+    ElkConnectableShapeRef, ElkGraphElementRef,
+};
 
 fn approx_eq(actual: f64, expected: f64) {
     assert!(
@@ -75,4 +77,71 @@ fn importer_adds_inside_node_label_padding_to_graph_padding() {
     approx_eq(padding.right, 2.0);
     approx_eq(padding.bottom, 3.0);
     approx_eq(padding.left, 4.0);
+}
+
+#[test]
+fn flat_importer_skips_active_inside_self_loop_but_imports_yo_only_self_loop() {
+    LayoutMetaDataService::get_instance();
+    initialize_plain_java_layout();
+
+    let graph = ElkGraphUtil::create_graph();
+    let active_node = ElkGraphUtil::create_node(Some(graph.clone()));
+    active_node
+        .borrow_mut()
+        .connectable()
+        .shape()
+        .graph_element()
+        .properties_mut()
+        .set_property(CoreOptions::INSIDE_SELF_LOOPS_ACTIVATE, Some(true));
+    let ap1 = ElkGraphUtil::create_port(Some(active_node.clone()));
+    let ap2 = ElkGraphUtil::create_port(Some(active_node.clone()));
+    let active_loop = ElkGraphUtil::create_simple_edge(
+        ElkConnectableShapeRef::Port(ap1),
+        ElkConnectableShapeRef::Port(ap2),
+    );
+    active_loop
+        .borrow_mut()
+        .element()
+        .properties_mut()
+        .set_property(CoreOptions::INSIDE_SELF_LOOPS_YO, Some(true));
+
+    let inactive_node = ElkGraphUtil::create_node(Some(graph.clone()));
+    let yo_only_loop = ElkGraphUtil::create_simple_edge(
+        ElkConnectableShapeRef::Node(inactive_node.clone()),
+        ElkConnectableShapeRef::Node(inactive_node.clone()),
+    );
+    yo_only_loop
+        .borrow_mut()
+        .element()
+        .properties_mut()
+        .set_property(CoreOptions::INSIDE_SELF_LOOPS_YO, Some(true));
+
+    let mut origin_store = OriginStore::new();
+    let mut importer = ElkGraphImporter::new(&mut origin_store);
+    let lgraph = importer.import_graph(&graph);
+
+    let nodes = lgraph.lock().layerless_nodes().clone();
+    assert_eq!(nodes.len(), 2);
+
+    let active_edges: usize = nodes[0]
+        .lock()
+        .ports()
+        .iter()
+        .map(|p| p.lock().outgoing_edges().len())
+        .sum();
+    let inactive_edges: usize = nodes[1]
+        .lock()
+        .ports()
+        .iter()
+        .map(|p| p.lock().outgoing_edges().len())
+        .sum();
+
+    assert_eq!(
+        active_edges, 0,
+        "flat importer must skip inside self-loop when insideSelfLoops.activate is enabled"
+    );
+    assert_eq!(
+        inactive_edges, 1,
+        "flat importer must import yo-only self-loop when insideSelfLoops.activate is not enabled"
+    );
 }

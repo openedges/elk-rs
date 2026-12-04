@@ -3,6 +3,32 @@
 - 본 문서는 기존 `AGENTS.md`의 `진행된 작업` 섹션을 분리 보관한 기록이다.
 - 신규 단계 완료 시 이 문서에 누적 기록하고, `AGENTS.md`의 핵심 스냅샷/우선순위를 동기화한다.
 
+## 0.12.4 후속 버그 수정 (2026-12-05)
+
+### `insideSelfLoops.yo` 단독 설정 시 self-loop 라우팅 및 JSON 좌표 변환 수정 (`openedges/elk-lean#1` 동일 이슈)
+
+- **원인 및 수정**:
+  - `org.eclipse.elk.alg.layered/intermediate/self_loop_router.rs`: 노드의 `INSIDE_SELF_LOOPS_ACTIVATE` 없이 간선의 `INSIDE_SELF_LOOPS_YO`만 보고 `bend_points`를 비운 뒤 조기 `continue`하던 분기를 제거해 ELK Java 0.12.2 (`OrthogonalSelfLoopRouter.java`)와 일치시켰다.
+  - `org.eclipse.elk.alg.layered/graph/transform/elk_graph_importer.rs`: `import_flat_graph_edges`에 `is_hierarchical: bool`을 도입해 flat 모드(`!is_hierarchical`)에서는 활성 inside self-loop를 부모 그래프 임포트에서 제외(`ElkGraphImporter.java:282`)하고 부모 간선 스캔은 flat 모드에서만 실행(`ElkGraphImporter.java:288-299`)하도록 정리해 `INCLUDE_CHILDREN` 모드에서 inside self-loop가 중복 임포트되던 결함까지 함께 해소했다. 또한 `transform_edge`에서 `INSIDE_SELF_LOOPS_YO`만으로 `source_port`/`target_port`에 `INSIDE_CONNECTIONS`를 설정하던 분기를 제거해 `transform_port`(`ElkGraphAdapters::has_compound_connections`, `ElkGraphImporter.java:1091-1099`)와 동작을 일치시켰다.
+  - `org.eclipse.elk.alg.layered/graph/transform/elk_graph_layout_transferrer.rs`: `INSIDE_SELF_LOOPS_YO` 간선에 기존 non-zero 섹션이 있으면 레이아웃 반영을 건너뛰던 비표준 조기 반환을 제거해 `ElkGraphLayoutTransferrer.java`와 일치시켰다.
+  - `org.eclipse.elk.graph.json/json_importer.rs`: `compute_edge_adjust_with`에서 `EdgeCoords::Root`/`EdgeCoords::Parent` 변환 시 `inside_self_loop_yo`일 때 오프셋을 `(0.0, 0.0)`으로 건너뛰던 분기를 제거해 `JsonImporter.xtend:709-733`과 일치시켰다.
+- **회귀 테스트 추가 (+9건)**:
+  - `plugins/org.eclipse.elk.alg.layered/tests/intermediate/loops/self_loop_router_test.rs` (`self_loop_router_routes_edge_with_inside_self_loops_yo_property`)
+  - `plugins/org.eclipse.elk.alg.layered/tests/intermediate/elk_graph_importer_padding_test.rs` (`flat_importer_skips_active_inside_self_loop_but_imports_yo_only_self_loop`)
+  - `plugins/org.eclipse.elk.graph.json/tests/all/inside_self_loops_test.rs` (7개 통합 테스트: `yo` 단독 bend point·마진, 기존 섹션 덮어쓰기, 복합 노드 타깃 포트 라벨, `edgeCoords` `ROOT`/`PARENT` 및 라벨, `INCLUDE_CHILDREN` 라벨 중복 방지, 혼합 inside/outside self-loop)
+- **툴체인 설정 (`mise.toml`)**:
+  - `java = "temurin-21.0.13+9.0.LTS"`, `maven = "3.9.16"` 핀 추가(`release.yml`의 `node`/`rust` 핀 파싱 호환 유지).
+- **검증**:
+  - `cargo build --workspace` 경고/오류 0건, `cargo clippy --workspace --all-targets -- -D warnings` 경고 0건, `cargo check -p org-eclipse-elk-wasm --target wasm32-unknown-unknown` 경고 0건
+  - `cargo test --workspace` **1,233 passed / 0 failed / 2 ignored**
+  - `cargo test --release -p org-eclipse-elk-graph-json --test memory_allocations` 통과 (0B 잔존)
+  - `check_layered_phase_wiring_parity.sh` `status: ok` (30/30)
+  - **ELK Java `0.12.2` (`temurin-21.0.13+9.0.LTS` + Maven `3.9.16`) 전체 검증**:
+    - **Model parity (`MODEL_PARITY_STRICT=true`)**: **1,989/1,989 일치** (`total=1998`, `compared=1989`, `drift=0`, `skipped=9`, `errors=0`, `total_diffs=0`)
+    - **Strict full phase-step trace (`run_full_trace_parity.sh`)**: **1,997 정상 + 1 예상 예외 · 196,407단계 전체 직접 비교 일치** (`failed_models=0`, `status=pass`)
+    - **커스텀 `insideSelfLoops` 14개 케이스 JVM 직접 검증 (`ElkJsonTraceRunner`)**: 최종 레이아웃 **14/14 일치** (`drift=0`, `total_diffs=0`) · 중간 프로세서 단계 **14/14 (총 525단계) 전 단계 일치**
+  - **`external/elkjs` (`0.12.2`, GWT Java 빌드) 대비 검증**: 550개 JSON 모델 **547 PASS + 기존 알려진 `ELKJS_DRIFT` 3건(회귀 0건)**, `external/elk-models` `insideSelfLoops` 8/8 일치, 커스텀 `insideSelfLoops` 14/14 일치, 독립 코드리뷰 CLEAN.
+
 ## 0.12.4 성능 최적화 (2026-12-01 ~ 2026-12-02; 개발 중 `0.13.0` 브랜치 작업 → `VERSIONING.md` § 1에 따라 `0.12.4`로 버전 동기화·릴리스)
 
 ### 릴리스 준비 (`0.12.4`, 2026-12-02)

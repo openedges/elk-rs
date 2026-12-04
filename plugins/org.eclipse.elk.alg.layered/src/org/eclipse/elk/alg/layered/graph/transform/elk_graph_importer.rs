@@ -250,7 +250,7 @@ impl<'a> ElkGraphImporter<'a> {
             );
         }
 
-        self.import_flat_graph_edges(elkgraph, lgraph, parent_needs_model_order);
+        self.import_flat_graph_edges(elkgraph, lgraph, parent_needs_model_order, true);
     }
 
     fn ensure_no_model_order_strategies(
@@ -394,7 +394,7 @@ impl<'a> ElkGraphImporter<'a> {
     fn import_flat_graph(&mut self, elkgraph: &ElkNodeRef, lgraph: &LGraphRef) {
         let parent_needs_model_order = self.needs_model_order_based_on_parent(elkgraph);
         self.import_flat_graph_nodes(elkgraph, lgraph, parent_needs_model_order);
-        self.import_flat_graph_edges(elkgraph, lgraph, parent_needs_model_order);
+        self.import_flat_graph_edges(elkgraph, lgraph, parent_needs_model_order, false);
     }
 
     fn import_flat_graph_nodes(
@@ -457,6 +457,7 @@ impl<'a> ElkGraphImporter<'a> {
         elkgraph: &ElkNodeRef,
         lgraph: &LGraphRef,
         needs_model_order: bool,
+        is_hierarchical: bool,
     ) {
         let edges: Vec<ElkEdgeRef> = {
             let mut graph_mut = elkgraph.borrow_mut();
@@ -569,6 +570,9 @@ impl<'a> ElkGraphImporter<'a> {
                 .unwrap_or(false);
             let is_inside_self_loop =
                 is_self_loop && inside_self_loops_enabled && inside_self_loop_yo;
+            if !is_hierarchical && is_inside_self_loop {
+                continue;
+            }
 
             let parent_elk_graph =
                 if is_inside_self_loop || ElkGraphUtil::is_descendant(&target_node, &source_node) {
@@ -601,45 +605,47 @@ impl<'a> ElkGraphImporter<'a> {
             self.transform_edge(&edge, &parent_lgraph);
         }
 
-        let parent_graph = {
-            let graph_ref = elkgraph.borrow();
-            graph_ref.parent()
-        };
-        if let Some(parent_graph) = parent_graph {
-            let parent_edges: Vec<ElkEdgeRef> = {
-                let mut parent_graph_mut = parent_graph.borrow_mut();
-                parent_graph_mut.contained_edges().iter().cloned().collect()
+        if !is_hierarchical {
+            let parent_graph = {
+                let graph_ref = elkgraph.borrow();
+                graph_ref.parent()
             };
+            if let Some(parent_graph) = parent_graph {
+                let parent_edges: Vec<ElkEdgeRef> = {
+                    let mut parent_graph_mut = parent_graph.borrow_mut();
+                    parent_graph_mut.contained_edges().iter().cloned().collect()
+                };
 
-            for edge in parent_edges {
-                let (source_node, is_self_loop, inside_self_loop_yo) = {
-                    let mut edge_mut = edge.borrow_mut();
-                    let source_node = edge_mut
-                        .sources_ro()
-                        .get(0)
-                        .as_ref()
-                        .and_then(ElkGraphUtil::connectable_shape_to_node);
-                    let is_self_loop = edge_mut.is_selfloop();
-                    let inside_self_loop_yo = edge_mut
-                        .element()
-                        .properties_mut()
-                        .get_property(CoreOptions::INSIDE_SELF_LOOPS_YO)
+                for edge in parent_edges {
+                    let (source_node, is_self_loop, inside_self_loop_yo) = {
+                        let mut edge_mut = edge.borrow_mut();
+                        let source_node = edge_mut
+                            .sources_ro()
+                            .get(0)
+                            .as_ref()
+                            .and_then(ElkGraphUtil::connectable_shape_to_node);
+                        let is_self_loop = edge_mut.is_selfloop();
+                        let inside_self_loop_yo = edge_mut
+                            .element()
+                            .properties_mut()
+                            .get_property(CoreOptions::INSIDE_SELF_LOOPS_YO)
+                            .unwrap_or(false);
+                        (source_node, is_self_loop, inside_self_loop_yo)
+                    };
+
+                    let Some(source_node) = source_node else {
+                        continue;
+                    };
+                    if !Rc::ptr_eq(&source_node, elkgraph) || !is_self_loop {
+                        continue;
+                    }
+
+                    let inside_self_loops_enabled = self
+                        .graph_property(&source_node, CoreOptions::INSIDE_SELF_LOOPS_ACTIVATE)
                         .unwrap_or(false);
-                    (source_node, is_self_loop, inside_self_loop_yo)
-                };
-
-                let Some(source_node) = source_node else {
-                    continue;
-                };
-                if !Rc::ptr_eq(&source_node, elkgraph) || !is_self_loop {
-                    continue;
-                }
-
-                let inside_self_loops_enabled = self
-                    .graph_property(&source_node, CoreOptions::INSIDE_SELF_LOOPS_ACTIVATE)
-                    .unwrap_or(false);
-                if inside_self_loops_enabled && inside_self_loop_yo {
-                    self.transform_edge(&edge, lgraph);
+                    if inside_self_loops_enabled && inside_self_loop_yo {
+                        self.transform_edge(&edge, lgraph);
+                    }
                 }
             }
         }
@@ -1146,11 +1152,11 @@ impl<'a> ElkGraphImporter<'a> {
             }
         };
 
-        let inside_self_loops = properties
-            .get_property(CoreOptions::INSIDE_SELF_LOOPS_YO)
-            .unwrap_or(false);
         if ElkTrace::global().inside_yo {
             let has_inside_yo = properties.has_property(CoreOptions::INSIDE_SELF_LOOPS_YO);
+            let inside_self_loops = properties
+                .get_property(CoreOptions::INSIDE_SELF_LOOPS_YO)
+                .unwrap_or(false);
             eprintln!(
                 "[import-edge] edge={} has_inside_yo={} inside_yo={}",
                 edge_id, has_inside_yo, inside_self_loops
@@ -1160,10 +1166,8 @@ impl<'a> ElkGraphImporter<'a> {
             ElkGraphUtil::connectable_shape_to_node(source_shape),
             ElkGraphUtil::connectable_shape_to_node(target_shape),
         ) {
-            let source_inside = ElkGraphUtil::is_descendant(&target_node, &source_node)
-                || (inside_self_loops && Rc::ptr_eq(&target_node, &source_node));
-            let target_inside = ElkGraphUtil::is_descendant(&source_node, &target_node)
-                || (inside_self_loops && Rc::ptr_eq(&source_node, &target_node));
+            let source_inside = ElkGraphUtil::is_descendant(&target_node, &source_node);
+            let target_inside = ElkGraphUtil::is_descendant(&source_node, &target_node);
 
             if source_inside {
                 {
