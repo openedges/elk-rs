@@ -4,5 +4,7 @@
 # .github/workflows/release.yml checks that the two agree. Node 24: npm 11.5.1
 # or newer (trusted publishing) needs Node 22.14 or newer.
 [tools]
+java = "temurin-21.0.13+9.0.LTS"
+maven = "3.9.16"
 node = "24"
 rust = { version = "1.97.1", profile = "minimal", components = ["rustfmt", "clippy"] }
