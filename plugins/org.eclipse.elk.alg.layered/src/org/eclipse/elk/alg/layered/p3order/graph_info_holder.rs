@@ -730,13 +730,9 @@ impl IInitializable for GraphInfoHolder {
             .and_then(|layer| layer.get(node_index))
             .cloned();
         if let Some(node) = node {
-            {
-                let mut node_guard = node.lock();
-                // p3-order repeatedly queries side-filtered ports; cache side ranges once.
-                node_guard.cache_port_sides();
-                if let Some(nested_graph) = node_guard.nested_graph() {
-                    self.child_graphs.push(nested_graph);
-                }
+            let node_guard = node.lock();
+            if let Some(nested_graph) = node_guard.nested_graph() {
+                self.child_graphs.push(nested_graph);
             }
         }
     }

@@ -72,6 +72,7 @@ impl LPort {
             {
                 let mut owner = current_owner.lock();
                 remove_arc(owner.ports_mut(), port);
+                owner.invalidate_port_side_cache();
             }
         }
 
@@ -104,6 +105,7 @@ impl LPort {
             {
                 let mut owner = new_owner.lock();
                 owner.ports_mut().push(port.clone());
+                owner.invalidate_port_side_cache();
             }
         }
     }

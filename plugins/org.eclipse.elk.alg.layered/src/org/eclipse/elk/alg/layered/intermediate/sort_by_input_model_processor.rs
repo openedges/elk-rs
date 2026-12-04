@@ -105,7 +105,9 @@ impl ILayoutProcessor<LGraph> for SortByInputModelProcessor {
                 {
                     let mut node_guard = node.lock();
                     *node_guard.ports_mut() = ports;
-                    node_guard.cache_port_sides();
+                    if node_guard.are_port_sides_cached() {
+                        node_guard.cache_port_sides();
+                    }
                 }
             }
 

@@ -294,7 +294,9 @@ fn sort_port_list(node: &mut LNode) {
         .into_iter()
         .map(|(_, port, _, _)| port)
         .collect();
-    node.cache_port_sides();
+    if node.are_port_sides_cached() {
+        node.cache_port_sides();
+    }
 }
 
 fn model_order_north_south_input_reversing(ports: &[LPortRef]) -> Vec<LPortRef> {

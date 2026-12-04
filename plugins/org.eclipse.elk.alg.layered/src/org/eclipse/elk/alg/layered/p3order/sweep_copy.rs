@@ -247,9 +247,9 @@ impl SweepCopy {
                             }
                         }
                     }
-                    if !snapshot.node_ports_sorted_by_side(flat_idx)
-                        || snapshot.live_ports_side_dirty()
-                        || !node_guard.are_port_sides_cached()
+                    if node_guard.are_port_sides_cached()
+                        && (!snapshot.node_ports_sorted_by_side(flat_idx)
+                            || snapshot.live_ports_side_dirty())
                     {
                         node_guard.cache_port_sides();
                     }
@@ -468,67 +468,76 @@ mod tests {
     #[test]
     fn deferred_port_sync_refreshes_port_side_cache_for_unsorted_ports() {
         initialize_plain_java_layout();
-        let graph = LGraph::new();
-        {
-            let mut g = graph.lock();
-            g.set_property(InternalProperties::RANDOM, Some(Random::new(0)));
-            g.set_property(LayeredOptions::EDGE_ROUTING, Some(EdgeRouting::Orthogonal));
+        for pre_cached in [false, true] {
+            let graph = LGraph::new();
+            {
+                let mut g = graph.lock();
+                g.set_property(InternalProperties::RANDOM, Some(Random::new(0)));
+                g.set_property(LayeredOptions::EDGE_ROUTING, Some(EdgeRouting::Orthogonal));
+            }
+
+            let layer0 = add_layer(&graph);
+            let layer1 = add_layer(&graph);
+            let layer2 = add_layer(&graph);
+
+            let l0_top = add_node(&graph, &layer0);
+            let l0_bot = add_node(&graph, &layer0);
+            let l0_top_east = add_port(&l0_top, PortSide::East);
+            let l0_bot_east = add_port(&l0_bot, PortSide::East);
+
+            // Node enters P3 with side-unsorted ports: [West(p0), East(p1), West(p2)].
+            let mid = add_node(&graph, &layer1);
+            mid.lock().set_property(
+                LayeredOptions::PORT_CONSTRAINTS,
+                Some(PortConstraints::Free),
+            );
+            let p0 = add_port(&mid, PortSide::West);
+            let p1 = add_port(&mid, PortSide::East);
+            let p2 = add_port(&mid, PortSide::West);
+            if pre_cached {
+                mid.lock().cache_port_sides();
+            }
+
+            let l2 = add_node(&graph, &layer2);
+            let l2_west = add_port(&l2, PortSide::West);
+
+            // Single-degree edges only, no N/S ports, no nested graph -> deferred_port_sync active.
+            connect(&l0_bot_east, &p0);
+            connect(&l0_top_east, &p2);
+            connect(&p1, &l2_west);
+
+            let mut minimizer = LayerSweepCrossingMinimizer::new(CrossMinType::Barycenter);
+            let mut monitor = BasicProgressMonitor::new();
+            minimizer.process(&mut graph.lock(), &mut monitor);
+
+            let mut mid_guard = mid.lock();
+            let actual_sides: Vec<PortSide> = mid_guard
+                .ports()
+                .iter()
+                .map(|p| p.lock().side())
+                .collect();
+            assert_eq!(
+                actual_sides,
+                vec![PortSide::East, PortSide::West, PortSide::West],
+                "P3 must sort mid's initially unsorted ports by side"
+            );
+            assert_eq!(
+                mid_guard.are_port_sides_cached(),
+                pre_cached,
+                "P3 must preserve uncached state and refresh already-cached nodes"
+            );
+            let west_view = mid_guard.port_side_view(PortSide::West);
+            assert_eq!(
+                west_view.len(),
+                2,
+                "port_side_view(West) must not drop unsorted West port after deferred_port_sync"
+            );
+            assert!(west_view.iter().any(|p| Arc::ptr_eq(p, &p0)));
+            assert!(west_view.iter().any(|p| Arc::ptr_eq(p, &p2)));
+            let east_view = mid_guard.port_side_view(PortSide::East);
+            assert_eq!(east_view.len(), 1);
+            assert!(Arc::ptr_eq(&east_view[0], &p1));
         }
-
-        let layer0 = add_layer(&graph);
-        let layer1 = add_layer(&graph);
-        let layer2 = add_layer(&graph);
-
-        let l0_top = add_node(&graph, &layer0);
-        let l0_bot = add_node(&graph, &layer0);
-        let l0_top_east = add_port(&l0_top, PortSide::East);
-        let l0_bot_east = add_port(&l0_bot, PortSide::East);
-
-        // Node enters P3 with side-unsorted ports: [West(p0), East(p1), West(p2)].
-        let mid = add_node(&graph, &layer1);
-        mid.lock().set_property(
-            LayeredOptions::PORT_CONSTRAINTS,
-            Some(PortConstraints::Free),
-        );
-        let p0 = add_port(&mid, PortSide::West);
-        let p1 = add_port(&mid, PortSide::East);
-        let p2 = add_port(&mid, PortSide::West);
-
-        let l2 = add_node(&graph, &layer2);
-        let l2_west = add_port(&l2, PortSide::West);
-
-        // Single-degree edges only, no N/S ports, no nested graph -> deferred_port_sync active.
-        connect(&l0_bot_east, &p0);
-        connect(&l0_top_east, &p2);
-        connect(&p1, &l2_west);
-
-        let mut minimizer = LayerSweepCrossingMinimizer::new(CrossMinType::Barycenter);
-        let mut monitor = BasicProgressMonitor::new();
-        minimizer.process(&mut graph.lock(), &mut monitor);
-
-        let mut mid_guard = mid.lock();
-        let actual_sides: Vec<PortSide> = mid_guard
-            .ports()
-            .iter()
-            .map(|p| p.lock().side())
-            .collect();
-        assert_eq!(
-            actual_sides,
-            vec![PortSide::East, PortSide::West, PortSide::West],
-            "P3 must sort mid's initially unsorted ports by side"
-        );
-        assert!(mid_guard.are_port_sides_cached());
-        let west_view = mid_guard.port_side_view(PortSide::West);
-        assert_eq!(
-            west_view.len(),
-            2,
-            "port_side_view(West) must not drop unsorted West port after deferred_port_sync"
-        );
-        assert!(west_view.iter().any(|p| Arc::ptr_eq(p, &p0)));
-        assert!(west_view.iter().any(|p| Arc::ptr_eq(p, &p2)));
-        let east_view = mid_guard.port_side_view(PortSide::East);
-        assert_eq!(east_view.len(), 1);
-        assert!(Arc::ptr_eq(&east_view[0], &p1));
     }
 
     #[test]

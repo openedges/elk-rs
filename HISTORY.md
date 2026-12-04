@@ -5,6 +5,27 @@
 
 ## 0.12.4 후속 버그 수정 (2026-12-05)
 
+### `LongEdgeJoiner` 라이브 간선 조회, `NetworkSimplexPlacer` 유연 노드 판정, `cache_port_sides()` 정리 (`openedges/elk-lean#2` 동일 이슈)
+
+- **원인 및 수정**:
+  - `org.eclipse.elk.alg.layered/intermediate/long_edge_joiner.rs`: `LongEdgeJoiner::join_at`이 `west_port.incoming_edges()`/`east_port.outgoing_edges()`를 루프 전에 복제해 `remove(0)`하던 방식을 ELK Java 0.12.2 (`LongEdgeJoiner.java:108-126`)와 동일하게 매 반복마다 라이브 리스트의 `.first().cloned()`를 읽도록 수정했다(`ALTERNATING` layer unzipping 등에서 `set_target_and_insert_at_index`가 동일 더미의 `west_port`를 갱신할 때 끊어진 더미 간선을 재선택하던 결함 해소, `dropped_target == None` 시 `break`로 안전 종료).
+  - `org.eclipse.elk.alg.layered/p4nodes/network_simplex_placer.rs`: `is_flexible_node`가 `Spacings::get_individual_or_default_with_graph`로 그래프의 `SPACING_PORTS_SURROUNDING`을 상속하고 기본 `ElkMargin::new()`(0)을 `port_spacing`으로 덮어쓰며 `saturating_sub(1)`로 0포트 변을 클램핑하던 차이를 수정해 `NetworkSimplexPlacer.java:921-944`와 일치시켰다(`node.get_property(LayeredOptions::SPACING_PORTS_SURROUNDING).unwrap_or_else(|| ElkMargin::with_any(port_spacing))` 직접 조회 및 부호 있는 `(count as isize - 1) as f64 * port_spacing`).
+  - `org.eclipse.elk.alg.layered/graph/l_node.rs` · `l_port.rs` 및 과잉 `cache_port_sides()` 호출부 6곳: ELK Java 0.12.2 기준 `PortListSorter`(`port_list_sorter.rs`)와 `SweepCopy::transfer_node_and_port_orders_to_graph`의 `update_port_order` 루프(`sweep_copy.rs:294`)에서만 무조건 `cache_port_sides()`를 호출하도록 정리하고, `north_south_port_preprocessor.rs`, `sort_by_input_model_processor.rs`, `label_and_node_size_processor.rs`, `abstract_barycenter_port_distributor.rs`, `sweep_copy.rs`(일반 전이 경로)는 이미 `are_port_sides_cached()`인 경우에만 갱신하도록 제한하며 `graph_info_holder.rs`의 조기 캐싱을 제거했다. 또한 `LNode`에 `cached_port_len`·비연속 사이드 감지·`invalidate_port_side_cache()`(`LPort::set_node`의 부착/해제 시 호출) 및 `indices.second <= self.ports.len()` 경계 가드를 추가해 캐시 이후 포트 추가/제거/동일 길이 교체 시 조용한 절단·OOB 패닉을 방지했다.
+- **회귀 테스트 추가/보강 (+5건 신규 + 1건 확장)**:
+  - `plugins/org.eclipse.elk.graph.json/tests/all/layered_parity_regressions_test.rs` (3개 통합 테스트: `openedges/elk-lean#2` 재현기 5종 전체를 ELK Java 0.12.2 기대 좌표로 검증)
+  - `plugins/org.eclipse.elk.alg.layered/src/org/eclipse/elk/alg/layered/graph/l_node.rs` (`port_side_view_handles_same_side_append_and_removal_after_caching`: 동일 사이드 추가·전체 제거·비연속 사이드 캐싱·동일 길이 포트 교체 검증)
+  - `plugins/org.eclipse.elk.alg.layered/src/org/eclipse/elk/alg/layered/p4nodes/network_simplex_placer.rs` (`is_flexible_node_reads_node_surrounding_and_signed_zero_port_span`: 기본 0 마진·그래프 미상속·노드 수준 거부·0포트 부호 있는 경계 통과/거부 검증)
+  - `plugins/org.eclipse.elk.alg.layered/src/org/eclipse/elk/alg/layered/p3order/sweep_copy.rs` (`deferred_port_sync_refreshes_port_side_cache_for_unsorted_ports`: `pre_cached in [false, true]` 양쪽 상태 검증으로 확장)
+- **검증**:
+  - `cargo build --workspace` 경고/오류 0건, `cargo clippy --workspace --all-targets -- -D warnings` 경고 0건, `cargo check -p org-eclipse-elk-wasm --target wasm32-unknown-unknown` 경고 0건
+  - `cargo test --workspace` **1,238 passed / 0 failed / 2 ignored**
+  - `cargo test --release -p org-eclipse-elk-graph-json --test memory_allocations` 통과 (0B 잔존)
+  - **ELK Java `0.12.2` (`temurin-21.0.13+9.0.LTS` + Maven `3.9.16`) 전체 검증**:
+    - **`openedges/elk-lean#2` 재현기 5종 JVM 직접 검증 (`ElkJsonTraceRunner`)**: 최종 레이아웃 **5/5 일치** (`drift=0`, `total_diffs=0`) · 중간 프로세서 단계 **5/5 (총 105단계) 전 단계 일치**
+    - **Model parity (`MODEL_PARITY_STRICT=true`)**: **1,989/1,989 일치** (`total=1998`, `compared=1989`, `drift=0`, `skipped=9`, `errors=0`, `total_diffs=0`)
+    - **Strict full phase-step trace**: **1,997 정상(`byte_certified=1,997`) + 1 예상 예외 · 196,407단계 전체 일치** (`failed_models=0`, `status=pass`)
+  - 2라운드 독립 코드리뷰 CLEAN.
+
 ### `insideSelfLoops.yo` 단독 설정 시 self-loop 라우팅 및 JSON 좌표 변환 수정 (`openedges/elk-lean#1` 동일 이슈)
 
 - **원인 및 수정**:

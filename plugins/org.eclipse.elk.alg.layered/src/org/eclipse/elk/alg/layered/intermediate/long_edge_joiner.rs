@@ -60,11 +60,7 @@ impl LongEdgeJoiner {
             return;
         };
 
-        let mut input_edges = west_port
-            .lock().incoming_edges().clone();
-        let mut output_edges = east_port
-            .lock().outgoing_edges().clone();
-        let mut edge_count = input_edges.len().min(output_edges.len());
+        let mut edge_count = west_port.lock().incoming_edges().len();
 
         let unnecessary_bendpoint = {
             let first_port = long_edge_dummy.lock().ports().first().cloned();
@@ -73,13 +69,17 @@ impl LongEdgeJoiner {
 
         while edge_count > 0 {
             edge_count -= 1;
-            let surviving_edge = input_edges.remove(0);
-            let dropped_edge = output_edges.remove(0);
+            let Some(surviving_edge) = west_port.lock().incoming_edges().first().cloned() else {
+                break;
+            };
+            let Some(dropped_edge) = east_port.lock().outgoing_edges().first().cloned() else {
+                break;
+            };
 
             let dropped_target = dropped_edge
                 .lock().target();
             let Some(dropped_target) = dropped_target else {
-                continue;
+                break;
             };
             let dropped_edge_list_index = dropped_target
                 .lock()

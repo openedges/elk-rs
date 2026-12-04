@@ -1554,15 +1554,10 @@ fn is_flexible_node(graph: &LGraph, node: &LNodeRef) -> bool {
             node,
             LayeredOptions::SPACING_PORT_PORT,
         );
-        let mut additional_port_spacing: ElkMargin =
-            Spacings::get_individual_or_default_with_graph(
-                graph,
-                node,
-                LayeredOptions::SPACING_PORTS_SURROUNDING,
-            );
-        if additional_port_spacing == ElkMargin::new() {
-            additional_port_spacing = ElkMargin::with_any(port_spacing);
-        }
+        let additional_port_spacing: ElkMargin = node
+            .lock()
+            .get_property(LayeredOptions::SPACING_PORTS_SURROUNDING)
+            .unwrap_or_else(|| ElkMargin::with_any(port_spacing));
 
         let (west_count, east_count) = {
             let mut node_guard = node.lock();
@@ -1574,14 +1569,14 @@ fn is_flexible_node(graph: &LGraph, node: &LNodeRef) -> bool {
         let size_y = { node.lock().shape().size_ref().y };
         let required_west_height = additional_port_spacing.top
             + additional_port_spacing.bottom
-            + (west_count.saturating_sub(1) as f64) * port_spacing;
+            + (west_count as isize - 1) as f64 * port_spacing;
         if required_west_height > size_y {
             return false;
         }
 
         let required_east_height = additional_port_spacing.top
             + additional_port_spacing.bottom
-            + (east_count.saturating_sub(1) as f64) * port_spacing;
+            + (east_count as isize - 1) as f64 * port_spacing;
         if required_east_height > size_y {
             return false;
         }
@@ -1736,4 +1731,88 @@ fn check_in_layer_edge_ports(source: &Option<LPortRef>, target: &Option<LPortRef
 
 fn port_key(port: &LPortRef) -> usize {
     Arc::as_ptr(port) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::org::eclipse::elk::alg::layered::graph::{LGraph, LGraphRef, LNode, LPort};
+    use crate::org::eclipse::elk::alg::layered::plain_java_initialization::initialize_plain_java_layout;
+
+    fn make_node_with_ports(graph: &LGraphRef, height: f64, sides: &[PortSide]) -> LNodeRef {
+        let node = LNode::new(graph);
+        {
+            let mut ng = node.lock();
+            ng.shape().size().x = 30.0;
+            ng.shape().size().y = height;
+            ng.set_property(
+                LayeredOptions::NODE_PLACEMENT_NETWORK_SIMPLEX_NODE_FLEXIBILITY,
+                Some(NodeFlexibility::PortPosition),
+            );
+        }
+        for &side in sides {
+            let p = LPort::new();
+            p.lock().set_side(side);
+            LPort::set_node(&p, Some(node.clone()));
+        }
+        node
+    }
+
+    #[test]
+    fn is_flexible_node_reads_node_surrounding_and_signed_zero_port_span() {
+        initialize_plain_java_layout();
+        let graph = LGraph::new();
+        {
+            let mut g = graph.lock();
+            g.set_property(LayeredOptions::SPACING_PORT_PORT, Some(10.0));
+            // Graph-level surrounding margin must NOT be inherited by is_flexible_node.
+            g.set_property(
+                LayeredOptions::SPACING_PORTS_SURROUNDING,
+                Some(ElkMargin::with_any(50.0)),
+            );
+        }
+
+        // Default node margin is 0 (not replaced by portSpacing=10, nor inherited 50):
+        // 3 West ports require 0 + 0 + (3 - 1) * 10 = 20 <= 30 -> flexible.
+        let n_default = make_node_with_ports(
+            &graph,
+            30.0,
+            &[PortSide::West, PortSide::West, PortSide::West],
+        );
+        assert!(
+            is_flexible_node(&graph.lock(), &n_default),
+            "default 0 node surrounding margin must make 3-port height-30 node flexible"
+        );
+
+        // Node-level SPACING_PORTS_SURROUNDING IS honored and rejects when required height > size_y:
+        // 6 + 6 + (3 - 1) * 10 = 32 > 30 -> inflexible.
+        n_default.lock().set_property(
+            LayeredOptions::SPACING_PORTS_SURROUNDING,
+            Some(ElkMargin::with_values(6.0, 0.0, 6.0, 0.0)),
+        );
+        assert!(
+            !is_flexible_node(&graph.lock(), &n_default),
+            "node-level surrounding margin exceeding height must make node inflexible"
+        );
+
+        // Signed 0-port side span: 2 North ports (0 West, 0 East), node surrounding top+bottom = 30,
+        // portSpacing = 10, height = 25.
+        // Java: 15 + 15 + (0 - 1) * 10 = 20 <= 25 -> flexible.
+        let n_zero_ew = make_node_with_ports(&graph, 25.0, &[PortSide::North, PortSide::North]);
+        n_zero_ew.lock().set_property(
+            LayeredOptions::SPACING_PORTS_SURROUNDING,
+            Some(ElkMargin::with_values(15.0, 0.0, 15.0, 0.0)),
+        );
+        assert!(
+            is_flexible_node(&graph.lock(), &n_zero_ew),
+            "0-port side must use (0 - 1) * port_spacing span like ELK Java"
+        );
+
+        // Height 19 < 20 -> inflexible even with signed (0 - 1) * port_spacing.
+        n_zero_ew.lock().shape().size().y = 19.0;
+        assert!(
+            !is_flexible_node(&graph.lock(), &n_zero_ew),
+            "0-port side with required height 20 > height 19 must be inflexible"
+        );
+    }
 }

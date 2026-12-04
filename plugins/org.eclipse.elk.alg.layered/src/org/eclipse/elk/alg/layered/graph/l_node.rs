@@ -95,6 +95,7 @@ pub struct LNode {
     padding: LPadding,
     port_side_indices: Option<[Option<Pair<usize, usize>>; 5]>,
     port_sides_cached: bool,
+    cached_port_len: usize,
 }
 
 impl LNode {
@@ -113,6 +114,7 @@ impl LNode {
                 padding: LPadding::new(),
                 port_side_indices: None,
                 port_sides_cached: false,
+                cached_port_len: 0,
             })
         })
     }
@@ -230,24 +232,23 @@ impl LNode {
     }
 
     pub fn port_side_view(&mut self, side: PortSide) -> Vec<LPortRef> {
-        if self.port_sides_cached && self.port_side_indices.is_none() {
-            self.find_port_indices();
-        }
-        if self.port_sides_cached {
+        if self.port_sides_cached && self.ports.len() == self.cached_port_len {
             if let Some(indices) = self
                 .port_side_indices
                 .as_ref()
                 .and_then(|arr| arr[side as usize].as_ref())
             {
-                let slice = &self.ports[indices.first..indices.second];
-                let matches = slice.iter().all(|port| port.lock().side() == side);
-                if matches {
-                    return slice.to_vec();
+                if indices.second <= self.ports.len() {
+                    let slice = &self.ports[indices.first..indices.second];
+                    let matches = slice.iter().all(|port| port.lock().side() == side);
+                    if matches {
+                        return slice.to_vec();
+                    }
                 }
             }
         }
 
-        // Cache can be stale if port sides changed after caching.
+        // Uncached or stale/non-contiguous cache: fall back to direct side filtering.
         self.ports
             .iter()
             .filter(|port| port.lock().side() == side)
@@ -377,8 +378,13 @@ impl LNode {
         self.find_port_indices();
     }
 
+    pub(crate) fn invalidate_port_side_cache(&mut self) {
+        self.port_side_indices = None;
+    }
+
     fn find_port_indices(&mut self) {
         let mut indices: [Option<Pair<usize, usize>>; 5] = [const { None }; 5];
+        self.cached_port_len = self.ports.len();
         if self.ports.is_empty() {
             self.port_side_indices = Some(indices);
             return;
@@ -387,10 +393,14 @@ impl LNode {
         let mut first_index = 0usize;
         let mut current_side = PortSide::North;
         let mut current_index = 0usize;
+        let mut contiguous = true;
         for port in &self.ports {
             let side = port.lock().side();
             if side != current_side {
                 if first_index != current_index {
+                    if indices[current_side as usize].is_some() {
+                        contiguous = false;
+                    }
                     indices[current_side as usize] = Some(Pair::of(first_index, current_index));
                 }
                 current_side = side;
@@ -398,8 +408,11 @@ impl LNode {
             }
             current_index += 1;
         }
+        if indices[current_side as usize].is_some() {
+            contiguous = false;
+        }
         indices[current_side as usize] = Some(Pair::of(first_index, current_index));
-        self.port_side_indices = Some(indices);
+        self.port_side_indices = if contiguous { Some(indices) } else { None };
     }
 
     pub fn get_property<T: Clone + Send + Sync + 'static>(
@@ -520,5 +533,67 @@ impl fmt::Display for LNode {
         }
         f.write_str("_")?;
         f.write_str(&self.designation())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::org::eclipse::elk::alg::layered::graph::{LGraph, LPort};
+
+    #[test]
+    fn port_side_view_handles_same_side_append_and_removal_after_caching() {
+        let graph = LGraph::new();
+        let node = LNode::new(&graph);
+
+        let w0 = LPort::new();
+        w0.lock().set_side(PortSide::West);
+        LPort::set_node(&w0, Some(node.clone()));
+
+        node.lock().cache_port_sides();
+        assert_eq!(node.lock().port_side_view(PortSide::West).len(), 1);
+
+        // Appending more ports on the same cached side must not silently truncate to the stale range.
+        let w1 = LPort::new();
+        w1.lock().set_side(PortSide::West);
+        LPort::set_node(&w1, Some(node.clone()));
+        let w2 = LPort::new();
+        w2.lock().set_side(PortSide::West);
+        LPort::set_node(&w2, Some(node.clone()));
+
+        assert_eq!(node.lock().port_side_view(PortSide::West).len(), 3);
+
+        // Removing all ports after caching must not panic on stale cached slice bounds.
+        LPort::set_node(&w0, None);
+        LPort::set_node(&w1, None);
+        LPort::set_node(&w2, None);
+        assert!(node.lock().port_side_view(PortSide::West).is_empty());
+
+        // Caching non-contiguous port sides must not silently drop earlier runs.
+        let e0 = LPort::new();
+        e0.lock().set_side(PortSide::East);
+        LPort::set_node(&w0, Some(node.clone()));
+        LPort::set_node(&e0, Some(node.clone()));
+        LPort::set_node(&w1, Some(node.clone()));
+        node.lock().cache_port_sides();
+        assert_eq!(node.lock().port_side_view(PortSide::West).len(), 2);
+        assert_eq!(node.lock().port_side_view(PortSide::East).len(), 1);
+
+        // Same-length port replacement (remove North, append West) must not silently drop ports.
+        LPort::set_node(&w0, None);
+        LPort::set_node(&e0, None);
+        LPort::set_node(&w1, None);
+        let n0 = LPort::new();
+        n0.lock().set_side(PortSide::North);
+        LPort::set_node(&n0, Some(node.clone()));
+        LPort::set_node(&w0, Some(node.clone()));
+        node.lock().cache_port_sides();
+        assert_eq!(node.lock().port_side_view(PortSide::West).len(), 1);
+
+        LPort::set_node(&n0, None);
+        LPort::set_node(&w1, Some(node.clone()));
+        assert_eq!(node.lock().ports().len(), 2);
+        assert_eq!(node.lock().port_side_view(PortSide::West).len(), 2);
+        assert!(node.lock().port_side_view(PortSide::North).is_empty());
     }
 }
