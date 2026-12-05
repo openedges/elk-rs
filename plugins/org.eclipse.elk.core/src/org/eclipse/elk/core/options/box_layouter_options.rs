@@ -2,10 +2,7 @@ use std::sync::LazyLock;
 
 use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::Property;
 
-use crate::org::eclipse::elk::core::data::{
-    ILayoutMetaDataProvider, LayoutMetaDataRegistry, LayoutOptionData, LayoutOptionTarget,
-    LayoutOptionType,
-};
+use crate::org::eclipse::elk::core::data::{ILayoutMetaDataProvider, LayoutMetaDataRegistry};
 use crate::org::eclipse::elk::core::math::{ElkPadding, KVector};
 use crate::org::eclipse::elk::core::options::{
     CoreOptions, PackingMode, SizeConstraint, SizeOptions,
@@ -44,51 +41,10 @@ impl BoxLayouterOptions {
 
 impl ILayoutMetaDataProvider for BoxLayouterOptions {
     fn apply(&self, registry: &mut dyn LayoutMetaDataRegistry) {
-        let targets = [LayoutOptionTarget::Parents];
-        let option_data = LayoutOptionData::builder()
-            .id(Self::BOX_PACKING_MODE.id())
-            .option_type(LayoutOptionType::Enum)
-            .targets(targets.iter().copied().collect())
-            .default_value(Some(std::sync::Arc::new(PackingMode::Simple)))
-            .choices(vec![
-                "SIMPLE".to_string(),
-                "GROUP_DEC".to_string(),
-                "GROUP_MIXED".to_string(),
-                "GROUP_INC".to_string(),
-            ])
-            .value_type_id(std::any::TypeId::of::<PackingMode>())
-            .parser(std::sync::Arc::new(|value| {
-                let trimmed = value.trim();
-                if trimmed.is_empty() {
-                    return None;
-                }
-                let normalized = trimmed
-                    .chars()
-                    .filter(|c| *c != '_')
-                    .collect::<String>()
-                    .to_ascii_uppercase();
-                let parsed = match normalized.as_str() {
-                    "SIMPLE" => PackingMode::Simple,
-                    "GROUPDEC" => PackingMode::GroupDec,
-                    "GROUPMIXED" => PackingMode::GroupMixed,
-                    "GROUPINC" => PackingMode::GroupInc,
-                    _ => {
-                        if let Ok(index) = trimmed.parse::<usize>() {
-                            match index {
-                                0 => PackingMode::Simple,
-                                1 => PackingMode::GroupDec,
-                                2 => PackingMode::GroupMixed,
-                                3 => PackingMode::GroupInc,
-                                _ => return None,
-                            }
-                        } else {
-                            return None;
-                        }
-                    }
-                };
-                Some(std::sync::Arc::new(parsed) as std::sync::Arc<dyn std::any::Any + Send + Sync>)
-            }))
-            .create();
-        registry.register_option(option_data);
+        // CoreOptions registers `org.eclipse.elk.box.packingMode` with its full metadata
+        // (group "box", name, description, targets, parser). Match Java's
+        // `BoxLayouterOptions.apply` by only registering option support here without
+        // overwriting the option definition.
+        registry.add_option_support(Self::ALGORITHM_ID, Self::BOX_PACKING_MODE.id(), None);
     }
 }

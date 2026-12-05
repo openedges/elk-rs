@@ -184,41 +184,6 @@ impl StreamOptionSetter {
             let key_str = key.as_ref();
             let val_str = val.as_option_str(&mut self.scratch);
 
-            if is_root
-                && (key_str == "org.eclipse.elk.hierarchyHandling"
-                    || key_str == "hierarchyHandling")
-            {
-                self.include_children_hint =
-                    matches!(val, OptVal::Str(_)) && val_str.eq_ignore_ascii_case("INCLUDE_CHILDREN");
-            }
-            if is_node {
-                if (key_str == CoreOptions::INSIDE_SELF_LOOPS_ACTIVATE.id()
-                    || key_str == "insideSelfLoops.activate")
-                    && val_str.trim().eq_ignore_ascii_case("true")
-                {
-                    self.needs_fallback = true;
-                    return;
-                }
-                if (key_str == CoreOptions::NODE_SIZE_CONSTRAINTS.id()
-                    || key_str == "nodeSize.constraints")
-                    && matches!(val, OptVal::Str(_))
-                {
-                    let upper = val_str.to_ascii_uppercase();
-                    if upper.contains("PORTS") && upper.contains("PORT_LABELS") {
-                        self.needs_fallback = true;
-                        return;
-                    }
-                }
-            }
-            if is_edge
-                && (key_str == CoreOptions::INSIDE_SELF_LOOPS_YO.id()
-                    || key_str == "insideSelfLoops.yo")
-                && val_str.trim().eq_ignore_ascii_case("true")
-            {
-                self.needs_fallback = true;
-                return;
-            }
-
             if key_str == CoreOptions::DIRECTION.id() {
                 if let Some(direction) = parse_direction_option(val_str) {
                     properties.set_property(CoreOptions::DIRECTION, Some(direction));
@@ -241,6 +206,34 @@ impl StreamOptionSetter {
                 let canonical_id = option_data.id();
                 if canonical_id == CoreOptions::JSON_SHAPE_COORDS.id()
                     || canonical_id == CoreOptions::JSON_EDGE_COORDS.id()
+                {
+                    self.needs_fallback = true;
+                    return;
+                }
+                if is_root && canonical_id == CoreOptions::HIERARCHY_HANDLING.id() {
+                    self.include_children_hint = matches!(val, OptVal::Str(_))
+                        && val_str.trim().eq_ignore_ascii_case("INCLUDE_CHILDREN");
+                }
+                if is_node {
+                    if canonical_id == CoreOptions::INSIDE_SELF_LOOPS_ACTIVATE.id()
+                        && val_str.trim().eq_ignore_ascii_case("true")
+                    {
+                        self.needs_fallback = true;
+                        return;
+                    }
+                    if canonical_id == CoreOptions::NODE_SIZE_CONSTRAINTS.id()
+                        && matches!(val, OptVal::Str(_))
+                    {
+                        let upper = val_str.to_ascii_uppercase();
+                        if upper.contains("PORTS") && upper.contains("PORT_LABELS") {
+                            self.needs_fallback = true;
+                            return;
+                        }
+                    }
+                }
+                if is_edge
+                    && canonical_id == CoreOptions::INSIDE_SELF_LOOPS_YO.id()
+                    && val_str.trim().eq_ignore_ascii_case("true")
                 {
                     self.needs_fallback = true;
                     return;
@@ -2247,6 +2240,84 @@ mod tests {
             assert!(
                 stream_layout(input).is_none(),
                 "fallback case {idx} unexpectedly took streaming path"
+            );
+        }
+    }
+
+    #[test]
+    fn streaming_elk_alias_fallback_guards_trigger_pre_layout() {
+        ensure_initialized();
+
+        // 1. Direct StreamOptionSetter pre-layout check on elk.* aliases
+        let cases = [
+            (
+                OptionScope::ChildNode,
+                "elk.insideSelfLoops.activate",
+                OptVal::Str(Cow::Borrowed("true")),
+            ),
+            (
+                OptionScope::ChildNode,
+                "elk.insideSelfLoops.activate",
+                OptVal::Bool(true),
+            ),
+            (
+                OptionScope::Edge,
+                "elk.insideSelfLoops.yo",
+                OptVal::Str(Cow::Borrowed("true")),
+            ),
+            (
+                OptionScope::Edge,
+                "elk.insideSelfLoops.yo",
+                OptVal::Bool(true),
+            ),
+            (
+                OptionScope::ChildNode,
+                "elk.nodeSize.constraints",
+                OptVal::Str(Cow::Borrowed("PORTS PORT_LABELS")),
+            ),
+            (
+                OptionScope::RootNode,
+                "elk.json.shapeCoords",
+                OptVal::Str(Cow::Borrowed("ROOT")),
+            ),
+            (
+                OptionScope::RootNode,
+                "elk.json.edgeCoords",
+                OptVal::Str(Cow::Borrowed("ROOT")),
+            ),
+        ];
+        for (scope, key, val) in cases {
+            let mut setter = StreamOptionSetter::new();
+            let mut props = MapPropertyHolder::new();
+            let mut entries = [(Cow::Borrowed(key), val)];
+            setter.apply_slice(&mut entries, scope, &mut props);
+            assert!(
+                setter.needs_fallback,
+                "expected pre-layout fallback for {key}"
+            );
+        }
+
+        // 2. elk.hierarchyHandling sets include_children_hint on RootNode
+        let mut setter = StreamOptionSetter::new();
+        let mut props = MapPropertyHolder::new();
+        let mut entries = [(
+            Cow::Borrowed("elk.hierarchyHandling"),
+            OptVal::Str(Cow::Borrowed("INCLUDE_CHILDREN")),
+        )];
+        setter.apply_slice(&mut entries, OptionScope::RootNode, &mut props);
+        assert!(!setter.needs_fallback);
+        assert!(setter.include_children_hint);
+
+        // 3. End-to-end streaming API rejects elk.* fallback cases
+        let end_to_end_fallbacks = [
+            r#"{"id":"g","layoutOptions":{"algorithm":"layered"},"children":[{"id":"a","width":140,"height":32}],"edges":[{"id":"e","sources":["a"],"targets":["a"],"layoutOptions":{"elk.insideSelfLoops.yo":"true"}}]}"#,
+            r#"{"id":"g","children":[{"id":"a","width":40,"height":40,"layoutOptions":{"elk.insideSelfLoops.activate":true}}]}"#,
+            r#"{"id":"g","children":[{"id":"a","width":40,"height":40,"layoutOptions":{"elk.nodeSize.constraints":"PORTS PORT_LABELS"}}]}"#,
+        ];
+        for (idx, input) in end_to_end_fallbacks.iter().enumerate() {
+            assert!(
+                stream_layout(input).is_none(),
+                "elk.* fallback case {idx} unexpectedly took streaming path"
             );
         }
     }

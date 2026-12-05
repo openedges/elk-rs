@@ -4,7 +4,9 @@ use org_eclipse_elk_alg_layered::org::eclipse::elk::alg::layered::options::Layer
 use org_eclipse_elk_core::org::eclipse::elk::core::math::{
     ElkPadding, ElkRectangle, KVector, KVectorChain,
 };
-use org_eclipse_elk_core::org::eclipse::elk::core::options::{CoreOptions, Direction};
+use org_eclipse_elk_core::org::eclipse::elk::core::options::{
+    BoxLayouterOptions, CoreOptions, Direction, PackingMode,
+};
 use org_eclipse_elk_core::org::eclipse::elk::core::util::IndividualSpacings;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::Property;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ElkGraphUtil;
@@ -334,5 +336,63 @@ fn export_short_option_keys_and_java_double_formatting() {
             .get("org.eclipse.elk.nodeSize.minimum")
             .and_then(Value::as_str),
         Some("(10.0,20.0)")
+    );
+}
+
+#[test]
+fn export_box_packing_mode_enum() {
+    ensure_initialized();
+
+    let graph = ElkGraphUtil::create_graph();
+    set_node_property(
+        &graph,
+        BoxLayouterOptions::BOX_PACKING_MODE,
+        PackingMode::GroupMixed,
+    );
+    let n_simple = ElkGraphUtil::create_node(Some(graph.clone()));
+    set_node_property(
+        &n_simple,
+        BoxLayouterOptions::BOX_PACKING_MODE,
+        PackingMode::Simple,
+    );
+    let n_dec = ElkGraphUtil::create_node(Some(graph.clone()));
+    set_node_property(
+        &n_dec,
+        BoxLayouterOptions::BOX_PACKING_MODE,
+        PackingMode::GroupDec,
+    );
+    let n_inc = ElkGraphUtil::create_node(Some(graph.clone()));
+    set_node_property(
+        &n_inc,
+        BoxLayouterOptions::BOX_PACKING_MODE,
+        PackingMode::GroupInc,
+    );
+
+    let short_json = ElkGraphJson::for_elk(graph.clone()).to_json();
+    let short_val: Value = serde_json::from_str(&short_json).unwrap();
+    assert_eq!(
+        short_val["layoutOptions"]["box.packingMode"].as_str(),
+        Some("GROUP_MIXED")
+    );
+    assert_eq!(
+        short_val["children"][0]["layoutOptions"]["box.packingMode"].as_str(),
+        Some("SIMPLE")
+    );
+    assert_eq!(
+        short_val["children"][1]["layoutOptions"]["box.packingMode"].as_str(),
+        Some("GROUP_DEC")
+    );
+    assert_eq!(
+        short_val["children"][2]["layoutOptions"]["box.packingMode"].as_str(),
+        Some("GROUP_INC")
+    );
+
+    let full_json = ElkGraphJson::for_elk(graph)
+        .short_layout_option_keys(false)
+        .to_json();
+    let full_val: Value = serde_json::from_str(&full_json).unwrap();
+    assert_eq!(
+        full_val["layoutOptions"]["org.eclipse.elk.box.packingMode"].as_str(),
+        Some("GROUP_MIXED")
     );
 }

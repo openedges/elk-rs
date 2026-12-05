@@ -179,12 +179,12 @@ Full 9-phase methodology, alternating A/B tables, and verification records are p
 Each release is validated against pinned upstream references (`external/elk` `v0.12.2`, `external/elkjs` `0.12.2`, `external/elk-models`):
 
 - **Model Parity**: `1,989 / 1,989` comparable models match Java ELK `v0.12.2` (`0` drift, `0` errors).
-- **Strict Phase-Step Trace**: `196,407` intermediate layered processor states match across all `1,998` corpus inputs (`1,997` layouts + `1` matching `UnsupportedGraphException`).
+- **Strict Phase-Step Trace**: `196,407` intermediate layered processor states match across all `1,998` corpus inputs (`1,997` `byte_certified` layouts + `1` matching `UnsupportedGraphException`).
 - **3-Way JS Parity**: `550 / 550` Java matches on NAPI, browser ESM WASM, and Node.js CJS WASM (`547 PASS` + `3 ELKJS_DRIFT`, `0` failures).
-- **Workspace & JS Tests**: `1,224` Rust tests + `70` Vitest tests (`0` failures), plus recursive 60 ms runtime budget `8 / 8` (max `0.71 ms`).
+- **Workspace & JS Tests**: `1,255` Rust tests (`0` failures, `2` ignored) + `74` Vitest tests (`70` verified on `0.12.4` + `4` new `0.12.5` regression tests in `testElk0125.test.js`), plus recursive 60 ms runtime budget `8 / 8`.
 - **Memory & Lifetime Regression**: `1,998 / 1,998` full-corpus release `memory_allocations` pass with `0` retained bytes and `0` retained allocations (including exception unwind paths), plus `0` bytes steady-state WASM heap growth across 60 consecutive layouts.
 
-See [`tests/optimization_0_13_0.md`](tests/optimization_0_13_0.md), [`tests/upgrade_0_12_2.md`](tests/upgrade_0_12_2.md), and [`CHANGELOG.md`](CHANGELOG.md) for the complete `0.12.4` verification report and release notes.
+See [`CHANGELOG.md`](CHANGELOG.md) for the `0.12.5` release notes, [`tests/optimization_0_13_0.md`](tests/optimization_0_13_0.md) for the `0.12.4` 9-phase optimization report, and [`tests/upgrade_0_12_2.md`](tests/upgrade_0_12_2.md) for the ELK `0.12.2` port validation report.
 
 ## Building from Source
 

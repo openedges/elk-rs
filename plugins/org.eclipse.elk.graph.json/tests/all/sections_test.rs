@@ -7,6 +7,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::util::{BasicProgressMonitor, 
 use org_eclipse_elk_core::org::eclipse::elk::core::{
     IGraphLayoutEngine, RecursiveGraphLayoutEngine,
 };
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ElkGraphUtil;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::{ElkConnectableShapeRef, ElkEdgeSection};
 use org_eclipse_elk_graph_json::org::eclipse::elk::graph::json::layout_api::{
     ensure_initialized, layout_json,
@@ -297,4 +298,71 @@ fn section_links_maintain_opposites_without_duplicates_and_allow_self_link() {
         }]
     }"#;
     assert!(ElkGraphJson::for_graph(bad_graph).to_elk().is_err());
+}
+
+#[test]
+fn export_preserves_forward_section_links_and_section_numbering() {
+    ensure_initialized();
+
+    // 1. Named forward link [s -> t] exported via ElkGraphJson::for_elk
+    let graph = r#"{
+        "id": "g",
+        "children": [{ "id": "a", "width": 10, "height": 10 }],
+        "edges": [{
+            "id": "e",
+            "sources": ["a"],
+            "targets": ["a"],
+            "sections": [
+                {
+                    "id": "s",
+                    "startPoint": { "x": 1, "y": 2 },
+                    "endPoint": { "x": 3, "y": 4 },
+                    "outgoingSections": ["t"]
+                },
+                {
+                    "id": "t",
+                    "startPoint": { "x": 3, "y": 4 },
+                    "endPoint": { "x": 5, "y": 6 }
+                }
+            ]
+        }]
+    }"#;
+    let imported = ElkGraphJson::for_graph(graph).to_elk().unwrap();
+    let exported: Value =
+        serde_json::from_str(&ElkGraphJson::for_elk(imported).to_json()).unwrap();
+    let secs = exported["edges"][0]["sections"]
+        .as_array()
+        .expect("exported named sections");
+    assert_eq!(secs.len(), 2);
+    assert_eq!(secs[0]["id"], "s");
+    assert_eq!(secs[0]["outgoingSections"], serde_json::json!(["t"]));
+    assert!(secs[0].get("incomingSections").is_none());
+    assert_eq!(secs[1]["id"], "t");
+    assert_eq!(secs[1]["incomingSections"], serde_json::json!(["s"]));
+    assert!(secs[1].get("outgoingSections").is_none());
+
+    // 2. Unnamed sections preserve s0, s1 numbering order with forward links
+    let root = ElkGraphUtil::create_graph();
+    let n1 = ElkGraphUtil::create_node(Some(root.clone()));
+    let n2 = ElkGraphUtil::create_node(Some(root.clone()));
+    let edge = ElkGraphUtil::create_simple_edge(
+        ElkConnectableShapeRef::Node(n1),
+        ElkConnectableShapeRef::Node(n2),
+    );
+    let s0 = ElkEdgeSection::new();
+    ElkEdgeSection::set_parent(&s0, Some(edge.clone()));
+    let s1 = ElkEdgeSection::new();
+    ElkEdgeSection::set_parent(&s1, Some(edge.clone()));
+    ElkEdgeSection::add_outgoing_section(&s0, &s1);
+
+    let anon_exported: Value =
+        serde_json::from_str(&ElkGraphJson::for_elk(root).to_json()).unwrap();
+    let anon_secs = anon_exported["edges"][0]["sections"]
+        .as_array()
+        .expect("exported anonymous sections");
+    assert_eq!(anon_secs.len(), 2);
+    assert_eq!(anon_secs[0]["id"], "s0");
+    assert_eq!(anon_secs[0]["outgoingSections"], serde_json::json!(["s1"]));
+    assert_eq!(anon_secs[1]["id"], "s1");
+    assert_eq!(anon_secs[1]["incomingSections"], serde_json::json!(["s0"]));
 }

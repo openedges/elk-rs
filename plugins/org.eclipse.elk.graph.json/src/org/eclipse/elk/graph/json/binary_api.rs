@@ -245,6 +245,7 @@ struct CachedBinaryOption<'a> {
 enum OptionScope {
     RootNode,
     ChildNode,
+    Edge,
     Other,
 }
 
@@ -282,37 +283,12 @@ impl<'a> BinaryOptionSetter<'a> {
         if end > hdr.option_count {
             return Err("Binary option range out of bounds.".to_string());
         }
-        let is_root_node = scope == OptionScope::RootNode;
-        let is_node = scope != OptionScope::Other;
-
         for idx in start..end {
             let rec_off = hdr.options_off + idx * OPTION_RECORD_BYTES;
             let key = hdr.get_str(read_u32(input, rec_off), read_u32(input, rec_off + 4))?;
             let val = hdr.get_str(read_u32(input, rec_off + 8), read_u32(input, rec_off + 12))?;
 
-            if is_root_node
-                && (key == "org.eclipse.elk.hierarchyHandling" || key == "hierarchyHandling")
-            {
-                self.include_children_hint = val.eq_ignore_ascii_case("INCLUDE_CHILDREN");
-            }
-            if is_node {
-                if (key == CoreOptions::INSIDE_SELF_LOOPS_ACTIVATE.id()
-                    || key == "insideSelfLoops.activate")
-                    && val.trim().eq_ignore_ascii_case("true")
-                {
-                    self.needs_fallback = true;
-                    return Ok(());
-                }
-                if key == CoreOptions::NODE_SIZE_CONSTRAINTS.id() || key == "nodeSize.constraints" {
-                    let upper = val.to_ascii_uppercase();
-                    if upper.contains("PORTS") && upper.contains("PORT_LABELS") {
-                        self.needs_fallback = true;
-                        return Ok(());
-                    }
-                }
-            }
-
-            self.set_option(properties, key, val);
+            self.set_option(properties, scope, key, val);
             if self.needs_fallback {
                 return Ok(());
             }
@@ -320,7 +296,13 @@ impl<'a> BinaryOptionSetter<'a> {
         Ok(())
     }
 
-    fn set_option(&mut self, properties: &mut MapPropertyHolder, id: &'a str, value: &'a str) {
+    fn set_option(
+        &mut self,
+        properties: &mut MapPropertyHolder,
+        scope: OptionScope,
+        id: &'a str,
+        value: &'a str,
+    ) {
         if id == CoreOptions::DIRECTION.id() {
             if let Some(direction) = parse_direction_option(value) {
                 properties.set_property(CoreOptions::DIRECTION, Some(direction));
@@ -337,6 +319,33 @@ impl<'a> BinaryOptionSetter<'a> {
             let canonical_id = option_data.id();
             if canonical_id == CoreOptions::JSON_SHAPE_COORDS.id()
                 || canonical_id == CoreOptions::JSON_EDGE_COORDS.id()
+            {
+                self.needs_fallback = true;
+                return;
+            }
+            if scope == OptionScope::RootNode
+                && canonical_id == CoreOptions::HIERARCHY_HANDLING.id()
+            {
+                self.include_children_hint = value.trim().eq_ignore_ascii_case("INCLUDE_CHILDREN");
+            }
+            if matches!(scope, OptionScope::RootNode | OptionScope::ChildNode) {
+                if canonical_id == CoreOptions::INSIDE_SELF_LOOPS_ACTIVATE.id()
+                    && value.trim().eq_ignore_ascii_case("true")
+                {
+                    self.needs_fallback = true;
+                    return;
+                }
+                if canonical_id == CoreOptions::NODE_SIZE_CONSTRAINTS.id() {
+                    let upper = value.to_ascii_uppercase();
+                    if upper.contains("PORTS") && upper.contains("PORT_LABELS") {
+                        self.needs_fallback = true;
+                        return;
+                    }
+                }
+            }
+            if scope == OptionScope::Edge
+                && canonical_id == CoreOptions::INSIDE_SELF_LOOPS_YO.id()
+                && value.trim().eq_ignore_ascii_case("true")
             {
                 self.needs_fallback = true;
                 return;
@@ -588,7 +597,7 @@ fn import_binary_graph<'a>(
                 hdr,
                 opt_start,
                 opt_count,
-                OptionScope::Other,
+                OptionScope::Edge,
                 edge_mut.element().properties_mut(),
             )?;
             if setter.needs_fallback {
@@ -1470,5 +1479,301 @@ mod tests {
     fn binary_rejects_truncated_and_invalid_payloads() {
         assert!(layout_binary(&[]).is_err());
         assert!(layout_binary(&[0u8; 40]).is_err());
+    }
+
+    #[test]
+    fn binary_elk_alias_fallback_guards_trigger_pre_layout() {
+        ensure_initialized();
+
+        let fallback_graphs = [
+            // #1: elk.insideSelfLoops.yo standalone on edge
+            json!({
+                "id": "g",
+                "layoutOptions": { "algorithm": "layered" },
+                "children": [{ "id": "a", "width": 140, "height": 32 }],
+                "edges": [{
+                    "id": "e",
+                    "sources": ["a"],
+                    "targets": ["a"],
+                    "layoutOptions": { "elk.insideSelfLoops.yo": "true" }
+                }]
+            }),
+            // bare insideSelfLoops.yo on edge
+            json!({
+                "id": "g",
+                "layoutOptions": { "algorithm": "layered" },
+                "children": [{ "id": "a", "width": 140, "height": 32 }],
+                "edges": [{
+                    "id": "e",
+                    "sources": ["a"],
+                    "targets": ["a"],
+                    "layoutOptions": { "insideSelfLoops.yo": true }
+                }]
+            }),
+            // elk.insideSelfLoops.activate on node (without yo)
+            json!({
+                "id": "g",
+                "children": [{
+                    "id": "a",
+                    "width": 40,
+                    "height": 40,
+                    "layoutOptions": { "elk.insideSelfLoops.activate": "true" }
+                }]
+            }),
+            // elk.nodeSize.constraints with PORTS + PORT_LABELS
+            json!({
+                "id": "g",
+                "children": [{
+                    "id": "a",
+                    "width": 40,
+                    "height": 40,
+                    "layoutOptions": { "elk.nodeSize.constraints": "PORTS PORT_LABELS" }
+                }]
+            }),
+            // elk.json.shapeCoords / edgeCoords
+            json!({
+                "id": "g",
+                "layoutOptions": { "elk.json.shapeCoords": "ROOT" },
+                "children": [{ "id": "a", "width": 20, "height": 20 }]
+            }),
+            json!({
+                "id": "g",
+                "layoutOptions": { "elk.json.edgeCoords": "ROOT" },
+                "children": [{ "id": "a", "width": 20, "height": 20 }]
+            }),
+        ];
+
+        for (idx, g) in fallback_graphs.iter().enumerate() {
+            let (bin_in, _) = TestEncoder::encode(g);
+            let hdr = ParsedHeader::parse(&bin_in).unwrap();
+            let imported = import_binary_graph(&bin_in, &hdr).unwrap();
+            assert!(
+                imported.needs_fallback,
+                "fallback case {idx} should trigger pre-layout needs_fallback"
+            );
+            let bin_out = layout_binary(&bin_in).unwrap();
+            assert_eq!(bin_out.len(), 4, "fallback case {idx} output len");
+            assert_eq!(
+                read_u32(&bin_out, 0),
+                STATUS_FALLBACK_JSON,
+                "fallback case {idx} status"
+            );
+        }
+
+        // elk.hierarchyHandling sets include_children_hint pre-layout
+        let hierarchy_graph = json!({
+            "id": "g",
+            "layoutOptions": { "elk.hierarchyHandling": "INCLUDE_CHILDREN" },
+            "children": [{ "id": "a", "width": 20, "height": 20 }]
+        });
+        let (bin_in, _) = TestEncoder::encode(&hierarchy_graph);
+        let hdr = ParsedHeader::parse(&bin_in).unwrap();
+        let imported = import_binary_graph(&bin_in, &hdr).unwrap();
+        assert!(!imported.needs_fallback);
+        assert!(imported.include_children_hint);
+    }
+
+    #[test]
+    fn binary_layout_covers_0125_regressions() {
+        // #2a: LongEdgeJoiner under ALTERNATING unzipping
+        // #2b: NetworkSimplexPlacer PORT_POSITION + spacing.portsSurrounding
+        // #2c: Interactive crossing min with self-loop + NetworkSimplex
+        // #3a: Box GROUP_MIXED equal-area PQ order
+        // #3b: Whitespace-trimmed Double option (" 50")
+        // #3c: Box spacing.nodeNode f32 rounding ("33.3")
+        // #3d: Random f32 option + RAND_FACT rounding
+        // #4: Negative-zero / normal geometry parity via binary protocol
+        let cases = [
+            json!({
+                "id": "g",
+                "layoutOptions": { "layered.layerUnzipping.strategy": "ALTERNATING" },
+                "children": [
+                    { "id": "a" },
+                    {
+                        "id": "b",
+                        "width": 90,
+                        "layoutOptions": { "portConstraints": "FIXED_POS" },
+                        "ports": [{ "id": "p0" }, { "id": "p3", "x": -20 }]
+                    }
+                ],
+                "edges": [
+                    { "id": "e0", "sources": ["p3"], "targets": ["a"] },
+                    { "id": "e1", "sources": ["p3"], "targets": ["a"] }
+                ]
+            }),
+            json!({
+                "id": "g",
+                "layoutOptions": {
+                    "algorithm": "layered",
+                    "layered.nodePlacement.strategy": "NETWORK_SIMPLEX",
+                    "spacing.portsSurrounding": "[top=8,left=8,bottom=8,right=8]"
+                },
+                "children": [{
+                    "id": "a",
+                    "width": 30,
+                    "height": 30,
+                    "layoutOptions": {
+                        "layered.nodePlacement.networkSimplex.nodeFlexibility": "PORT_POSITION"
+                    },
+                    "ports": [
+                        { "id": "p", "width": 20, "height": 20 },
+                        { "id": "q", "width": 20, "height": 30 },
+                        { "id": "r", "width": 20, "height": 20 }
+                    ]
+                }]
+            }),
+            json!({
+                "id": "g",
+                "layoutOptions": {
+                    "algorithm": "layered",
+                    "layered.crossingMinimization.strategy": "INTERACTIVE",
+                    "layered.nodePlacement.strategy": "NETWORK_SIMPLEX",
+                    "layered.nodePlacement.networkSimplex.nodeFlexibility.default": "NODE_SIZE"
+                },
+                "children": [
+                    { "id": "a", "x": 90, "y": 90, "width": 40, "height": 10 },
+                    { "id": "b", "x": 40, "y": 90, "width": 10, "height": 90 }
+                ],
+                "edges": [
+                    { "id": "e0", "sources": ["b"], "targets": ["a"] },
+                    { "id": "e1", "sources": ["a"], "targets": ["a"] }
+                ]
+            }),
+            json!({
+                "id": "g",
+                "layoutOptions": {
+                    "algorithm": "box",
+                    "box.packingMode": "GROUP_MIXED"
+                },
+                "children": [
+                    { "id": "a", "width": 30, "height": 30 },
+                    { "id": "b", "width": 30, "height": 30 },
+                    { "id": "c", "width": 20, "height": 120 },
+                    { "id": "d", "width": 10, "height": 30 }
+                ]
+            }),
+            json!({
+                "id": "g",
+                "layoutOptions": {
+                    "algorithm": "box",
+                    "spacing.nodeNode": " 50"
+                },
+                "children": [
+                    { "id": "a", "width": 10, "height": 10 },
+                    { "id": "b", "width": 10, "height": 10 }
+                ]
+            }),
+            json!({
+                "id": "g",
+                "layoutOptions": {
+                    "algorithm": "box",
+                    "spacing.nodeNode": "33.3"
+                },
+                "children": [
+                    { "id": "a", "width": 20, "height": 10 },
+                    { "id": "b", "width": 15, "height": 10 }
+                ]
+            }),
+            json!({
+                "id": "r6",
+                "layoutOptions": {
+                    "algorithm": "random",
+                    "aspectRatio": "1.3",
+                    "spacing.nodeNode": "33.3",
+                    "randomSeed": "7"
+                },
+                "children": [
+                    { "id": "a", "width": 20, "height": 10 },
+                    { "id": "b", "width": 15, "height": 12 }
+                ],
+                "edges": [
+                    { "id": "e0", "sources": ["a"], "targets": ["b"] }
+                ]
+            }),
+            json!({
+                "id": "g_neg_zero",
+                "layoutOptions": { "algorithm": "layered" },
+                "children": [{ "id": "a", "x": -0.0, "y": -0.0, "width": 20, "height": 20 }]
+            }),
+        ];
+
+        for (idx, g) in cases.iter().enumerate() {
+            let expected: Value =
+                serde_json::from_str(&layout_json(&g.to_string(), "{}").unwrap()).unwrap();
+            let (bin_in, enc) = TestEncoder::encode(g);
+            let bin_out = layout_binary(&bin_in).unwrap();
+            assert_eq!(read_u32(&bin_out, 0), STATUS_OK, "case {idx} status");
+
+            // Root + all direct children geometry must match layout_json identically.
+            assert_eq!(
+                read_f64(&bin_out, 4),
+                expected["x"].as_f64().unwrap(),
+                "case {idx} root x"
+            );
+            assert_eq!(
+                read_f64(&bin_out, 12),
+                expected["y"].as_f64().unwrap(),
+                "case {idx} root y"
+            );
+            assert_eq!(
+                read_f64(&bin_out, 20),
+                expected["width"].as_f64().unwrap(),
+                "case {idx} root width"
+            );
+            assert_eq!(
+                read_f64(&bin_out, 28),
+                expected["height"].as_f64().unwrap(),
+                "case {idx} root height"
+            );
+
+            let children = expected["children"].as_array().unwrap();
+            assert_eq!(enc.nodes.len(), children.len() + 1);
+            for (ci, child) in children.iter().enumerate() {
+                let off = 4 + (ci + 1) * 32;
+                assert_eq!(
+                    read_f64(&bin_out, off),
+                    child["x"].as_f64().unwrap(),
+                    "case {idx} child {ci} x"
+                );
+                assert_eq!(
+                    read_f64(&bin_out, off + 8),
+                    child["y"].as_f64().unwrap(),
+                    "case {idx} child {ci} y"
+                );
+                assert_eq!(
+                    read_f64(&bin_out, off + 16),
+                    child["width"].as_f64().unwrap(),
+                    "case {idx} child {ci} width"
+                );
+                assert_eq!(
+                    read_f64(&bin_out, off + 24),
+                    child["height"].as_f64().unwrap(),
+                    "case {idx} child {ci} height"
+                );
+            }
+
+            // Check ports geometry when present.
+            let mut port_idx = 0usize;
+            let ports_base = 4 + enc.nodes.len() * 32;
+            for child in children {
+                if let Some(ports) = child.get("ports").and_then(Value::as_array) {
+                    for port in ports {
+                        let off = ports_base + port_idx * 32;
+                        assert_eq!(
+                            read_f64(&bin_out, off),
+                            port["x"].as_f64().unwrap(),
+                            "case {idx} port {port_idx} x"
+                        );
+                        assert_eq!(
+                            read_f64(&bin_out, off + 8),
+                            port["y"].as_f64().unwrap(),
+                            "case {idx} port {port_idx} y"
+                        );
+                        port_idx += 1;
+                    }
+                }
+            }
+            assert_eq!(port_idx, enc.ports.len());
+        }
     }
 }

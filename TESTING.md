@@ -4,11 +4,12 @@ Single entry point for the elk-rs validation flow. Covers environment setup,
 verification items, scenario-based procedures, release checklist, and known
 issues.
 
-The working tree and published packages target ELK 0.12.0, initially tagged
-`v0.12.0`. The former `v0.12.0+rs.7` naming error has been corrected.
-Subsequent Rust revisions of the same base version start at `v0.12.0+rs.1`.
-Current upgrade evidence and full model/trace status are maintained in
-[tests/upgrade_0_12_0.md](tests/upgrade_0_12_0.md).
+The working tree targets `0.12.5` on pinned ELK Java `v0.12.2` / `elkjs 0.12.2`
+(`releases/0.12.0` line; initially tagged `v0.12.0`). Subsequent Rust revisions
+of the same base package version start at `v<version>+rs.1`. Current release
+evidence and full model/trace status are maintained in
+[`CHANGELOG.md`](CHANGELOG.md), [`tests/optimization_0_13_0.md`](tests/optimization_0_13_0.md),
+and [`tests/upgrade_0_12_2.md`](tests/upgrade_0_12_2.md).
 
 For detailed parity system documentation (architecture, environment variables,
 directory structure, exception cases), see [`tests/PARITY.md`](tests/PARITY.md).
@@ -22,18 +23,20 @@ directory structure, exception cases), see [`tests/PARITY.md`](tests/PARITY.md).
 | Tool | Minimum Version | Purpose |
 |------|-----------------|---------|
 | Rust toolchain | 1.97.1 (`rust-toolchain.toml`; `mise.toml` for mise users; CI installs the same pin) | Build, test, clippy |
-| Java JDK | 17+ | Java baseline export |
+| Java JDK | 21 (`temurin-21.0.13+9.0.LTS` in `mise.toml`; `parity.yml` uses Temurin 21) | Java baseline export |
 | Maven | 3.9.x | ELK build (path configurable via `JAVA_PARITY_MVN_BIN`); Tycho 4.0.12 in `external/elk` does not start under Maven 3.10 ("No implementation for MavenTargetLocationFactory was bound") |
 | Python | 3.8+ | `compare_model_parity_layouts.py`, `compare_phase_traces.py`, etc. |
 | ripgrep (`rg`) | any | file discovery in `scripts/check_algorithm_*_parity.sh`, `summarize_java_parity_status.sh` (not preinstalled on GitHub runners; `parity.yml` installs it) |
 | Node.js | 24 (`mise.toml`) | JS tests, parity tests; npm 11.5.1+ for publishing |
 | wasm-pack | latest | WASM build (`wasm32-unknown-unknown` target required) |
 
-The 0.12.0 npm package requires Node.js 18+. Node.js 18.0.0 and 20.20.2 were
-verified with an isolated CommonJS WASM package in direct, fake-worker, and
-worker_threads modes. Node.js 16 cannot load the standard WASM artifact without
-an experimental reference-types flag; it is no longer a supported runtime.
-Development, Vitest, and release builds continue to use pinned Node.js 24.
+The 0.12.x npm package requires Node.js 18+ and modern browsers with WebAssembly
+reference types and 128-bit SIMD (Chrome 96+, Firefox 89+, Safari 16.4+).
+Node.js 18.0.0, 18.15.0, 20.20.2, and 24.22.1 were verified with an isolated
+CommonJS WASM package in direct, fake-worker, and worker_threads modes. Node.js
+16 cannot load the standard WASM artifact without an experimental
+reference-types flag; it is no longer a supported runtime. Development, Vitest,
+and release builds continue to use pinned Node.js 24.
 See the [Rust compiler explanation of default WebAssembly features](https://blog.rust-lang.org/2024/09/24/webassembly-targets-change-in-default-target-features/).
 
 ### Submodule Initialization
@@ -88,15 +91,15 @@ Patches are applied automatically during Java baseline export:
 |------|---------|---------------|
 | Build | `cargo build --workspace` | Zero errors/warnings |
 | Lint | `cargo clippy --workspace --all-targets` | Zero warnings |
-| Unit tests | `cargo test --workspace` | Zero failures (current phase correction: 1,081 passed, 0 failed, 2 ignored) |
+| Unit tests | `cargo test --workspace` | Zero failures (`0.12.5`: 1,255 passed, 0 failed, 2 ignored) |
 
 ### B. Layout Equivalence (3 items)
 
 | Item | Comparison | Current Status |
 |------|------------|----------------|
-| Model parity | Java vs Rust layout JSON | Corrected reference: 1,997 matching layouts + 1 matching expected error; [report](tests/phase_trace_audit.md) |
-| Phase-step trace | Intermediate state across 50+ processors | 196,407/196,407 raw states match; all 1,998 inputs accounted for; [report](tests/phase_trace_audit.md) |
-| JS parity | 3-way: elk-rs JS vs elkjs vs Java | Fresh 0.12.0 NAPI and web WASM: each 550/550 Java matches (530 PASS + 20 ELKJS_DRIFT) |
+| Model parity | Java vs Rust layout JSON | ELK `v0.12.2` reference: 1,989/1,989 comparable layouts match (0 drift, 9 skipped); [`tests/upgrade_0_12_2.md`](tests/upgrade_0_12_2.md) |
+| Phase-step trace | Intermediate state across 50+ processors | 196,407/196,407 states match across all 1,998 inputs (1,997 `byte_certified` + 1 matching expected error); [`tests/phase_trace_audit.md`](tests/phase_trace_audit.md) |
+| JS parity | 3-way: elk-rs JS vs elkjs vs Java | ELK `v0.12.2` NAPI, Web WASM, and Node CJS WASM: each 550/550 Java matches (547 PASS + 3 ELKJS_DRIFT, 0 failures) |
 
 Both model parity and phase-step trace are mandatory. A reused Java export must
 match the currently pinned upstream version; remove `MODEL_PARITY_SKIP_JAVA_EXPORT=true`
@@ -303,13 +306,17 @@ pinned Node.js 24. Browser direct layout and metadata promises must also wait
 for the first WASM initialization, including concurrent first requests.
 Each native platform package must contain its matching `.node`, `LICENSE`, and `NOTICE`.
 
-The ELK 0.12.0 regression fixtures are in
+The ELK 0.12.x regression fixtures are in
 `plugins/org.eclipse.elk.alg.layered/tests/resources/node_flexibility/` (nine JSON
-inputs), with Rust processor tests and `test/testElk012.test.js` covering second
-node placement, inherited flexibility, port/label refresh, and layer unzipping.
-The current 550-model run has 530 `PASS` and 20 `ELKJS_DRIFT` classifications per
-backend; all 550 Rust outputs match independently exported Java JSON. See the
-[upgrade report](tests/upgrade_0_12_0.md) for the recorded evidence.
+inputs), with Rust processor tests and `test/testElk012.test.js`,
+`test/testElk0122.test.js`, and `test/testElk0125.test.js` covering second node
+placement, inherited flexibility, port/label refresh, layer unzipping, ELK
+`0.12.2` regressions, and `0.12.5` parity fixes (`#1`–`#4` & `elk.*` binary
+fallback). The ELK `0.12.2` 550-model run has 547 `PASS` and 3 `ELKJS_DRIFT`
+classifications per backend (after `elkjs 0.12.2` restored DisCo); all 550 Rust
+outputs match independently exported Java JSON. See the
+[ELK 0.12.2 port report](tests/upgrade_0_12_2.md) and
+[optimization report](tests/optimization_0_13_0.md) for recorded evidence.
 
 ### 3.5 Before Submitting a PR
 

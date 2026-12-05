@@ -150,7 +150,8 @@ jobs:
         if: ${{ inputs.java_compare_enabled == 'true' }}
         with:
           distribution: temurin
-          java-version: "17"
+          # Matches mise.toml temurin-21.0.13+9.0.LTS
+          java-version: "21"
       - name: Install Maven 3.9 for the Tycho build
         if: ${{ inputs.java_compare_enabled == 'true' }}
         # external/elk builds with Tycho 4.0.12, which does not start under the Maven 3.10.0

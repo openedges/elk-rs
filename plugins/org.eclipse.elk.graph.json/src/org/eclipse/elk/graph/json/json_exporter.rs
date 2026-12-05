@@ -8,9 +8,9 @@ use org_eclipse_elk_core::org::eclipse::elk::core::math::{
 };
 use org_eclipse_elk_core::org::eclipse::elk::core::options::{
     Alignment, ContentAlignment, CoreOptions, Direction, EdgeCoords, EdgeLabelPlacement,
-    EdgeRouting, EdgeType, HierarchyHandling, LabelSide, NodeLabelPlacement, PortAlignment,
-    PortConstraints, PortLabelPlacement, PortSide, ShapeCoords, SizeConstraint, SizeOptions,
-    TopdownNodeTypes,
+    EdgeRouting, EdgeType, HierarchyHandling, LabelSide, NodeLabelPlacement, PackingMode,
+    PortAlignment, PortConstraints, PortLabelPlacement, PortSide, ShapeCoords, SizeConstraint,
+    SizeOptions, TopdownNodeTypes,
 };
 use org_eclipse_elk_core::org::eclipse::elk::core::util::{
     EnumSet, EnumSetType, IndividualSpacings,
@@ -214,9 +214,13 @@ impl JsonExporter {
 
         let sections = edge_sections(edge);
         if !self.omit_layout && !sections.is_empty() {
+            let section_ids: Vec<String> = sections
+                .iter()
+                .map(|section| self.create_and_register_edge_section(section))
+                .collect();
             let mut sections_arr = Vec::new();
-            for section in sections {
-                self.transform_section(&section, &mut sections_arr);
+            for (section, id) in sections.into_iter().zip(section_ids) {
+                self.transform_section(&section, id, &mut sections_arr);
             }
             obj.insert("sections".to_string(), Value::Array(sections_arr));
         }
@@ -240,9 +244,13 @@ impl JsonExporter {
         array.push(Value::Object(obj));
     }
 
-    fn transform_section(&mut self, section: &ElkEdgeSectionRef, sections_arr: &mut Vec<Value>) {
+    fn transform_section(
+        &mut self,
+        section: &ElkEdgeSectionRef,
+        id: String,
+        sections_arr: &mut Vec<Value>,
+    ) {
         let mut obj = Map::new();
-        let id = self.create_and_register_edge_section(section);
         obj.insert("id".to_string(), Value::String(id));
 
         let start_point = {
@@ -800,6 +808,9 @@ fn any_value_to_string(value: &dyn std::any::Any) -> Option<String> {
         return Some(enum_to_string(value));
     }
     if let Some(value) = value.downcast_ref::<LabelSide>() {
+        return Some(enum_to_string(value));
+    }
+    if let Some(value) = value.downcast_ref::<PackingMode>() {
         return Some(enum_to_string(value));
     }
     if let Some(value) = value.downcast_ref::<EnumSet<ContentAlignment>>() {

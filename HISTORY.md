@@ -3,7 +3,33 @@
 - 본 문서는 기존 `AGENTS.md`의 `진행된 작업` 섹션을 분리 보관한 기록이다.
 - 신규 단계 완료 시 이 문서에 누적 기록하고, `AGENTS.md`의 핵심 스냅샷/우선순위를 동기화한다.
 
-## 0.12.4 후속 버그 수정 (2026-12-05)
+## 0.12.5 패리티 버그 수정 및 릴리스 준비 (2026-12-05)
+
+### 릴리스 준비 및 Round 1 코드·테스트·CI·문서 보강 (`0.12.5`, 2026-12-05)
+
+- **원인 및 수정**:
+  - `org.eclipse.elk.graph.json/json_exporter.rs` · `org.eclipse.elk.core/options/box_layouter_options.rs`:
+    - `JsonExporter::any_value_to_string`에 `PackingMode` 분기를 추가해 `CoreOptions::BOX_PACKING_MODE`가 `"<value>"` 대신 `"SIMPLE"`/`"GROUP_DEC"`/`"GROUP_MIXED"`/`"GROUP_INC"`로 직렬화되도록 수정했다.
+    - `BoxLayouterOptions::apply`가 `CoreOptions`에 이미 등록된 `org.eclipse.elk.box.packingMode`의 `.group("box")`·이름·설명·파서를 빈 메타데이터로 덮어쓰던 잠재 결함을 발견·수정해 Java `BoxLayouterOptions.apply`와 동일하게 옵션 지원만 등록하도록 변경했다(`short_option_key`가 `"box.packingMode"`를 정확히 출력).
+    - `JsonExporter::transform_edge`가 `edge.sections()`의 모든 섹션 ID를 `s0, s1, ...` 순서를 유지하며 사전 등록한 뒤 `transform_section`에 전달하도록 변경해 전방 링크(`[s -> t]`)가 빈 배열 대신 유효한 `outgoingSections` ID를 출력하도록 수정했다.
+  - `org.eclipse.elk.graph.json/{stream_json.rs, binary_api.rs}` · `org.eclipse.elk.js/js/binary-codec.js`:
+    - `stream_json.rs`와 `binary_api.rs`(신규 `OptionScope::Edge` 포함)의 pre-layout 폴백 가드를 접미사 해석 후 `canonical_id` 기준으로 평가하도록 통합해 `elk.insideSelfLoops.yo`, `elk.insideSelfLoops.activate`, `elk.nodeSize.constraints`, `elk.hierarchyHandling` 등 모든 `elk.*` 별칭을 일관 처리했다.
+    - `plugins/org.eclipse.elk.js/js/binary-codec.js`에 `'elk.*'` 별칭(`elk.json.shapeCoords`, `elk.json.edgeCoords`, `elk.insideSelfLoops.activate`, `elk.nodeSize.constraints`) 및 간선 `insideSelfLoops.yo` 폴백 가드를 추가했다.
+  - **버전·CI·문서 동기화**:
+    - `python3 scripts/bump_version.py 0.12.5`로 워크스페이스 크레이트·`Cargo.lock`·npm 패키지 전체를 `0.12.5`로 승격(`--check` = `0.12.5`).
+    - `.github/workflows/parity.yml`의 `setup-java` 버전을 `mise.toml` (`temurin-21.0.13+9.0.LTS`)과 일치시켜 Java 21로 갱신.
+    - `CHANGELOG.md` (`## [0.12.5] - 2026-12-05`), `.rules` (`AGENTS.md`/`CLAUDE.md`/`GEMINI.md`), `VERSIONING.md`, `README.md`, `TESTING.md`, `HISTORY.md`를 `0.12.5` 실측 수치 기준으로 동기화.
+- **회귀 테스트 추가 (+5 Rust, +4 JS Vitest)**:
+  - `plugins/org.eclipse.elk.graph.json/tests/all/export_test.rs`: `export_box_packing_mode_enum` (`box.packingMode` 단축/전체 키 및 4개 열거값 검증).
+  - `plugins/org.eclipse.elk.graph.json/tests/all/sections_test.rs`: `export_preserves_forward_section_links_and_section_numbering` (명명 `[s -> t]` 및 익명 `[s0 -> s1]` 전방 링크·번호 순서 검증).
+  - `plugins/org.eclipse.elk.graph.json/src/org/eclipse/elk/graph/json/stream_json.rs`: `streaming_elk_alias_fallback_guards_trigger_pre_layout` (`elk.*` 별칭 pre-layout 폴백 및 `elk.hierarchyHandling` 힌트 검증).
+  - `plugins/org.eclipse.elk.graph.json/src/org/eclipse/elk/graph/json/binary_api.rs`: `binary_elk_alias_fallback_guards_trigger_pre_layout` 및 `binary_layout_covers_0125_regressions` (`#1`–`#4` 및 `elk.*` pre-layout 폴백 직접 `layout_binary` 검증).
+  - `plugins/org.eclipse.elk.js/test/testElk0125.test.js`: `@openedges/elk-layout` NAPI/WASM/JSON 참조 기준 `#1`–`#4` 및 `elk.*` 바이너리 폴백 4건 추가.
+- **검증**:
+  - `python3 scripts/bump_version.py --check` = `0.12.5`
+  - `cargo build --workspace` 오류/경고 0건, `cargo clippy --workspace --all-targets -- -D warnings` 경고 0건, `cargo check -p org-eclipse-elk-wasm --target wasm32-unknown-unknown` (기본 및 `+simd128`) 경고 0건
+  - `cargo test --workspace` **1,255 passed / 0 failed / 2 ignored**
+  - `node --check` (`binary-codec.js`, `testElk0125.test.js` ESM 구문) 및 `binary-codec.js` `elk.*` 폴백 스모크 통과; 전체 Vitest(74건)는 `dist/`/`node_modules` 빌드 및 CI에서 실행.
 
 ### `JsonExporter` 단축 옵션 키·Java `Double.toString` 포맷 및 `ElkEdgeSection` 양방향 링크 수정 (`openedges/elk-lean#4` 동일 이슈)
 

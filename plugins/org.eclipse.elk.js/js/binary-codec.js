@@ -280,17 +280,25 @@ function isAscii(str) {
   return true;
 }
 
-function isFallbackOptionKey(key, isNode) {
+function isFallbackOptionKey(key, isNode, isEdge) {
   if (key === 'org.eclipse.elk.json.shapeCoords'
+      || key === 'elk.json.shapeCoords'
       || key === 'json.shapeCoords'
       || key === 'shapeCoords'
       || key === 'org.eclipse.elk.json.edgeCoords'
+      || key === 'elk.json.edgeCoords'
       || key === 'json.edgeCoords'
       || key === 'edgeCoords') {
     return true;
   }
   if (isNode && (key === 'org.eclipse.elk.insideSelfLoops.activate'
+      || key === 'elk.insideSelfLoops.activate'
       || key === 'insideSelfLoops.activate')) {
+    return true;
+  }
+  if (isEdge && (key === 'org.eclipse.elk.insideSelfLoops.yo'
+      || key === 'elk.insideSelfLoops.yo'
+      || key === 'insideSelfLoops.yo')) {
     return true;
   }
   return false;
@@ -444,7 +452,7 @@ function collectGraph(graph) {
     return entry;
   }
 
-  function collectOptions(obj, isNode) {
+  function collectOptions(obj, isNode, isEdge) {
     var hasLO = hasOwn.call(obj, 'layoutOptions');
     var hasP = hasOwn.call(obj, 'properties');
     if (hasLO && hasP) {
@@ -472,14 +480,16 @@ function collectGraph(graph) {
     var start = optKeyOff.length;
     for (var i = 0; i < keys.length; i++) {
       var key = keys[i];
-      if (key === '__proto__' || isFallbackOptionKey(key, isNode)) {
+      if (key === '__proto__' || isFallbackOptionKey(key, isNode, isEdge)) {
         return false;
       }
       var valStr = optionValueToString(raw[key]);
       if (valStr === null) {
         return false;
       }
-      if (isNode && (key === 'org.eclipse.elk.nodeSize.constraints' || key === 'nodeSize.constraints')) {
+      if (isNode && (key === 'org.eclipse.elk.nodeSize.constraints'
+          || key === 'elk.nodeSize.constraints'
+          || key === 'nodeSize.constraints')) {
         var upper = valStr.toUpperCase();
         if (upper.indexOf('PORTS') !== -1 && upper.indexOf('PORT_LABELS') !== -1) {
           return false;
@@ -569,7 +579,7 @@ function collectGraph(graph) {
         }
       }
 
-      if (!collectOptions(lobj, false)) return false;
+      if (!collectOptions(lobj, false, false)) return false;
 
       labels.push(lobj);
       labelOwners.push(ownerTagged);
@@ -646,7 +656,7 @@ function collectGraph(graph) {
         }
       }
 
-      if (!collectOptions(pobj, false)) return false;
+      if (!collectOptions(pobj, false, false)) return false;
 
       var portIdx = ports.length;
       var pio = strTotalBytes;
@@ -725,7 +735,7 @@ function collectGraph(graph) {
       }
     }
 
-    if (!collectOptions(nobj, true)) return false;
+    if (!collectOptions(nobj, true, false)) return false;
 
     var nodeIdx = nodes.length;
     var nio = strTotalBytes;
@@ -842,7 +852,7 @@ function collectGraph(graph) {
         endpoints.push(tt);
       }
 
-      if (!collectOptions(eobj, false)) return false;
+      if (!collectOptions(eobj, false, true)) return false;
 
       var edgeIdx = edges.length;
       var eio = strTotalBytes;
