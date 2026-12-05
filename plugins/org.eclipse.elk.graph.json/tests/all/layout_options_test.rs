@@ -8,6 +8,7 @@ use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ElkGraphUtil;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::{
     ElkConnectableShapeRef, ElkGraphElementRef,
 };
+use org_eclipse_elk_graph_json::org::eclipse::elk::graph::json::layout_api::ensure_initialized;
 use org_eclipse_elk_graph_json::org::eclipse::elk::graph::json::ElkGraphJson;
 
 use super::common::*;
@@ -191,6 +192,7 @@ fn layout_options_have_priority() {
 
 #[test]
 fn export_layout_options() {
+    ensure_initialized();
     let graph = ElkGraphUtil::create_graph();
     set_node_property(&graph, CoreOptions::DIRECTION, Direction::Up);
 
@@ -239,6 +241,7 @@ fn import_layout_options_kvector_and_chain() {
 
 #[test]
 fn export_layout_options_kvector_and_chain() {
+    ensure_initialized();
     let graph = ElkGraphUtil::create_graph();
     let node1 = ElkGraphUtil::create_node(Some(graph.clone()));
     let node2 = ElkGraphUtil::create_node(Some(graph.clone()));
@@ -272,9 +275,10 @@ fn export_layout_options_kvector_and_chain() {
                 .find(|child| child.get("id").and_then(|id| id.as_str()) == Some("n1"))
         })
         .expect("n1 child");
-    let pos_str = child["layoutOptions"]["elk.position"]
+    let pos_str = child["layoutOptions"]["position"]
         .as_str()
-        .expect("elk.position string");
+        .expect("position string");
+    assert_eq!(pos_str, "(3.0,4.0)");
     let mut parsed_pos = KVector::new();
     parsed_pos.parse(pos_str);
     assert_eq!(parsed_pos, KVector::with_values(3.0, 4.0));
@@ -283,9 +287,10 @@ fn export_layout_options_kvector_and_chain() {
         .as_array()
         .and_then(|edges| edges.first())
         .expect("edge");
-    let bends_str = edge_obj["layoutOptions"]["elk.bendPoints"]
+    let bends_str = edge_obj["layoutOptions"]["bendPoints"]
         .as_str()
-        .expect("elk.bendPoints string");
+        .expect("bendPoints string");
+    assert_eq!(bends_str, "(0.0,0.0; 10.0,10.0)");
     let mut parsed_bends = KVectorChain::new();
     parsed_bends.parse(bends_str);
     assert_eq!(parsed_bends.len(), 2);
@@ -327,6 +332,7 @@ fn import_layout_options_port_and_label_position() {
 
 #[test]
 fn export_layout_options_port_and_label_position() {
+    ensure_initialized();
     let graph = ElkGraphUtil::create_graph();
     let node = ElkGraphUtil::create_node(Some(graph.clone()));
     let port = ElkGraphUtil::create_port(Some(node.clone()));
@@ -347,16 +353,18 @@ fn export_layout_options_port_and_label_position() {
         .as_array()
         .and_then(|children| children.first())
         .expect("node child");
-    let port_pos_str = child["ports"][0]["layoutOptions"]["elk.position"]
+    let port_pos_str = child["ports"][0]["layoutOptions"]["position"]
         .as_str()
         .expect("port position");
+    assert_eq!(port_pos_str, "(7.0,8.0)");
     let mut parsed_port = KVector::new();
     parsed_port.parse(port_pos_str);
     assert_eq!(parsed_port, KVector::with_values(7.0, 8.0));
 
-    let label_pos_str = child["labels"][0]["layoutOptions"]["elk.position"]
+    let label_pos_str = child["labels"][0]["layoutOptions"]["position"]
         .as_str()
         .expect("label position");
+    assert_eq!(label_pos_str, "(9.0,10.0)");
     let mut parsed_label = KVector::new();
     parsed_label.parse(label_pos_str);
     assert_eq!(parsed_label, KVector::with_values(9.0, 10.0));

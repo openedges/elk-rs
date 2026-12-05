@@ -4,7 +4,7 @@ use serde_json::{Map, Value};
 
 use org_eclipse_elk_core::org::eclipse::elk::core::data::LayoutMetaDataService;
 use org_eclipse_elk_core::org::eclipse::elk::core::math::{
-    ElkMargin, ElkPadding, KVector, KVectorChain,
+    ElkMargin, ElkPadding, ElkRectangle, KVector, KVectorChain,
 };
 use org_eclipse_elk_core::org::eclipse::elk::core::options::{
     Alignment, ContentAlignment, CoreOptions, Direction, EdgeCoords, EdgeLabelPlacement,
@@ -693,9 +693,12 @@ fn property_value_to_string(property_id: &str, value: &PropertyValue) -> Option<
 
 fn any_value_to_string(value: &dyn std::any::Any) -> Option<String> {
     if let Some(value) = value.downcast_ref::<f64>() {
-        return Some(value.to_string());
+        return Some(format_java_double(*value));
     }
     if let Some(value) = value.downcast_ref::<i32>() {
+        return Some(value.to_string());
+    }
+    if let Some(value) = value.downcast_ref::<usize>() {
         return Some(value.to_string());
     }
     if let Some(value) = value.downcast_ref::<bool>() {
@@ -705,10 +708,24 @@ fn any_value_to_string(value: &dyn std::any::Any) -> Option<String> {
         return Some(value.clone());
     }
     if let Some(value) = value.downcast_ref::<KVector>() {
-        return Some(value.to_string());
+        return Some(format!(
+            "({},{})",
+            format_java_double(value.x),
+            format_java_double(value.y)
+        ));
     }
     if let Some(value) = value.downcast_ref::<KVectorChain>() {
-        return Some(value.to_string());
+        let mut out = String::from("(");
+        for (i, vector) in value.iter().enumerate() {
+            if i > 0 {
+                out.push_str("; ");
+            }
+            out.push_str(&format_java_double(vector.x));
+            out.push(',');
+            out.push_str(&format_java_double(vector.y));
+        }
+        out.push(')');
+        return Some(out);
     }
     if let Some(value) = value.downcast_ref::<ElkMargin>() {
         return Some(spacing_to_string(
@@ -725,6 +742,26 @@ fn any_value_to_string(value: &dyn std::any::Any) -> Option<String> {
             value.bottom,
             value.right,
         ));
+    }
+    if let Some(value) = value.downcast_ref::<ElkRectangle>() {
+        return Some(format!(
+            "Rect[x={},y={},w={},h={}]",
+            format_java_double(value.x),
+            format_java_double(value.y),
+            format_java_double(value.width),
+            format_java_double(value.height)
+        ));
+    }
+    if let Some(value) = value.downcast_ref::<Vec<f64>>() {
+        let items: Vec<String> = value.iter().map(|v| format_java_double(*v)).collect();
+        return Some(format!("[{}]", items.join(", ")));
+    }
+    if let Some(value) = value.downcast_ref::<Vec<i32>>() {
+        let items: Vec<String> = value.iter().map(ToString::to_string).collect();
+        return Some(format!("[{}]", items.join(", ")));
+    }
+    if let Some(value) = value.downcast_ref::<Vec<String>>() {
+        return Some(format!("[{}]", value.join(", ")));
     }
     if let Some(value) = value.downcast_ref::<Alignment>() {
         return Some(enum_to_string(value));
@@ -781,13 +818,122 @@ fn any_value_to_string(value: &dyn std::any::Any) -> Option<String> {
         return Some(enumset_to_string(value));
     }
     if let Some(value) = value.downcast_ref::<IndividualSpacings>() {
-        return Some(value.to_string());
+        let mut entries: Vec<String> = value
+            .properties()
+            .iter()
+            .map(|(k, v)| {
+                let val_str =
+                    property_value_to_string(k.as_str(), v).unwrap_or_else(|| "<value>".to_string());
+                format!("{}:{}", k.as_str(), val_str)
+            })
+            .collect();
+        entries.sort();
+        return Some(entries.join(";,;"));
     }
     Some("<value>".to_string())
 }
 
+fn format_java_double(value: f64) -> String {
+    if value.is_nan() {
+        return "NaN".to_string();
+    }
+    if value.is_infinite() {
+        return if value.is_sign_negative() {
+            "-Infinity".to_string()
+        } else {
+            "Infinity".to_string()
+        };
+    }
+    if value == 0.0 {
+        return if value.is_sign_negative() {
+            "-0.0".to_string()
+        } else {
+            "0.0".to_string()
+        };
+    }
+
+    let neg = value.is_sign_negative();
+    let abs = value.abs();
+    // OpenJDK 21 DoubleToDecimal keeps 2 significant digits for 8 tiny subnormal
+    // magnitudes (t < C_TINY or s < 100 guard) where Rust's {:e} rounds to 1 digit.
+    if let Some(subnormal) = match abs.to_bits() {
+        1 => Some("4.9E-324"),
+        2 => Some("9.9E-324"),
+        10 => Some("4.9E-323"),
+        12 => Some("5.9E-323"),
+        14 => Some("6.9E-323"),
+        16 => Some("7.9E-323"),
+        18 => Some("8.9E-323"),
+        20 => Some("9.9E-323"),
+        _ => None,
+    } {
+        return if neg {
+            format!("-{subnormal}")
+        } else {
+            subnormal.to_string()
+        };
+    }
+    let sci = format!("{abs:e}");
+    let (mantissa, exp_str) = sci
+        .split_once('e')
+        .expect("scientific format contains 'e'");
+    let exp: i32 = exp_str.parse().expect("valid exponent");
+
+    let mut digits = String::with_capacity(mantissa.len());
+    for ch in mantissa.chars() {
+        if ch != '.' {
+            digits.push(ch);
+        }
+    }
+
+    let mut out = String::with_capacity(digits.len() + 8);
+    if neg {
+        out.push('-');
+    }
+
+    if (-3..7).contains(&exp) {
+        if exp < 0 {
+            out.push_str("0.");
+            for _ in 0..(-exp - 1) {
+                out.push('0');
+            }
+            out.push_str(&digits);
+        } else {
+            let int_digits = (exp + 1) as usize;
+            if int_digits >= digits.len() {
+                out.push_str(&digits);
+                for _ in 0..(int_digits - digits.len()) {
+                    out.push('0');
+                }
+                out.push_str(".0");
+            } else {
+                out.push_str(&digits[..int_digits]);
+                out.push('.');
+                out.push_str(&digits[int_digits..]);
+            }
+        }
+    } else {
+        out.push_str(&digits[..1]);
+        out.push('.');
+        if digits.len() == 1 {
+            out.push('0');
+        } else {
+            out.push_str(&digits[1..]);
+        }
+        out.push('E');
+        out.push_str(&exp.to_string());
+    }
+    out
+}
+
 fn spacing_to_string(top: f64, left: f64, bottom: f64, right: f64) -> String {
-    format!("[top={top},left={left},bottom={bottom},right={right}]")
+    format!(
+        "[top={},left={},bottom={},right={}]",
+        format_java_double(top),
+        format_java_double(left),
+        format_java_double(bottom),
+        format_java_double(right)
+    )
 }
 
 fn enum_to_string<T: std::fmt::Debug>(value: &T) -> String {
@@ -825,8 +971,25 @@ fn is_known_option(id: &str) -> bool {
 }
 
 fn short_option_key(full_id: &str) -> String {
-    full_id
-        .strip_prefix("org.eclipse.")
-        .unwrap_or(full_id)
-        .to_string()
+    let service = LayoutMetaDataService::get_instance();
+    let Some(option) = service.get_option_data_by_suffix(full_id) else {
+        return full_id.to_string();
+    };
+    let option_id = option.id();
+    let id_split: Vec<&str> = option_id.split('.').collect();
+    let mut i = id_split.len().saturating_sub(1);
+    if i >= 1 && option.group() == id_split[i - 1] {
+        i -= 1;
+    }
+    loop {
+        let suffix = id_split[i..].join(".");
+        if service.get_option_data_by_suffix(&suffix).is_some() {
+            return suffix;
+        }
+        if i == 0 {
+            break;
+        }
+        i -= 1;
+    }
+    option_id.to_string()
 }

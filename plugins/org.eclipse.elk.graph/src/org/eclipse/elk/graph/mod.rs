@@ -1313,6 +1313,56 @@ impl ElkEdgeSection {
             .collect();
     }
 
+    pub fn add_incoming_section(section: &ElkEdgeSectionRef, incoming: &ElkEdgeSectionRef) {
+        {
+            let mut sec_mut = section.borrow_mut();
+            sec_mut.incoming_sections.retain(|w| w.strong_count() > 0);
+            if !sec_mut
+                .incoming_sections
+                .iter()
+                .any(|existing| existing.upgrade().is_some_and(|s| Rc::ptr_eq(&s, incoming)))
+            {
+                sec_mut.incoming_sections.push(Rc::downgrade(incoming));
+            }
+        }
+        {
+            let mut inc_mut = incoming.borrow_mut();
+            inc_mut.outgoing_sections.retain(|w| w.strong_count() > 0);
+            if !inc_mut
+                .outgoing_sections
+                .iter()
+                .any(|existing| existing.upgrade().is_some_and(|s| Rc::ptr_eq(&s, section)))
+            {
+                inc_mut.outgoing_sections.push(Rc::downgrade(section));
+            }
+        }
+    }
+
+    pub fn add_outgoing_section(section: &ElkEdgeSectionRef, outgoing: &ElkEdgeSectionRef) {
+        {
+            let mut sec_mut = section.borrow_mut();
+            sec_mut.outgoing_sections.retain(|w| w.strong_count() > 0);
+            if !sec_mut
+                .outgoing_sections
+                .iter()
+                .any(|existing| existing.upgrade().is_some_and(|s| Rc::ptr_eq(&s, outgoing)))
+            {
+                sec_mut.outgoing_sections.push(Rc::downgrade(outgoing));
+            }
+        }
+        {
+            let mut out_mut = outgoing.borrow_mut();
+            out_mut.incoming_sections.retain(|w| w.strong_count() > 0);
+            if !out_mut
+                .incoming_sections
+                .iter()
+                .any(|existing| existing.upgrade().is_some_and(|s| Rc::ptr_eq(&s, section)))
+            {
+                out_mut.incoming_sections.push(Rc::downgrade(section));
+            }
+        }
+    }
+
     pub fn start_x(&self) -> f64 {
         self.start_x
     }

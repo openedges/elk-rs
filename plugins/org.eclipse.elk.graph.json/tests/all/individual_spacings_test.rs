@@ -2,6 +2,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::math::{ElkMargin, ElkPadding}
 use org_eclipse_elk_core::org::eclipse::elk::core::options::CoreOptions;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::IndividualSpacings;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ElkGraphUtil;
+use org_eclipse_elk_graph_json::org::eclipse::elk::graph::json::layout_api::ensure_initialized;
 use org_eclipse_elk_graph_json::org::eclipse::elk::graph::json::ElkGraphJson;
 
 use super::common::*;
@@ -91,6 +92,7 @@ fn import_individual_spacings_with_ports_surrounding() {
 
 #[test]
 fn export_individual_spacings() {
+    ensure_initialized();
     let graph = ElkGraphUtil::create_graph();
     set_node_property(&graph, CoreOptions::SPACING_NODE_NODE, 10.0);
 
@@ -105,13 +107,13 @@ fn export_individual_spacings() {
         .to_json();
 
     assert!(json.contains("individualSpacings"));
-    assert!(json.contains("nodeNode"));
-    assert!(json.contains("10"));
-    assert!(json.contains("20"));
+    assert!(json.contains("\"spacing.nodeNode\":\"10.0\""));
+    assert!(json.contains("\"spacing.nodeNode\":\"20.0\""));
 }
 
 #[test]
 fn export_individual_spacings_with_padding() {
+    ensure_initialized();
     let graph = ElkGraphUtil::create_graph();
 
     let mut individual = IndividualSpacings::new();
@@ -126,12 +128,13 @@ fn export_individual_spacings_with_padding() {
         .to_json();
 
     assert!(json.contains("individualSpacings"));
-    assert!(json.contains("elk.nodeLabels.padding"));
-    assert!(json.contains("[top=1,left=4,bottom=3,right=2]"));
+    assert!(json.contains("\"nodeLabels.padding\""));
+    assert!(json.contains("[top=1.0,left=4.0,bottom=3.0,right=2.0]"));
 }
 
 #[test]
 fn export_individual_spacings_with_ports_surrounding() {
+    ensure_initialized();
     let graph = ElkGraphUtil::create_graph();
 
     let mut individual = IndividualSpacings::new();
@@ -146,8 +149,8 @@ fn export_individual_spacings_with_ports_surrounding() {
         .to_json();
 
     assert!(json.contains("individualSpacings"));
-    assert!(json.contains("elk.spacing.portsSurrounding"));
-    assert!(json.contains("[top=2,left=8,bottom=6,right=4]"));
+    assert!(json.contains("\"spacing.portsSurrounding\""));
+    assert!(json.contains("[top=2.0,left=8.0,bottom=6.0,right=4.0]"));
 }
 
 #[test]

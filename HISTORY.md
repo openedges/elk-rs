@@ -5,6 +5,29 @@
 
 ## 0.12.4 후속 버그 수정 (2026-12-05)
 
+### `JsonExporter` 단축 옵션 키·Java `Double.toString` 포맷 및 `ElkEdgeSection` 양방향 링크 수정 (`openedges/elk-lean#4` 동일 이슈)
+
+- **원인 및 수정**:
+  - `org.eclipse.elk.graph.json/json_exporter.rs`:
+    - `short_option_key`가 단순히 `"org.eclipse."`만 제거해 `"elk.aspectRatio"`, `"elk.nodeSize.minimum"`, `"elk.alg.layered.layering.layerId"`를 출력하던 방식을 ELK Java 0.12.2 (`JsonExporter.xtend:450-475`, `getShortOptionKey`)와 동일하게 `option.group()`을 보존하며 `get_option_data_by_suffix`로 유일하게 해석되는 최단 접미사(`"aspectRatio"`, `"nodeSize.minimum"`, `"layering.layerId"`, 모호한 경우 `"elk.direction"`/`"elk.padding"`)를 반환하도록 교체했다.
+    - JDK 21 `Double.toString(double)` (`DoubleToDecimal`의 8개 극소 비정규 비트 패턴 `4.9E-324`~`9.9E-323`, `[1e-3, 1e7)` 고정소수점/지수 표기 경계, `±0.0`/`NaN`/`±Infinity` 포함)과 동일한 `format_java_double`을 구현해 `any_value_to_string`·`spacing_to_string`의 `f64`, `KVector`, `KVectorChain`, `ElkMargin`, `ElkPadding`, `ElkRectangle`, `Vec<f64>`, `IndividualSpacings` 직렬화에 적용했다(및 `Vec<i32>`, `Vec<String>`, `usize` 지원 추가).
+  - `org.eclipse.elk.graph/mod.rs` · `org.eclipse.elk.graph.json/json_importer.rs`:
+    - `ElkEdgeSection::add_incoming_section` / `add_outgoing_section`을 추가해 EMF `EObjectWithInverseResolvingEList.ManyInverse` (`ElkEdgeSectionImpl.java:451-468`)와 동일하게 반대편 `outgoing_sections`/`incoming_sections`를 중복 없이 동기화하고, 만료된 `Weak` 참조 정리 및 자기 참조 시 `RefCell` 이중 대여 안전성을 보장했다.
+    - `JsonImporter::transform_edge_sections`의 포인터 키 `FxHashMap`을 입력 배열 순서를 보존하는 `Vec<(ElkEdgeSectionRef, Vec<JsonId>)>`로 교체하고 `add_incoming_section`/`add_outgoing_section`을 호출해 `outgoingSections`만 지정된 섹션의 대상 섹션에도 `incomingSections`가 자동 설정되도록 수정했다.
+- **회귀 테스트 갱신 및 추가 (+3건 신규 + 5건 갱신)**:
+  - `plugins/org.eclipse.elk.graph.json/tests/all/export_test.rs`: `export_short_option_keys_and_java_double_formatting` 추가(이슈 #4 옵션 4종, `elk.direction`/`elk.padding`/`priority.direction`, JDK 21 `Double.toString` 경계값·극소 비정규 수·`NaN`/`±Infinity`·`Vec<f64>`·`ElkRectangle`·`IndividualSpacings`·레거시 `org.eclipse.elk.layered.*` 키·`short_layout_option_keys(false)` 검증) 및 `export_omit_unknown_properties` 초기화 보강.
+  - `plugins/org.eclipse.elk.graph.json/tests/all/sections_test.rs`: `section_outgoing_link_populates_opposite_incoming_section_on_import_and_layout` (이슈 #4 재현 JSON의 DOM·`layout_json` 양경로 검증) 및 `section_links_maintain_opposites_without_duplicates_and_allow_self_link` (중복 제거·다중 입력 순서 보존·자기 링크·존재하지 않는 섹션 ID 오류 검증) 추가.
+  - `plugins/org.eclipse.elk.graph.json/tests/all/{layout_options_test.rs, individual_spacings_test.rs}`: 기존 테스트 기대값을 ELK Java 단축 키(`position`, `bendPoints`, `spacing.nodeNode`, `nodeLabels.padding`, `spacing.portsSurrounding`)와 Java 실수 포맷(`(3.0,4.0)`, `[top=1.0,...]`)으로 갱신하고 `ensure_initialized()`를 추가해 단독 격리 실행 안전성을 확보했다.
+- **검증**:
+  - `cargo build --workspace` 경고/오류 0건, `cargo clippy --workspace --all-targets -- -D warnings` 경고 0건, `cargo check -p org-eclipse-elk-wasm --target wasm32-unknown-unknown` 경고 0건
+  - `cargo test --workspace` **1,250 passed / 0 failed / 2 ignored** (단독 격리 실행 포함)
+  - `cargo test --release -p org-eclipse-elk-graph-json --test memory_allocations` 통과 (0B 잔존)
+  - **ELK Java `0.12.2` (`temurin-21.0.13+9.0.LTS` + Maven `3.9.16`) 전체 검증**:
+    - **`openedges/elk-lean#4` `JsonExporter` 14개 키/값 + JDK 21 극소 비정규 수 + `i3_section_links` / `i5_neg_zero` JVM 직접 대조**: 전 항목 문자 단위 완전 일치
+    - **Model parity (`MODEL_PARITY_STRICT=true`)**: **1,989/1,989 일치** (`total=1998`, `compared=1989`, `drift=0`, `skipped=9`, `errors=0`, `total_diffs=0`)
+    - **Strict full phase-step trace**: **1,997 정상(`byte_certified=1,997`) + 1 예상 예외 · 196,407단계 전체 일치** (`failed_models=0`, `status=pass`)
+  - 2라운드 독립 코드리뷰 CLEAN.
+
 ### `Box` `GROUP_MIXED` 힙 순서, 실수 옵션 공백 트림, `junctionPoints` 부호, `floatValue()` 반올림, 부동소수점 합산 순서 및 코어 레이아우터 기본값 수정 (`openedges/elk-lean#3` 동일 이슈)
 
 - **원인 및 수정**:

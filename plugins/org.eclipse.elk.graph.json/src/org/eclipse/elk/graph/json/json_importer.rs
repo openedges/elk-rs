@@ -1497,9 +1497,8 @@ impl JsonImporter {
         let Some(sections) = JsonAdapter::opt_json_array(json_edge, "sections") else {
             return Ok(());
         };
-        let mut incoming_identifiers: FxHashMap<usize, Vec<JsonId>> = FxHashMap::default();
-        let mut outgoing_identifiers: FxHashMap<usize, Vec<JsonId>> = FxHashMap::default();
-        let mut section_refs: FxHashMap<usize, ElkEdgeSectionRef> = FxHashMap::default();
+        let mut incoming_identifiers: Vec<(ElkEdgeSectionRef, Vec<JsonId>)> = Vec::new();
+        let mut outgoing_identifiers: Vec<(ElkEdgeSectionRef, Vec<JsonId>)> = Vec::new();
 
         {
             for (index, section_value) in sections.iter().enumerate() {
@@ -1526,22 +1525,24 @@ impl JsonImporter {
                     if let Some(incoming_sections) =
                         JsonAdapter::opt_json_array(section_obj, "incomingSections")
                     {
-                        let entry = incoming_identifiers
-                            .entry(edge_section_key(&section))
-                            .or_default();
+                        let mut ids = Vec::with_capacity(incoming_sections.len());
                         for id_value in incoming_sections {
-                            entry.push(JsonAdapter::as_id(id_value)?);
+                            ids.push(JsonAdapter::as_id(id_value)?);
+                        }
+                        if !ids.is_empty() {
+                            incoming_identifiers.push((section.clone(), ids));
                         }
                     }
 
                     if let Some(outgoing_sections) =
                         JsonAdapter::opt_json_array(section_obj, "outgoingSections")
                     {
-                        let entry = outgoing_identifiers
-                            .entry(edge_section_key(&section))
-                            .or_default();
+                        let mut ids = Vec::with_capacity(outgoing_sections.len());
                         for id_value in outgoing_sections {
-                            entry.push(JsonAdapter::as_id(id_value)?);
+                            ids.push(JsonAdapter::as_id(id_value)?);
+                        }
+                        if !ids.is_empty() {
+                            outgoing_identifiers.push((section.clone(), ids));
                         }
                     }
 
@@ -1549,38 +1550,30 @@ impl JsonImporter {
                         section_obj,
                         section.borrow_mut().properties_mut(),
                     )?;
-
-                    section_refs.insert(edge_section_key(&section), section.clone());
                 }
             }
         }
 
-        for (section_key, ids) in incoming_identifiers {
-            let section = section_refs.get(&section_key).unwrap();
-            let mut resolved = Vec::new();
+        for (section, ids) in incoming_identifiers {
             for id in ids {
                 let referenced = self.edge_section_id_map.get(&id).ok_or_else(|| {
                     JsonImportError::from(JsonImportException::new(
                         "Referenced edge section does not exist.",
                     ))
                 })?;
-                resolved.push(referenced.clone());
+                ElkEdgeSection::add_incoming_section(&section, referenced);
             }
-            section.borrow_mut().set_incoming_sections(resolved);
         }
 
-        for (section_key, ids) in outgoing_identifiers {
-            let section = section_refs.get(&section_key).unwrap();
-            let mut resolved = Vec::new();
+        for (section, ids) in outgoing_identifiers {
             for id in ids {
                 let referenced = self.edge_section_id_map.get(&id).ok_or_else(|| {
                     JsonImportError::from(JsonImportException::new(
                         "Referenced edge section does not exist.",
                     ))
                 })?;
-                resolved.push(referenced.clone());
+                ElkEdgeSection::add_outgoing_section(&section, referenced);
             }
-            section.borrow_mut().set_outgoing_sections(resolved);
         }
 
         let (is_connected, is_hyperedge, single_section) = {
