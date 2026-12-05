@@ -257,8 +257,8 @@ impl IGraphLayoutEngine for RectPackingLayoutProvider {
         if !fixed_graph_size {
             ElkUtil::resize_node_with(
                 layout_graph,
-                drawing_width + padding.left + padding.right,
-                drawing_height + padding.top + padding.bottom,
+                drawing_width + (padding.left + padding.right),
+                drawing_height + (padding.top + padding.bottom),
                 false,
                 true,
             );

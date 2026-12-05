@@ -9,6 +9,9 @@ use crate::org::eclipse::elk::core::util::EnumSet;
 
 pub struct FixedLayouterOptions;
 
+static PADDING_PROPERTY: LazyLock<Property<ElkPadding>> =
+    LazyLock::new(|| Property::from_property(CoreOptions::PADDING, ElkPadding::with_any(15.0)));
+
 impl FixedLayouterOptions {
     pub const ALGORITHM_ID: &'static str = "org.eclipse.elk.fixed";
 
@@ -20,5 +23,5 @@ impl FixedLayouterOptions {
         CoreOptions::NODE_SIZE_MINIMUM;
     pub const NODE_SIZE_FIXED_GRAPH_SIZE: &'static LazyLock<Property<bool>> =
         CoreOptions::NODE_SIZE_FIXED_GRAPH_SIZE;
-    pub const PADDING: &'static LazyLock<Property<ElkPadding>> = CoreOptions::PADDING;
+    pub const PADDING: &'static LazyLock<Property<ElkPadding>> = &PADDING_PROPERTY;
 }

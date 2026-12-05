@@ -28,8 +28,8 @@ impl FilterMetric {
         aspect_ratio: f64,
         padding: &ElkPadding,
     ) -> f64 {
-        let width = drawing.drawing_width() + padding.left + padding.right;
-        let height = drawing.drawing_height() + padding.top + padding.bottom;
+        let width = drawing.drawing_width() + (padding.left + padding.right);
+        let height = drawing.drawing_height() + (padding.top + padding.bottom);
         match self {
             Self::Area => width * height,
             Self::AspectRatioDeviation => (width / height - aspect_ratio).abs(),

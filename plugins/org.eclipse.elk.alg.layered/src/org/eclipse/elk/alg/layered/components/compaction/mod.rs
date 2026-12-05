@@ -88,9 +88,9 @@ pub(super) fn compact(graphs: &[LGraphRef], spacing: f64) -> (KVector, KVector) 
     let mut frame = Bounds::new();
     for graph in graphs {
         for node in collect_component_nodes(graph) {
-            let rect = node_bounds(&node);
-            frame.include(rect.get_top_left());
-            frame.include(rect.get_bottom_right());
+            let (top_left, bottom_right) = node_corners(&node);
+            frame.include(top_left);
+            frame.include(bottom_right);
         }
     }
     let components: Vec<_> = graphs
@@ -145,16 +145,17 @@ pub(super) fn compact(graphs: &[LGraphRef], spacing: f64) -> (KVector, KVector) 
     (size, offset)
 }
 
-fn node_bounds(node: &LNodeRef) -> ElkRectangle {
+fn node_corners(node: &LNodeRef) -> (KVector, KVector) {
     let mut node = node.lock();
     let pos = *node.shape().position_ref();
     let size = *node.shape().size_ref();
     let margin = node.margin();
-    ElkRectangle::with_values(
-        pos.x - margin.left,
-        pos.y - margin.top,
-        size.x + margin.left + margin.right,
-        size.y + margin.top + margin.bottom,
+    (
+        KVector::with_values(pos.x - margin.left, pos.y - margin.top),
+        KVector::with_values(
+            pos.x + size.x + margin.right,
+            pos.y + size.y + margin.bottom,
+        ),
     )
 }
 
@@ -225,7 +226,11 @@ fn transform(graph: &LGraphRef, frame: &Bounds) -> Component {
         if node.lock().node_type() == NodeType::ExternalPort {
             continue;
         }
-        hull.rectangle(node_bounds(node));
+        let (a, b) = node_corners(node);
+        hull.add(a);
+        hull.add(KVector::with_values(a.x, b.y));
+        hull.add(KVector::with_values(b.x, a.y));
+        hull.add(b);
         let edges = node.lock().outgoing_edges();
         for edge in edges {
             if !external(&edge) {

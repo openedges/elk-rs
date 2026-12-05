@@ -205,6 +205,7 @@ impl LayoutOptionData {
                 .ok()
                 .map(|value| Arc::new(value) as Arc<dyn Any + Send + Sync>),
             LayoutOptionType::Double => value_string
+                .trim_matches(|c: char| c <= '\u{0020}')
                 .parse::<f64>()
                 .ok()
                 .map(|value| Arc::new(value) as Arc<dyn Any + Send + Sync>),
@@ -244,7 +245,11 @@ impl LayoutOptionData {
                 }
             }
             LayoutOptionType::Int => value_string.parse::<i32>().ok().map(PropertyValue::Int),
-            LayoutOptionType::Double => value_string.parse::<f64>().ok().map(PropertyValue::Float),
+            LayoutOptionType::Double => value_string
+                .trim_matches(|c: char| c <= '\u{0020}')
+                .parse::<f64>()
+                .ok()
+                .map(PropertyValue::Float),
             LayoutOptionType::String => Some(PropertyValue::Resolved(Arc::new(
                 value_string.to_string(),
             ))),

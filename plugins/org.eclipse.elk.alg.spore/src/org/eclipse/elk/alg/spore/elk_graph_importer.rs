@@ -137,8 +137,8 @@ impl IGraphImporter<ElkNodeRef> for ElkGraphImporter {
             let rect = ElkRectangle::with_values(
                 vertex.x - half_width - self.spacing_node_node / 2.0 - margin.left,
                 vertex.y - half_height - self.spacing_node_node / 2.0 - margin.top,
-                width + self.spacing_node_node + margin.left + margin.right,
-                height + self.spacing_node_node + margin.top + margin.bottom,
+                width + self.spacing_node_node + (margin.left + margin.right),
+                height + self.spacing_node_node + (margin.top + margin.bottom),
             );
 
             let node = Node::new(vertex, rect);
@@ -258,8 +258,8 @@ impl IGraphImporter<ElkNodeRef> for ElkGraphImporter {
             property(elk_graph, SporeCompactionOptions::PADDING).unwrap_or(ElkPadding::new());
         ElkUtil::resize_node_with(
             elk_graph,
-            max_x - min_x + padding.left + padding.right,
-            max_y - min_y + padding.top + padding.bottom,
+            max_x - min_x + (padding.left + padding.right),
+            max_y - min_y + (padding.top + padding.bottom),
             true,
             true,
         );

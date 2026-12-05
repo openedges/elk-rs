@@ -461,7 +461,10 @@ impl LayoutMetaDataService {
         random_data
             .add_known_option_default(CoreOptions::SPACING_NODE_NODE.id(), arc_any(15.0_f64));
         random_data.add_known_option_default(CoreOptions::RANDOM_SEED.id(), arc_any(0_i32));
-        random_data.add_known_option_default(CoreOptions::ASPECT_RATIO.id(), arc_any(1.6_f64));
+        random_data.add_known_option_default(
+            CoreOptions::ASPECT_RATIO.id(),
+            arc_any(f64::from(1.6_f32)),
+        );
         self.register_layout_algorithm(random_data);
 
         let box_factory = AlgorithmFactory::new(|| Box::new(BoxLayoutProvider::new()));
@@ -485,7 +488,10 @@ impl LayoutMetaDataService {
         box_data.add_known_option_default(CoreOptions::EXPAND_NODES.id(), None);
         box_data.add_known_option_default(CoreOptions::NODE_SIZE_CONSTRAINTS.id(), None);
         box_data.add_known_option_default(CoreOptions::NODE_SIZE_OPTIONS.id(), None);
-        box_data.add_known_option_default(CoreOptions::ASPECT_RATIO.id(), arc_any(1.3_f64));
+        box_data.add_known_option_default(
+            CoreOptions::ASPECT_RATIO.id(),
+            arc_any(f64::from(1.3_f32)),
+        );
         box_data.add_known_option_default(CoreOptions::INTERACTIVE.id(), None);
         box_data.add_known_option_default(CoreOptions::NODE_SIZE_MINIMUM.id(), None);
         box_data.add_known_option_default(BoxLayouterOptions::BOX_PACKING_MODE.id(), None);

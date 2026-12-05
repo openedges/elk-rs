@@ -61,6 +61,9 @@ impl IGraphLayoutEngine for RandomLayoutProvider {
                 })
             };
 
+        let aspect_ratio = (aspect_ratio as f32) as f64;
+        let spacing = (spacing as f32) as f64;
+
         let seed = if random_seed != 0 {
             random_seed as u64
         } else {
@@ -117,8 +120,8 @@ fn randomize(
         set_node_location(node, x, y);
     }
 
-    let mut total_width = draw_width + padding.left + padding.right;
-    let mut total_height = draw_height + padding.top + padding.bottom;
+    let mut total_width = draw_width + (padding.left + padding.right);
+    let mut total_height = draw_height + (padding.top + padding.bottom);
 
     for source in &children {
         for edge in ElkGraphUtil::all_outgoing_edges(source) {
@@ -134,7 +137,7 @@ fn randomize(
 }
 
 const MAX_BENDS: i32 = 5;
-const RAND_FACT: f64 = 0.2;
+const RAND_FACT: f64 = 0.2_f32 as f64;
 
 fn randomize_edge(edge: &ElkEdgeRef, random: &mut Random, draw_width: f64, draw_height: f64) {
     let source_shape = {

@@ -186,3 +186,40 @@ fn parse_enum_and_enumset_options() {
     assert!(alignment.contains(&ContentAlignment::VBottom));
     assert!(alignment.contains(&ContentAlignment::HRight));
 }
+
+#[test]
+fn parse_double_option_trims_ascii_whitespace_like_java_double_value_of() {
+    use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::PropertyValue;
+
+    let service = LayoutMetaDataService::get_instance();
+    let double_option = service
+        .get_option_data(CoreOptions::SPACING_NODE_NODE.id())
+        .expect("spacing.nodeNode option");
+
+    for (raw, expected) in [
+        (" 50", 50.0),
+        ("\t33.5\n", 33.5),
+        (" \r 12.25 \t ", 12.25),
+    ] {
+        let parsed = double_option.parse_value(raw).expect("parse_value");
+        assert_eq!(*parsed.downcast_ref::<f64>().expect("f64"), expected);
+
+        let prop = double_option
+            .parse_property_value(raw)
+            .expect("parse_property_value");
+        match prop {
+            PropertyValue::Float(v) => assert_eq!(v, expected),
+            _ => panic!("expected PropertyValue::Float for {raw:?}"),
+        }
+    }
+
+    assert!(double_option.parse_value("   ").is_none());
+    assert!(double_option.parse_property_value("   ").is_none());
+
+    // Java Integer.valueOf does not trim whitespace.
+    let int_option = service
+        .get_option_data(CoreOptions::RANDOM_SEED.id())
+        .expect("randomSeed option");
+    assert!(int_option.parse_value(" 5").is_none());
+    assert!(int_option.parse_property_value(" 5").is_none());
+}

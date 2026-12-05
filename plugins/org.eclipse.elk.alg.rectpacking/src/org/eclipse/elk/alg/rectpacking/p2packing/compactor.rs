@@ -134,8 +134,8 @@ impl Compactor {
         let target_width = property(layout_graph, InternalProperties::TARGET_WIDTH).unwrap_or(0.0);
         let min_width = property(layout_graph, InternalProperties::MIN_WIDTH).unwrap_or(0.0);
 
-        let drawing_ratio = (drawing.drawing_width() + padding.left + padding.right)
-            / (drawing.drawing_height() + padding.top + padding.bottom);
+        let drawing_ratio = (drawing.drawing_width() + (padding.left + padding.right))
+            / (drawing.drawing_height() + (padding.top + padding.bottom));
         let children_len = {
             let mut graph_mut = layout_graph.borrow_mut();
             graph_mut.children().len()

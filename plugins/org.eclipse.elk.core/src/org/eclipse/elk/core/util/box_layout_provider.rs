@@ -1,6 +1,6 @@
 use std::cell::RefCell;
-use std::cmp::{Ordering, Reverse};
-use std::collections::{BinaryHeap, VecDeque};
+use std::cmp::Ordering;
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::MapPropertyHolder;
@@ -52,6 +52,8 @@ impl IGraphLayoutEngine for BoxLayoutProvider {
                     (spacing, padding, expand_nodes, interactive, packing_mode)
                 })
             };
+        // Match ELK Java BoxLayoutProvider.java:67 (`.floatValue()`).
+        let obj_spacing = (obj_spacing as f32) as f64;
 
         match packing_mode {
             PackingMode::Simple => place_boxes(
@@ -514,19 +516,16 @@ fn merge_and_place_mixed(
     _aspect_ratio: f64,
 ) -> Vec<GroupRef> {
     let mut cum_area = vec![0.0; groups.len()];
-    let mut heap: BinaryHeap<Reverse<GroupEntry>> = BinaryHeap::new();
-    let mut seq = 0;
+    let mut heap = JavaGroupPriorityQueue::with_capacity(groups.len());
     for group in groups {
-        let entry = GroupEntry::new(group, seq);
-        seq += 1;
-        heap.push(Reverse(entry));
+        heap.push(GroupEntry::new(group));
     }
 
     let mut index = 0usize;
     let mut to_be_placed: Vec<GroupRef> = Vec::new();
 
     while let Some(peek) = heap.peek() {
-        let box_group = peek.0.group.clone();
+        let box_group = peek.group.clone();
         let box_area = group_area(&box_group);
 
         if index > 1 && (box_area / 2.0 > cum_area[0]) {
@@ -552,17 +551,15 @@ fn merge_and_place_mixed(
                 inner_mut.size.reset().add(&group_size);
             }
 
-            heap.push(Reverse(GroupEntry::new(inner_group, seq)));
-            seq += 1;
+            heap.push(GroupEntry::new(inner_group));
             for group in to_be_placed.iter().skip(an_index + 1) {
-                heap.push(Reverse(GroupEntry::new(group.clone(), seq)));
-                seq += 1;
+                heap.push(GroupEntry::new(group.clone()));
             }
             to_be_placed.clear();
             index = 0;
             cum_area.fill(0.0);
         } else {
-            let entry = heap.pop().unwrap().0;
+            let entry = heap.poll().unwrap();
             if index > 0 {
                 cum_area[index] = cum_area[index - 1];
             }
@@ -625,44 +622,98 @@ fn merge_and_place_inc(
 #[derive(Clone)]
 struct GroupEntry {
     area: f64,
-    seq: usize,
     group: GroupRef,
 }
 
 impl GroupEntry {
-    fn new(group: GroupRef, seq: usize) -> Self {
+    fn new(group: GroupRef) -> Self {
         GroupEntry {
             area: group_area(&group),
-            seq,
             group,
         }
     }
 }
 
-impl PartialEq for GroupEntry {
-    fn eq(&self, other: &Self) -> bool {
-        self.area == other.area && self.seq == other.seq
+#[inline]
+fn java_double_cmp(a: f64, b: f64) -> Ordering {
+    if a < b {
+        Ordering::Less
+    } else if a > b {
+        Ordering::Greater
+    } else {
+        // Match java.lang.Double.compare (canonical NaN > +Inf, -0.0 < +0.0).
+        let ab = if a.is_nan() {
+            0x7ff8_0000_0000_0000_u64
+        } else {
+            a.to_bits()
+        };
+        let bb = if b.is_nan() {
+            0x7ff8_0000_0000_0000_u64
+        } else {
+            b.to_bits()
+        };
+        (ab as i64).cmp(&(bb as i64))
     }
 }
 
-impl Eq for GroupEntry {}
-
-impl PartialOrd for GroupEntry {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
+/// Binary min-heap matching OpenJDK `java.util.PriorityQueue` sift-up/sift-down order
+/// when comparing only group area (no insertion-order tie-breaker).
+struct JavaGroupPriorityQueue {
+    queue: Vec<GroupEntry>,
 }
 
-impl Ord for GroupEntry {
-    fn cmp(&self, other: &Self) -> Ordering {
-        match self
-            .area
-            .partial_cmp(&other.area)
-            .unwrap_or(Ordering::Equal)
-        {
-            Ordering::Equal => self.seq.cmp(&other.seq),
-            ord => ord,
+impl JavaGroupPriorityQueue {
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            queue: Vec::with_capacity(capacity),
         }
+    }
+
+    fn peek(&self) -> Option<&GroupEntry> {
+        self.queue.first()
+    }
+
+    fn push(&mut self, entry: GroupEntry) {
+        let mut k = self.queue.len();
+        self.queue.push(entry);
+        while k > 0 {
+            let parent = (k - 1) >> 1;
+            if java_double_cmp(self.queue[k].area, self.queue[parent].area) != Ordering::Less {
+                break;
+            }
+            self.queue.swap(k, parent);
+            k = parent;
+        }
+    }
+
+    fn poll(&mut self) -> Option<GroupEntry> {
+        if self.queue.is_empty() {
+            return None;
+        }
+        let last = self.queue.pop().unwrap();
+        if self.queue.is_empty() {
+            return Some(last);
+        }
+        let result = std::mem::replace(&mut self.queue[0], last);
+        let n = self.queue.len();
+        let half = n >> 1;
+        let mut k = 0;
+        while k < half {
+            let mut child = (k << 1) + 1;
+            let right = child + 1;
+            if right < n
+                && java_double_cmp(self.queue[child].area, self.queue[right].area)
+                    == Ordering::Greater
+            {
+                child = right;
+            }
+            if java_double_cmp(self.queue[k].area, self.queue[child].area) != Ordering::Greater {
+                break;
+            }
+            self.queue.swap(k, child);
+            k = child;
+        }
+        Some(result)
     }
 }
 

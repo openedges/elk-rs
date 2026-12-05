@@ -5,6 +5,29 @@
 
 ## 0.12.4 후속 버그 수정 (2026-12-05)
 
+### `Box` `GROUP_MIXED` 힙 순서, 실수 옵션 공백 트림, `junctionPoints` 부호, `floatValue()` 반올림, 부동소수점 합산 순서 및 코어 레이아우터 기본값 수정 (`openedges/elk-lean#3` 동일 이슈)
+
+- **원인 및 수정**:
+  - `org.eclipse.elk.core/util/box_layout_provider.rs`: `merge_and_place_mixed`가 동률 면적 타이브레이커(`seq`)가 있는 `BinaryHeap<Reverse<GroupEntry>>`를 사용해 ELK Java 0.12.2의 `java.util.PriorityQueue`(`Double.compare`만 비교, 삽입 순 타이브레이커 없음)와 동률 면적 추출 순서가 달라지던 문제를 OpenJDK `PriorityQueue`(`siftUp`/`siftDown` + `Double.compare` 비트 시맨틱)와 동일한 `JavaGroupPriorityQueue`로 교체해 해소했다. 또한 `BoxLayoutProvider::layout`에서 `SPACING_NODE_NODE`를 `BoxLayoutProvider.java:67`의 `.floatValue()`와 동일하게 `(obj_spacing as f32) as f64`로 변환했다(아레나·폴백 경로 공통).
+  - `org.eclipse.elk.core/data/layout_option_data.rs`: `parse_value`와 `parse_property_value`의 `LayoutOptionType::Double` 파싱에서 Java `Double.valueOf(String)`(`String.trim()`)과 동일하게 앞뒤 ASCII 제어·공백 문자(`<= '\u{0020}'`)를 제거하도록 수정했다(`Int`/`Boolean`/`String` 동작은 Java와 동일하게 유지).
+  - `org.eclipse.elk.core/util/elk_util.rs`: `determine_junction_points`가 `f64::signum()`(`0.0_f64.signum() == 1.0`)을 사용해 수평·수직 직교 세그먼트(`dx == 0.0` 또는 `dy == 0.0`)의 방향 비교가 Java `Math.signum`(`±0.0` → `±0.0`)과 달라져 `junctionPoints`가 누락/오탐되던 문제를 `ElkUtil::java_signum`으로 수정했다.
+  - `org.eclipse.elk.core/options/{box_layouter_options.rs, fixed_layouter_options.rs, random_layouter_options.rs}` 및 `data/mod.rs`: `BoxLayouterOptions`/`FixedLayouterOptions`/`RandomLayouterOptions`가 `CoreOptions`의 `Property`를 직접 별칭 참조해 `PADDING=12`·`SPACING_NODE_NODE=20`·`ASPECT_RATIO=None`·`RANDOM_SEED=None` 기본값이 적용되던 결함을 발견·수정해 `Core.melk` / ELK Java 0.12.2 `src-gen`과 동일한 알고리즘별 `Property::from_property` 기본값(`PADDING=15`, `SPACING_NODE_NODE=15`, `Box` `ASPECT_RATIO=1.3f`/`PRIORITY=0`, `Random` `ASPECT_RATIO=1.6f`/`RANDOM_SEED=0`) 및 메타데이터 기본값을 적용했다(`CoreOptions` 기본값 무변경 유지).
+  - `org.eclipse.elk.core/util/random_layout_provider.rs`: `RandomLayoutProvider.java:67-68, 137`과 동일하게 `aspect_ratio`/`spacing`에 `(x as f32) as f64` 반올림 및 `const RAND_FACT: f64 = 0.2_f32 as f64`를 적용하고, `draw_width + (padding.left + padding.right)` / `draw_height + (padding.top + padding.bottom)` 합산 순서를 일치시켰다.
+  - **부동소수점 합산 괄호 순서 1-ULP 일치 (총 8개 파일)**: `org.eclipse.elk.alg.layered/components/compaction/mod.rs`(`node_corners`로 `(pos.x - margin.left, pos.y - margin.top)` / `(pos.x + size.x + margin.right, pos.y + size.y + margin.bottom)` 직접 계산), `org.eclipse.elk.alg.layered/intermediate/final_spline_bendpoints_calculator.rs`, `org.eclipse.elk.alg.radial/intermediate/calculate_graph_size.rs`, `org.eclipse.elk.alg.spore/elk_graph_importer.rs`, `org.eclipse.elk.core/util/random_layout_provider.rs`, `org.eclipse.elk.alg.rectpacking/{rect_packing_layout_provider.rs, p2packing/compactor.rs, p1widthapproximation/best_candidate_filter.rs}`의 `padding`/`margin` 가로·세로 합산 순서를 Java `getHorizontal()`/`getVertical()` 평가 순서와 일치시켰다(`ElkUtil::resize_node`는 기존 `+=`로 이미 일치 확인).
+- **회귀 테스트 추가 (+9건)**:
+  - `plugins/org.eclipse.elk.graph.json/tests/all/core_layout_parity_regressions_test.rs` (7개 통합 테스트: `box` `GROUP_MIXED` PQ 동률 순서, 공백 포함 실수 옵션 파싱, 직교 간선 `junctionPoints` `java_signum`, `box` `spacing.nodeNode` `f32` 반올림, `random`/`box`/`layered` 컴팩션 1-ULP 합산 순서, `random` `aspectRatio`/`spacing`/`RAND_FACT` `f32` 반올림, `rectpacking` padding 1-ULP 합산 순서를 DOM·`layout_value`·`layout_json` 경로로 ELK Java 0.12.2 0-ULP 기대값과 비교)
+  - `plugins/org.eclipse.elk.core/tests/all/layout_option_parse_test.rs` (`parse_double_option_trims_ascii_whitespace_like_java_double_value_of`)
+  - `plugins/org.eclipse.elk.core/tests/all/layout_algorithm_metadata_test.rs` (`core_layouter_option_properties_match_algorithm_defaults`: 단독 격리 실행 포함, `Property::get_default()` · `LayoutAlgorithmData` 메타데이터 기본값 · `CoreOptions` 기본값 무변경 검증)
+- **검증**:
+  - `cargo build --workspace` 경고/오류 0건, `cargo clippy --workspace --all-targets -- -D warnings` 경고 0건, `cargo check -p org-eclipse-elk-wasm --target wasm32-unknown-unknown` 경고 0건
+  - `cargo test --workspace` **1,247 passed / 0 failed / 2 ignored** (단독 격리 실행 포함)
+  - `cargo test --release -p org-eclipse-elk-graph-json --test memory_allocations` 통과 (0B 잔존)
+  - **ELK Java `0.12.2` (`temurin-21.0.13+9.0.LTS` + Maven `3.9.16`) 전체 검증**:
+    - **`openedges/elk-lean#3` 및 보강 케이스 9종 네이티브 JVM 직접 검증**: `--abs-tol 1e-6` **9/9 일치** 및 `--abs-tol 0.0`(0-ULP 완전 일치) **9/9 일치** (`drift=0`, `total_diffs=0`)
+    - **Model parity (`MODEL_PARITY_STRICT=true`)**: **1,989/1,989 일치** (`total=1998`, `compared=1989`, `drift=0`, `skipped=9`, `errors=0`, `total_diffs=0`)
+    - **Strict full phase-step trace**: **1,997 정상(`byte_certified=1,997`) + 1 예상 예외 · 196,407단계 전체 일치** (`failed_models=0`, `status=pass`)
+  - 3라운드 독립 코드리뷰 CLEAN.
+
 ### `LongEdgeJoiner` 라이브 간선 조회, `NetworkSimplexPlacer` 유연 노드 판정, `cache_port_sides()` 정리 (`openedges/elk-lean#2` 동일 이슈)
 
 - **원인 및 수정**:

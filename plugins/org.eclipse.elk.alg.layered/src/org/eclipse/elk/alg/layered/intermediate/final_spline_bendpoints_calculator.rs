@@ -618,8 +618,8 @@ fn node_to_bounding_box(node: &LNodeRef) -> ElkRectangle {
     ElkRectangle::with_values(
         pos.x - margin.left,
         pos.y - margin.top,
-        size.x + margin.left + margin.right,
-        size.y + margin.top + margin.bottom,
+        size.x + (margin.left + margin.right),
+        size.y + (margin.top + margin.bottom),
     )
 }
 

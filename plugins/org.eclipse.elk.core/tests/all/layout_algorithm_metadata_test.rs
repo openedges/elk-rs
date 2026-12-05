@@ -106,3 +106,101 @@ fn box_packing_mode_option_is_registered_through_core_options() {
         .expect("box algorithm");
     assert!(box_algorithm.knows_option(CoreOptions::BOX_PACKING_MODE.id()));
 }
+
+#[test]
+fn core_layouter_option_properties_match_algorithm_defaults() {
+    use org_eclipse_elk_core::org::eclipse::elk::core::options::{
+        BoxLayouterOptions, FixedLayouterOptions, RandomLayouterOptions,
+    };
+
+    let service = LayoutMetaDataService::get_instance();
+
+    assert_eq!(
+        BoxLayouterOptions::PADDING.get_default(),
+        Some(ElkPadding::with_any(15.0))
+    );
+    assert_eq!(BoxLayouterOptions::SPACING_NODE_NODE.get_default(), Some(15.0));
+    assert_eq!(BoxLayouterOptions::PRIORITY.get_default(), Some(0));
+    assert_eq!(
+        BoxLayouterOptions::ASPECT_RATIO.get_default(),
+        Some(f64::from(1.3_f32))
+    );
+
+    assert_eq!(
+        FixedLayouterOptions::PADDING.get_default(),
+        Some(ElkPadding::with_any(15.0))
+    );
+
+    assert_eq!(
+        RandomLayouterOptions::PADDING.get_default(),
+        Some(ElkPadding::with_any(15.0))
+    );
+    assert_eq!(
+        RandomLayouterOptions::SPACING_NODE_NODE.get_default(),
+        Some(15.0)
+    );
+    assert_eq!(RandomLayouterOptions::RANDOM_SEED.get_default(), Some(0));
+    assert_eq!(
+        RandomLayouterOptions::ASPECT_RATIO.get_default(),
+        Some(f64::from(1.6_f32))
+    );
+
+    // CoreOptions defaults must remain unaffected by algorithm-specific properties.
+    assert_eq!(
+        CoreOptions::PADDING.get_default(),
+        Some(ElkPadding::with_any(12.0))
+    );
+    assert_eq!(CoreOptions::SPACING_NODE_NODE.get_default(), Some(20.0));
+    assert_eq!(CoreOptions::ASPECT_RATIO.get_default(), None);
+    assert_eq!(CoreOptions::PRIORITY.get_default(), None);
+    assert_eq!(CoreOptions::RANDOM_SEED.get_default(), None);
+
+    // LayoutAlgorithmData metadata defaults match Core.melk / Java MetaDataProvider.
+    let box_algo = service
+        .get_algorithm_data("org.eclipse.elk.box")
+        .expect("box algorithm");
+    assert_eq!(
+        *expect_value::<ElkPadding>(box_algo.default_value_any(CoreOptions::PADDING.id())),
+        ElkPadding::with_any(15.0)
+    );
+    assert_eq!(
+        *expect_value::<f64>(box_algo.default_value_any(CoreOptions::SPACING_NODE_NODE.id())),
+        15.0
+    );
+    assert_eq!(
+        *expect_value::<i32>(box_algo.default_value_any(CoreOptions::PRIORITY.id())),
+        0
+    );
+    assert_eq!(
+        *expect_value::<f64>(box_algo.default_value_any(CoreOptions::ASPECT_RATIO.id())),
+        f64::from(1.3_f32)
+    );
+
+    let fixed_algo = service
+        .get_algorithm_data("org.eclipse.elk.fixed")
+        .expect("fixed algorithm");
+    assert_eq!(
+        *expect_value::<ElkPadding>(fixed_algo.default_value_any(CoreOptions::PADDING.id())),
+        ElkPadding::with_any(15.0)
+    );
+
+    let random_algo = service
+        .get_algorithm_data("org.eclipse.elk.random")
+        .expect("random algorithm");
+    assert_eq!(
+        *expect_value::<ElkPadding>(random_algo.default_value_any(CoreOptions::PADDING.id())),
+        ElkPadding::with_any(15.0)
+    );
+    assert_eq!(
+        *expect_value::<f64>(random_algo.default_value_any(CoreOptions::SPACING_NODE_NODE.id())),
+        15.0
+    );
+    assert_eq!(
+        *expect_value::<i32>(random_algo.default_value_any(CoreOptions::RANDOM_SEED.id())),
+        0
+    );
+    assert_eq!(
+        *expect_value::<f64>(random_algo.default_value_any(CoreOptions::ASPECT_RATIO.id())),
+        f64::from(1.6_f32)
+    );
+}

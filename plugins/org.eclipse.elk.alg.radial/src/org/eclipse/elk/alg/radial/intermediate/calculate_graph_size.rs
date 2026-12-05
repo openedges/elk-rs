@@ -57,8 +57,8 @@ impl ILayoutProcessor<ElkNodeRef> for CalculateGraphSize {
 
         let mut offset = KVector::with_values(min_x_pos - padding.left, min_y_pos - padding.top);
 
-        let mut width = max_x_pos - min_x_pos + padding.left + padding.right;
-        let mut height = max_y_pos - min_y_pos + padding.top + padding.bottom;
+        let mut width = max_x_pos - min_x_pos + (padding.left + padding.right);
+        let mut height = max_y_pos - min_y_pos + (padding.top + padding.bottom);
 
         if center_on_root
         {
@@ -138,11 +138,11 @@ impl ILayoutProcessor<ElkNodeRef> for CalculateGraphSize {
                 .properties_mut();
             props.set_property(
                 CoreOptions::CHILD_AREA_WIDTH,
-                Some(width - padding.left - padding.right),
+                Some(width - (padding.left + padding.right)),
             );
             props.set_property(
                 CoreOptions::CHILD_AREA_HEIGHT,
-                Some(height - padding.top - padding.bottom),
+                Some(height - (padding.top + padding.bottom)),
             );
         }
 

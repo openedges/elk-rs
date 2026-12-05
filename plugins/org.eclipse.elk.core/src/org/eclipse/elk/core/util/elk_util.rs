@@ -971,8 +971,8 @@ impl ElkUtil {
                         let dy3 = p3.y - p1.y;
 
                         if (dx3 * dy2) == (dy3 * dx2)
-                            && dx2.signum() == dx3.signum()
-                            && dy2.signum() == dy3.signum()
+                            && Self::java_signum(dx2) == Self::java_signum(dx3)
+                            && Self::java_signum(dy2) == Self::java_signum(dy3)
                         {
                             if dx2.abs() < dx3.abs() || dy2.abs() < dy3.abs() {
                                 junction_points.add_vector(p2);
@@ -992,6 +992,17 @@ impl ElkUtil {
         }
 
         junction_points
+    }
+
+    #[inline]
+    fn java_signum(x: f64) -> f64 {
+        if x == 0.0 || x.is_nan() {
+            x
+        } else if x > 0.0 {
+            1.0
+        } else {
+            -1.0
+        }
     }
 
     fn get_points(section: &ElkEdgeSectionRef) -> Vec<KVector> {
