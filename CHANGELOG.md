@@ -5,6 +5,22 @@ All notable changes to elk-rs are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions correspond to the target ELK Java version (see `VERSIONING.md`).
 
+## [Unreleased]
+
+### Fixed
+
+- **Port of an edge that ends on a compound node (`INCLUDE_CHILDREN`)**: Removed a Rust-only y-compensation for edge-less EAST external port dummies in `HierarchicalNodeResizingProcessor::graph_layout_to_node`. With another edge crossing the same border of the compound, the port was moved away from the position ELK Java `0.12.2` and `elkjs 0.12.2` compute (76 to the left instead of 10 to the right in the reported `DOWN` graph).
+- **Edges that leave their hierarchy level (`SEPARATE_CHILDREN` and the default)**: `ElkGraphImporter::import_flat_graph_edges` now applies the `connectsToGraph || connectsSiblings` condition of Java `importFlatGraph`. Such an edge is left unrouted and the rest of the graph is laid out, instead of the whole layout failing with `UnsupportedGraphException` (`RuntimeError: unreachable` on WASM). Edges in scope with an unresolvable endpoint (elkjs#8, ticket 588) still raise the exception.
+- **`spacing.baseValue`**: `ElkGraphImporter` now calls `LayeredSpacings::with_base_value(...).apply(...)` for the top-level graph and for nested graphs of a hierarchical import, as Java does. The option was ignored before.
+
+### Removed
+
+- **Rust-only fallback edge sections**: `ElkGraphLayoutTransferrer` no longer generates a center-to-center section for an edge without a route. Like in Java, an edge that was not part of the layout run is left untouched.
+
+### Changed
+
+- **Regression coverage**: Added `hierarchy_parity_regressions_test.rs` (11 tests on the DOM and `layout_json` paths, expected values from ELK Java `0.12.2`), `binary_layout_covers_hierarchy_parity_regressions` in `binary_api.rs`, and `plugins/org.eclipse.elk.js/test/testHierarchyParity.test.js` (8 Vitest cases comparing `layout_json`, NAPI and WASM with `elkjs 0.12.2`).
+
 ## [0.12.5] - 2026-12-05
 
 ELK Java `v0.12.2` / `elkjs 0.12.2` parity bugfix release resolving four post-`0.12.4` parity regressions (`openedges/elk-lean#1`–`#4`), `JsonExporter` `PackingMode` / forward section-link export & `BoxLayouterOptions` metadata group preservation, and `elk.*` option-alias fallback guards across streaming JSON and binary NAPI/WASM paths, with 100% public API compatibility and zero parity drift.

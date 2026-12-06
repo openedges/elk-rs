@@ -32,8 +32,8 @@ use crate::org::eclipse::elk::alg::layered::graph::{
 };
 use crate::org::eclipse::elk::alg::layered::options::{
     CrossingMinimizationStrategy, CycleBreakingStrategy, GraphProperties, GroupOrderStrategy,
-    InternalProperties, LayeredOptions, LayeringStrategy, NodePromotionStrategy, OrderingStrategy,
-    Origin, OriginId, PortType,
+    InternalProperties, LayeredOptions, LayeredSpacings, LayeringStrategy, NodePromotionStrategy,
+    OrderingStrategy, Origin, OriginId, PortType,
 };
 
 pub struct ElkGraphImporter<'a> {
@@ -105,6 +105,11 @@ impl<'a> ElkGraphImporter<'a> {
             self.calculate_minimum_graph_size(elkgraph, &lgraph);
         }
 
+        // Apply a spacing configuration based on a base value (if it has been requested).
+        // The computed spacing values are set on the LGraph and not on the ElkGraph, so that
+        // a second layout run with a different base value is not affected by the first one.
+        Self::apply_spacing_base_value(&lgraph);
+
         let hierarchy_handling = self
             .graph_property(elkgraph, LayeredOptions::HIERARCHY_HANDLING)
             .unwrap_or(HierarchyHandling::Inherit);
@@ -133,6 +138,18 @@ impl<'a> ElkGraphImporter<'a> {
         }
 
         lgraph
+    }
+
+    /// Mirrors Java `LayeredSpacings.withBaseValue(...).apply(lgraph)`, which is only
+    /// invoked when `SPACING_BASE_VALUE` has been set explicitly. Spacing options that
+    /// were set explicitly are not overwritten.
+    fn apply_spacing_base_value(lgraph: &LGraphRef) {
+        let base_value = lgraph
+            .lock()
+            .get_property(LayeredOptions::SPACING_BASE_VALUE);
+        if let Some(base_value) = base_value {
+            LayeredSpacings::with_base_value(base_value).apply(lgraph);
+        }
     }
 
     fn import_hierarchical_graph(&mut self, elkgraph: &ElkNodeRef, lgraph: &LGraphRef) {
@@ -200,6 +217,8 @@ impl<'a> ElkGraphImporter<'a> {
                         nested_guard
                             .set_property(LayeredOptions::DIRECTION, Some(parent_graph_direction));
                     }
+                    // Apply a spacing configuration, for details see `import_graph`.
+                    Self::apply_spacing_base_value(&created_nested);
                     if self.should_calculate_minimum_graph_size(&child) {
                         let child_ports: Vec<ElkPortRef> = {
                             let mut child_mut = child.borrow_mut();
@@ -572,6 +591,32 @@ impl<'a> ElkGraphImporter<'a> {
                 is_self_loop && inside_self_loops_enabled && inside_self_loop_yo;
             if !is_hierarchical && is_inside_self_loop {
                 continue;
+            }
+
+            if !is_hierarchical {
+                // Java importFlatGraph: only transform the edge if it stays in the current
+                // level of hierarchy, i.e. it connects two children of `elkgraph` or a child
+                // with `elkgraph` itself. Edges that leave the level are left unrouted.
+                let source_is_child = source_node
+                    .borrow()
+                    .parent()
+                    .is_some_and(|parent| Rc::ptr_eq(&parent, elkgraph));
+                let target_is_child = target_node
+                    .borrow()
+                    .parent()
+                    .is_some_and(|parent| Rc::ptr_eq(&parent, elkgraph));
+                let connects_siblings = source_is_child && target_is_child;
+                let connects_to_graph = (source_is_child && Rc::ptr_eq(&target_node, elkgraph))
+                    ^ (target_is_child && Rc::ptr_eq(&source_node, elkgraph));
+                if !(connects_to_graph || connects_siblings) {
+                    if trace_edge_selection {
+                        eprintln!(
+                            "[import-edge-select] edge={} skip=leaves-hierarchy-level",
+                            edge_id_for_trace
+                        );
+                    }
+                    continue;
+                }
             }
 
             let parent_elk_graph =

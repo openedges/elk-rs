@@ -3,6 +3,48 @@
 - 본 문서는 기존 `AGENTS.md`의 `진행된 작업` 섹션을 분리 보관한 기록이다.
 - 신규 단계 완료 시 이 문서에 누적 기록하고, `AGENTS.md`의 핵심 스냅샷/우선순위를 동기화한다.
 
+## 0.12.5 이후 계층 레이아웃 패리티 수정 (2026-12-06, 미릴리스)
+
+### 복합 노드 자체 포트 위치, flat import 계층 이탈 간선, `spacing.baseValue` 수정
+
+- **배경**: Dart ELK 포트의 회귀 테스트(`compound_endpoint_port_test.dart`)를 ELK Java·`elkjs` `0.12.2`와 elk-rs `0.12.5`에서 실행한 외부 버그 리포트 2건을 재현했고, 검토 중 세 번째 차이(`spacing.baseValue` 미적용)를 추가로 찾았다. 세 건 모두 Java와 다르게 동작하는 Rust 쪽 결함이다. 작업 브랜치는 `fix/hierarchy-port-flat-edge-base-value-parity`이며 패키지 버전은 `0.12.5` 그대로다.
+- **원인 및 수정**:
+  - `org.eclipse.elk.alg.layered/intermediate/hierarchical_node_resizing_processor.rs` (`INCLUDE_CHILDREN`, 복합 노드 자체에서 끝나는 간선의 포트 위치):
+    - `graph_layout_to_node`에 Java `HierarchicalNodeResizingProcessor.graphLayoutToNode`에는 없는 Rust 전용 보정이 있었다(2026-02-17·02-19, 티켓 288·552용). EAST 쪽 external port dummy 가운데 간선이 없는 것이 정확히 1개이면 "순수 self-loop" dummy로 간주해 `port_position.y -= dummy_pos_y`를 적용했다.
+    - 복합 노드 자체가 끝점인 간선(`outer -> a`)의 포트는 복합 내부에 연결이 없어 간선 없는 external port dummy가 된다. 같은 변을 넘는 다른 간선(`da -> a`)이 함께 있으면 이 dummy가 보정 조건에 잘못 걸렸고, `DOWN`에서는 좌표가 전치되어 시작점이 경계 중앙에서 왼쪽으로 76 이동했다(Java·elkjs는 오른쪽으로 10).
+    - 보정과 보조 함수 4개(`is_pure_self_loop_external_dummy`, `external_dummy_edges`, `external_dummy_edge_count`, `edge_represents_self_loop`)를 삭제하고 Java처럼 `get_external_port_position_for_graph` 결과를 그대로 쓴다. 티켓 288·552를 포함한 전체 corpus 출력은 보정 유무와 무관하게 동일하다.
+  - `org.eclipse.elk.alg.layered/graph/transform/elk_graph_importer.rs` (flat import에서 계층을 벗어나는 간선):
+    - Java `ElkGraphImporter.importFlatGraph`(`ElkGraphImporter.java:276-282`)는 `connectsToGraph || connectsSiblings`인 간선만 변환하고 나머지는 건너뛴다. Rust `import_flat_graph_edges`에는 이 조건이 없어 모든 간선을 `transform_edge`에 넘겼고, 다른 계층의 끝점을 찾지 못해 `UnsupportedGraphException` panic으로 레이아웃 전체가 실패했다(native는 `Err`, WASM은 unwind가 없어 `RuntimeError: unreachable`).
+    - 같은 조건을 추가했다: 두 끝점이 모두 현재 그래프의 자식이거나, 한쪽이 자식이고 다른 쪽이 그래프 자신인 간선만 변환한다. `SEPARATE_CHILDREN`과 옵션 미지정(기본값) 모두 해당한다.
+    - 범위 안의 간선이 끝점을 찾지 못하는 경우(elkjs#8의 자식 → 자기 부모, 티켓 588)는 Java와 같이 계속 `UnsupportedGraphException`이다.
+  - `org.eclipse.elk.alg.layered/graph/transform/elk_graph_layout_transferrer.rs` (Rust 전용 fallback section 제거):
+    - 경로가 없는 간선에 두 끝점 중심을 잇는 section을 만들어 넣던 Rust 전용 `apply_fallback_sections`/`apply_fallback_sections_recursive`(2026-02-13)와 보조 함수 4개(`resolve_port_for_fallback`, `find_port_by_identifier`, `fallback_anchor_for_shape`, `fallback_anchor_for_port`)를 삭제했다. 위 필터만 적용하면 계층 이탈 간선에 Java에는 없는 section이 생겼다.
+    - Java처럼 레이아웃에 포함되지 않은 간선은 건드리지 않는다. 새 경로는 생기지 않고 입력에 있던 `sections`는 그대로 남는다. 전체 corpus 1,998개 출력은 fallback 유무와 무관하게 동일하다.
+  - `org.eclipse.elk.alg.layered/graph/transform/elk_graph_importer.rs` (`spacing.baseValue`):
+    - Java `ElkGraphImporter`는 최상위 그래프(`:130-133`)와 계층 import의 중첩 그래프(`:350-353`)에서 `SPACING_BASE_VALUE`가 설정되어 있으면 `LayeredSpacings.withBaseValue(...).apply(lgraph)`를 호출한다. Rust에는 `LayeredSpacings`가 포팅되어 있었지만 호출이 빠져 옵션이 무시됐다.
+    - `apply_spacing_base_value`를 추가해 `import_graph`와 `import_hierarchical_graph`의 같은 위치에서 호출한다. 명시적으로 설정한 간격은 덮어쓰지 않고, 기본값 `20`은 변화가 없으며, 중첩 그래프는 자신에게 설정된 값만 쓴다. `spacing.baseValue`, `elk.layered.spacing.baseValue`, `org.eclipse.elk.layered.spacing.baseValue`, 문자열 값 모두 동작한다.
+- **회귀 테스트 추가 (+12 Rust, +8 JS Vitest)** — Rust 기대 좌표는 모두 같은 입력에 대한 ELK Java `0.12.2` 출력이고, JS는 실행 시 `elkjs 0.12.2` 출력과 직접 비교한다:
+  - `plugins/org.eclipse.elk.graph.json/tests/all/hierarchy_parity_regressions_test.rs` (11건, DOM·`layout_json` 양경로): 리포트 그래프(`INCLUDE_CHILDREN` + `spacing.baseValue: 40`), `DOWN`/`UP`/`RIGHT`/`LEFT` 4방향, 경계 통과 간선이 없는 대조군, `SEPARATE_CHILDREN`·기본값에서 계층 이탈 간선(나가는 방향·들어오는 방향)이 `sections` 없이 `container`만 갖는지, elkjs#8 예외 유지, `spacing.baseValue` 키 4종·기본값 `20`·명시 간격 유지·중첩 그래프 적용 범위.
+  - `plugins/org.eclipse.elk.graph.json/src/org/eclipse/elk/graph/json/binary_api.rs`: `binary_layout_covers_hierarchy_parity_regressions` (NAPI/WASM 바이너리 프로토콜에서 노드 좌표, 간선 `container`·section 수 `0`·경로 검증).
+  - `plugins/org.eclipse.elk.js/test/testHierarchyParity.test.js` (8건): `layout_json`·NAPI·WASM 세 백엔드를 `elkjs 0.12.2`와 비교. elkjs#8 예외 건은 WASM을 제외한다(아래 참고).
+  - 수정 전 소스에서는 `hierarchy_parity_regressions_test` 11건 중 8건이 실패함을 확인했다.
+- **검증**:
+  - ELK Java `0.12.2` JVM 직접 대조: 재현·추가 그래프 30종(예외 1종 포함) 전부 일치(`sections` 키 부재와 `container` 포함).
+  - `cargo build --workspace` 오류/경고 0건, `cargo clippy --workspace --all-targets -- -D warnings` 경고 0건, `cargo check -p org-eclipse-elk-wasm --target wasm32-unknown-unknown` (기본 및 `+simd128`) 경고 0건, `bump_version.py --check` = `0.12.5`
+  - `cargo test --workspace` **1,267 passed / 0 failed / 2 ignored** (`0.12.5` 대비 +12)
+  - 작업 트리로 빌드한 로컬 NAPI(`darwin-arm64`)·WASM(`wasm-pack 0.13.1`, `+simd128`, web·nodejs)에서 Vitest **82/82 (18 files)** (`0.12.5` 대비 +8). 게시된 `0.12.5` 플랫폼 애드온은 `node_modules`에서 제거하고 실행했다.
+  - **Model parity (`MODEL_PARITY_STRICT=true`, ELK `v0.12.2` Java export 재사용)**: **1,989/1,989 일치** (`total=1998`, `compared=1989`, `drift=0`, `skipped=9`, `errors=0`, `total_diffs=0`)
+  - **Strict full phase-step trace (`verify_phase_corpus.py`, ELK `v0.12.2` + 3 패치 Java 기준 trace 재사용 — 패치·Java 커밋·입력 1,998개 해시 일치 확인)**: **1,997 정상 + 1 예상 예외 · 196,407단계 전체 일치** (`expected_inputs=1998`, `successful_layouts=1997`, `expected_errors=1`, `failed_models=0`, `status=pass`)
+  - 3-way JS parity (`--require-java`, `elkjs 0.12.2` + Java `0.12.2`, 로컬 빌드 백엔드): NAPI·Web WASM·Node CJS WASM 각 **550/550 Java 일치** (PASS 547 + ELKJS_DRIFT 3, `failures=0`)
+  - 실행하지 않은 항목: 정적 메타데이터·배선 parity, 1,998모델 릴리스 메모리 회귀, 성능 게이트(옵션·프로세서 구성과 핫패스 변경 없음), 다른 플랫폼 NAPI 빌드.
+- **코드리뷰**: `high` 단계 독립 리뷰에서 이번 변경으로 생긴 결함 0건. 임의 그래프 약 300개의 로컬 NAPI 출력을 `elkjs 0.12.2`와 비교해 세 변경 모두 일치를 확인했다. 문구 지적 2건(레이아웃에 포함되지 않은 간선은 "section이 없다"가 아니라 "건드리지 않는다")을 주석과 `TESTING.md` § 4.2에 반영했다.
+- **미수정 기존 결함 (리뷰에서 발견, `0.12.5`에도 있음, 이번 범위 밖)** — Java·elkjs·Rust에서 재현을 확인했고 후속 작업으로 남긴다:
+  - flat import에서 끝점 노드가 `elk.noLayout: true`인 간선: Java·elkjs는 `UnsupportedGraphException`, Rust는 해당 간선만 경로 없이 성공한다. Java `importFlatGraph`는 간선 자신의 `NO_LAYOUT`만 검사하는데 Rust `import_flat_graph_edges`는 끝점의 `NO_LAYOUT`도 건너뛴다(`importHierarchicalGraph`에만 있는 검사). 재현: `elk.algorithm: layered`, 자식 `a`, `b`, `c`(`elk.noLayout: true`), 간선 `a -> b`, `a -> c`.
+  - 같은 포트가 source이자 target인 간선 + 노드 2개 이상: Java·elkjs는 정상 배치, Rust는 `ComponentsProcessor::split`에서 포트 lock을 잡은 채 같은 포트를 다시 lock해 멈춘다(`components_processor.rs`). 재현: 자식 `c`(포트 `p3`), `d`, 간선 `p3 -> p3`.
+- **참고**:
+  - WASM은 unwind가 없어 ELK 예외를 모두 `RuntimeError: unreachable`로 보고한다(기존 동작). 리포트의 `SEPARATE_CHILDREN` 사례는 예외 자체가 없어져 해소됐지만, elkjs#8 같은 실제 예외는 WASM에서 여전히 예외 이름이 전달되지 않는다.
+  - `0.12.5`는 이미 태그·게시되어 공개 수정판에는 패키지 버전 상향이 필요하다(`VERSIONING.md` § 1). 이번 작업에서는 올리지 않았고, `README.md`/`VERSIONING.md`의 릴리스 수치도 릴리스 준비 때 갱신한다.
+
 ## 0.12.5 패리티 버그 수정 및 릴리스 준비 (2026-12-05)
 
 ### 릴리스 준비 및 Round 1 코드·테스트·CI·문서 보강 (`0.12.5`, 2026-12-05)

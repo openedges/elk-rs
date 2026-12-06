@@ -312,7 +312,10 @@ inputs), with Rust processor tests and `test/testElk012.test.js`,
 `test/testElk0122.test.js`, and `test/testElk0125.test.js` covering second node
 placement, inherited flexibility, port/label refresh, layer unzipping, ELK
 `0.12.2` regressions, and `0.12.5` parity fixes (`#1`–`#4` & `elk.*` binary
-fallback). The ELK `0.12.2` 550-model run has 547 `PASS` and 3 `ELKJS_DRIFT`
+fallback). `test/testHierarchyParity.test.js` compares hierarchical layered
+layouts (compound ports beside a border crossing, edges that leave their
+hierarchy level, `spacing.baseValue`) with `elkjs` on `layout_json`, NAPI and
+WASM. The ELK `0.12.2` 550-model run has 547 `PASS` and 3 `ELKJS_DRIFT`
 classifications per backend (after `elkjs 0.12.2` restored DisCo); all 550 Rust
 outputs match independently exported Java JSON. See the
 [ELK 0.12.2 port report](tests/upgrade_0_12_2.md) and
@@ -553,17 +556,35 @@ accounts for every input and permits only the explicit matching error in
 | ELKJS drift | GWT artifact | 20 | elk-rs matches Java 100%; only elkjs diverges (y-offset, floating-point) |
 | Static parity (`custom/0.11.0` only) | extension option | 1 | `org.eclipse.elk.layered.layering.ignoreEdgeInLayer` is an elk-rs extension with no Java ELK 0.11.0 counterpart, so `algorithm_option_support` (layered 153 vs 152) and `algorithm_option_default` (1 extra pair) report it; both are non-strict and `main` is 152/152 |
 
-### 4.2 Unsupported cross-hierarchy edges (corrected 2026-10-23)
+### 4.2 Cross-hierarchy edges (corrected 2026-10-23, refined 2026-12-06)
 
-The importer now reports `UnsupportedGraphException` when an edge endpoint is
-outside the supported layout scope. The JSON layout API converts this into
-`Err`; it no longer silently drops the edge. Ticket 588 is an explicit negative
-fixture and both engines must return that exception. Its input remains in the
-full-corpus denominator.
+The importer follows ELK Java `ElkGraphImporter` for both kinds of edge that a
+layout run cannot route:
 
-The earlier graceful-skip workaround did not match Java semantics. It is removed;
+- **Edge that leaves the hierarchy level (flat import).** Under
+  `SEPARATE_CHILDREN`, which is also what a graph without the option resolves to,
+  `importFlatGraph` only transforms an edge that connects two children of the
+  graph being laid out, or a child with that graph. Any other edge is not part
+  of that layout run and is left untouched: it gets no route, so the result has
+  no `sections` for it unless the input already had some (its `container` is
+  still reported), and the rest of the graph is laid out, as in Java and elkjs.
+  Use `INCLUDE_CHILDREN` to have such an edge routed.
+- **Edge in scope whose endpoint cannot be resolved.** The importer reports
+  `UnsupportedGraphException`, which the JSON layout API converts into `Err`.
+  Examples are elkjs#8 (a child connected to its own parent) and ticket 588.
+  Ticket 588 is an explicit negative fixture and both engines must return that
+  exception. Its input remains in the full-corpus denominator.
+  Open difference: under a flat import, elk-rs leaves an edge to a sibling with
+  `elk.noLayout: true` unrouted, where Java raises the exception (`HISTORY.md`,
+  2026-12-06).
+
+Two Rust-only behaviours that did not match Java are removed: the earlier
+graceful skip of every unresolved edge (2026-10-23) and the center-to-center
+fallback section that was generated for an edge without a route (2026-12-06).
 `elk_live_examples_test` and the full workspace suite pass. The per-example
 30-second timeout remains. See the [validation report](tests/phase_trace_audit.md).
+Regression tests: `plugins/org.eclipse.elk.graph.json/tests/all/hierarchy_parity_regressions_test.rs`
+and `plugins/org.eclipse.elk.js/test/testHierarchyParity.test.js`.
 
 ### 4.3 Stale Maven Cache (Java Export)
 

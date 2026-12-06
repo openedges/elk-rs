@@ -1776,4 +1776,187 @@ mod tests {
             assert_eq!(port_idx, enc.ports.len());
         }
     }
+
+    fn collect_nodes_pre_order<'a>(node: &'a Value, nodes: &mut Vec<&'a Value>) {
+        nodes.push(node);
+        if let Some(children) = node.get("children").and_then(Value::as_array) {
+            for child in children {
+                collect_nodes_pre_order(child, nodes);
+            }
+        }
+    }
+
+    fn collect_edges_in_encoder_order<'a>(node: &'a Value, edges: &mut Vec<&'a Value>) {
+        if let Some(own) = node.get("edges").and_then(Value::as_array) {
+            edges.extend(own.iter());
+        }
+        if let Some(children) = node.get("children").and_then(Value::as_array) {
+            for child in children {
+                collect_edges_in_encoder_order(child, edges);
+            }
+        }
+    }
+
+    /// The reference values went through a JSON text round trip, which `serde_json` only
+    /// parses back exactly with its `float_roundtrip` feature.
+    fn assert_matches_json(actual: f64, expected: &Value, label: &str) {
+        let expected = expected.as_f64().unwrap();
+        assert!(
+            (actual - expected).abs() <= 1e-9,
+            "{label}: expected {expected}, got {actual}"
+        );
+    }
+
+    #[test]
+    fn binary_layout_covers_hierarchy_parity_regressions() {
+        // `outer -> a` ends on the compound node, `da -> a` crosses its border.
+        let graph = |layout_options: Value| {
+            json!({
+                "id": "root",
+                "layoutOptions": layout_options,
+                "children": [
+                    { "id": "outer", "children": [{ "id": "da", "width": 152, "height": 44 }] },
+                    { "id": "a", "width": 152, "height": 44 }
+                ],
+                "edges": [
+                    { "id": "outer-a", "sources": ["outer"], "targets": ["a"] },
+                    { "id": "da-a", "sources": ["da"], "targets": ["a"] }
+                ]
+            })
+        };
+        // (graph, start x of `outer-a`, y of `a`, section count of `da-a`), from ELK Java 0.12.2
+        let cases = [
+            // SEPARATE_CHILDREN (explicit and as the default): `da-a` stays unrouted.
+            (
+                graph(json!({
+                    "elk.algorithm": "layered", "elk.direction": "DOWN",
+                    "elk.hierarchyHandling": "SEPARATE_CHILDREN"
+                })),
+                100.0,
+                100.0,
+                0usize,
+            ),
+            (
+                graph(json!({ "elk.algorithm": "layered", "elk.direction": "DOWN" })),
+                100.0,
+                100.0,
+                0usize,
+            ),
+            // spacing.baseValue scales the layer distance.
+            (
+                graph(json!({
+                    "elk.algorithm": "layered", "elk.direction": "DOWN", "spacing.baseValue": 40
+                })),
+                100.0,
+                120.0,
+                0usize,
+            ),
+            // INCLUDE_CHILDREN: the port of `outer-a` sits beside the border crossing.
+            (
+                graph(json!({
+                    "elk.algorithm": "layered", "elk.direction": "DOWN",
+                    "elk.hierarchyHandling": "INCLUDE_CHILDREN", "spacing.baseValue": 40
+                })),
+                113.33333333333334,
+                125.0,
+                1usize,
+            ),
+        ];
+
+        for (idx, (g, own_start_x, a_y, crossing_sections)) in cases.iter().enumerate() {
+            let expected: Value =
+                serde_json::from_str(&layout_json(&g.to_string(), "{}").unwrap()).unwrap();
+            let (bin_in, enc) = TestEncoder::encode(g);
+            let bin_out = layout_binary(&bin_in).unwrap();
+            assert_eq!(read_u32(&bin_out, 0), STATUS_OK, "case {idx} status");
+            assert!(enc.ports.is_empty() && enc.labels.is_empty());
+
+            // Node geometry, in the encoder's pre-order: root, outer, da, a.
+            let mut nodes = Vec::new();
+            collect_nodes_pre_order(&expected, &mut nodes);
+            assert_eq!(nodes.len(), enc.nodes.len());
+            for (ni, node) in nodes.iter().enumerate() {
+                let off = 4 + ni * 32;
+                for (fi, field) in ["x", "y", "width", "height"].iter().enumerate() {
+                    assert_matches_json(
+                        read_f64(&bin_out, off + fi * 8),
+                        &node[field],
+                        &format!("case {idx} node {ni} {field}"),
+                    );
+                }
+            }
+            assert_eq!(nodes[3]["id"], "a");
+            assert!(
+                (read_f64(&bin_out, 4 + 3 * 32 + 8) - a_y).abs() <= 1e-6,
+                "case {idx} y of a"
+            );
+
+            // Edge records: container, section count, junction point count, sections.
+            let mut edges = Vec::new();
+            collect_edges_in_encoder_order(&expected, &mut edges);
+            assert_eq!(edges.len(), enc.edges.len());
+            let mut off = 4 + enc.nodes.len() * 32;
+            for (ei, edge) in edges.iter().enumerate() {
+                let sections = edge
+                    .get("sections")
+                    .and_then(Value::as_array)
+                    .map_or(&[][..], Vec::as_slice);
+                let container = read_u32(&bin_out, off) as usize;
+                assert_eq!(
+                    nodes[container]["id"], edge["container"],
+                    "case {idx} edge {ei} container"
+                );
+                assert_eq!(
+                    read_u32(&bin_out, off + 4) as usize,
+                    sections.len(),
+                    "case {idx} edge {ei} section count"
+                );
+                assert_eq!(read_u32(&bin_out, off + 8), 0, "case {idx} edge {ei} junctions");
+                off += 12;
+
+                if ei == 0 {
+                    assert_eq!(edge["id"], "outer-a");
+                    assert_eq!(sections.len(), 1, "case {idx} outer-a is routed");
+                    assert!(
+                        (read_f64(&bin_out, off) - own_start_x).abs() <= 1e-6,
+                        "case {idx} start x of outer-a"
+                    );
+                } else {
+                    assert_eq!(edge["id"], "da-a");
+                    assert_eq!(sections.len(), *crossing_sections, "case {idx} da-a sections");
+                }
+
+                for (si, section) in sections.iter().enumerate() {
+                    let points = [
+                        (&section["startPoint"], off),
+                        (&section["endPoint"], off + 16),
+                    ];
+                    for (point, point_off) in points {
+                        let label = format!("case {idx} edge {ei} section {si}");
+                        assert_matches_json(read_f64(&bin_out, point_off), &point["x"], &label);
+                        assert_matches_json(read_f64(&bin_out, point_off + 8), &point["y"], &label);
+                    }
+                    // Skip the start/end points and the incoming/outgoing shape references.
+                    off += 40;
+                    let bends = section
+                        .get("bendPoints")
+                        .and_then(Value::as_array)
+                        .map_or(&[][..], Vec::as_slice);
+                    assert_eq!(
+                        read_u32(&bin_out, off) as usize,
+                        bends.len(),
+                        "case {idx} edge {ei} section {si} bend count"
+                    );
+                    off += 4;
+                    for bend in bends {
+                        let label = format!("case {idx} edge {ei} section {si} bend");
+                        assert_matches_json(read_f64(&bin_out, off), &bend["x"], &label);
+                        assert_matches_json(read_f64(&bin_out, off + 8), &bend["y"], &label);
+                        off += 16;
+                    }
+                }
+            }
+            assert_eq!(off, bin_out.len(), "case {idx} consumed the whole output");
+        }
+    }
 }

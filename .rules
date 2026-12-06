@@ -44,8 +44,12 @@
 7. 커밋 (`<scope>: <summary>`)
 8. 불가/예외 사항은 `HISTORY.md`에 사유와 대안을 기록
 
-## 현재 핵심 스냅샷 (2026-12-05, `0.12.5` ELK `0.12.2` 패리티 버그 수정 릴리스)
-- **`0.12.5` 릴리스 준비 (`releases/0.12.0` / `v0.12.5`, ELK Java `v0.12.2` / `elkjs 0.12.2` 라인 정렬, 공개 JSON/facade/npm API 100% 호환 유지)**:
+## 현재 핵심 스냅샷 (2026-12-06, `0.12.5` 이후 계층 레이아웃 패리티 수정 — 미릴리스)
+- **`0.12.5` 이후 계층 레이아웃 패리티 수정 (`fix/hierarchy-port-flat-edge-base-value-parity`, 패키지 버전 `0.12.5` 유지·미릴리스)**:
+  - ELK Java·`elkjs` `0.12.2`와 다른 계층 레이아웃 동작 3건을 수정했다: `INCLUDE_CHILDREN`에서 복합 노드 자체가 끝점인 간선의 포트 위치(Rust 전용 EAST external port dummy `y` 보정 제거), flat import(`SEPARATE_CHILDREN`·기본값)에서 계층을 벗어나는 간선(Java `importFlatGraph`의 `connectsToGraph || connectsSiblings` 조건 추가 — 해당 간선만 경로 없이 남기고 나머지를 배치), `spacing.baseValue` 미적용(`LayeredSpacings::with_base_value` 호출 추가). 경로 없는 간선에 중심 간 section을 만들던 Rust 전용 fallback도 제거했다. 회귀 테스트는 `hierarchy_parity_regressions_test.rs`(11건), `binary_layout_covers_hierarchy_parity_regressions`, `plugins/org.eclipse.elk.js/test/testHierarchyParity.test.js`(8건)이다.
+  - 게이트: build/Clippy(`-D warnings`)/WASM(기본·`+simd128`) 경고 0건, workspace 테스트 **1,267 passed / 0 failed / 2 ignored**, Model parity **1,989/1,989** (`drift=0`, `skipped=9`), Strict phase-step trace **1,997 정상 + 1 예상 예외 · 196,407단계 일치** (`status=pass`), 로컬 NAPI·WASM 빌드 기준 JS Vitest **82/82**, 3-way JS parity **NAPI·Web WASM·Node CJS WASM 각 550/550 Java 일치**, `high` 코드리뷰에서 이번 변경으로 생긴 결함 0건.
+  - 미수정 기존 결함 2건(끝점이 `elk.noLayout`인 간선의 예외 누락, 같은 포트를 잇는 간선의 `ComponentsProcessor::split` 멈춤)과 공개 수정판에 필요한 버전 상향은 `HISTORY.md`에 기록했다.
+- **최신 공개 릴리스 (`0.12.5`, 2026-12-05 — `releases/0.12.0` / `v0.12.5`, ELK Java `v0.12.2` / `elkjs 0.12.2` 라인 정렬, 공개 JSON/facade/npm API 100% 호환 유지)**:
   - `0.12.4` 이후 발견된 ELK `0.12.2` 패리티 버그 4건(`openedges/elk-lean#1`–`#4`: 단독 `insideSelfLoops.yo` 라우팅·`edgeCoords`, `LongEdgeJoiner`/`NetworkSimplexPlacer`/포트 사이드 캐시, `Box` `GROUP_MIXED` PQ·`Double` 공백 트림·`junctionPoints` `java_signum`·`f32` 반올림·1-ULP 합산 순서·코어 레이아우터 기본값, `JsonExporter` 단축 키·JDK 21 `Double.toString`·양방향 섹션 링크)을 수정하고, `JsonExporter` `PackingMode` 직렬화·전방 섹션 링크 ID 사전 등록·`BoxLayouterOptions::apply` 메타데이터 그룹 덮어쓰기 수정, `stream_json.rs`/`binary_api.rs`/`binary-codec.js` `elk.*` 별칭 pre-layout 폴백 가드, `mise.toml`/`parity.yml` Java 21(`temurin-21.0.13+9.0.LTS`)·Maven `3.9.16` 핀 및 `plugins/org.eclipse.elk.js/test/testElk0125.test.js`(+4건)을 반영했다.
   - 최종 게이트: `bump_version.py --check` = `0.12.5`, build/Clippy(`-D warnings`)/WASM(기본·`+simd128`) 경고 0건, workspace 테스트 **1,255 passed / 0 failed / 2 ignored**, 정적 메타데이터·배선 **12/12 `ok`**, Model parity **1,989/1,989** (`drift=0`), Strict phase-step trace **1,997 정상(`byte_certified=1,997`) + 1 예상 예외 · 196,407단계 일치** (`status=pass`), 1,998모델 릴리스 메모리 회귀 잔존 **0B·0건**, recursive 60 ms 예산 **8/8 통과**, JS Vitest **74건** (`0.12.4` 검증 70/70 + `testElk0125.test.js` +4건; 패키지 빌드/CI에서 실행).
 - **이전 공개 릴리스 (`0.12.4`, 2026-12-02 — Track A~B 9단계 성능 최적화, `releases/0.12.0` / `v0.12.4`)**:
@@ -126,7 +130,7 @@
   - Phase-step trace: `1997/1997` match, `0` drift (100%)
   - 수정 전후 1,998/1,998 JSON 결과 동일. workspace test 1,021 passed / 0 failed / 2 ignored, build/clippy warning 0건.
   - 현재 머신 Rust A/B 성능: 전체 26개 평균 22.588→23.049ms(+2.04%), layered_xlarge 중앙값 +0.31%. Stress 대형 입력 별도 측정 +5.66%는 후속 프로파일링 대상이며 성능 무회귀로 판정하지 않음 (`HISTORY.md` 참조).
-- **알려진 strict gate 실패**: 없음. Unsupported 계층 edge는 조용히 생략하지 않고 명시적 예외로 처리한다. live-example 테스트도 통과한다.
+- **알려진 strict gate 실패**: 없음. 계층 edge는 Java와 동일하게 처리한다: flat import(`SEPARATE_CHILDREN`·기본값)에서 현재 계층을 벗어나는 edge는 `sections` 없이 남기고 나머지를 배치하며, 범위 안에서 끝점을 찾지 못하는 edge(588, elkjs#8)는 명시적 예외로 처리한다. live-example 테스트도 통과한다.
 - **원격 CI (0.12.0, `163ce307`)**: CI39356401621(1,032passed/0failed/2ignored, warning0), Java parity39356404335(5/5 및 정적검사), perf39356407064(8/8), release rehearsal39356401700(NAPI6개·web/NodeWASM·npm7개/crates18개 dry-run) 모두 성공. 실제 CI tarball의 Node18.0/24.19 native/WASM 세로딩모드12/12 통과. 이전 CI 수정 이력은 `HISTORY.md` 참조.
 - `213_componentsCompaction.elkt`: 원본 Java의 NaN 출력 때문에 원본 비교에서 차이가 남는다. Rust는 별도 수정 Java reference와 최종·중간 결과가 일치한다.
 
