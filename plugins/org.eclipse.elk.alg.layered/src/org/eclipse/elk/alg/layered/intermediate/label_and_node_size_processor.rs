@@ -2141,9 +2141,7 @@ fn ensure_clockwise_port_order(node: &LNodeRef, port_constraints: PortConstraint
     {
         let mut node_guard = node.lock();
         *node_guard.ports_mut() = sorted_ports;
-        if node_guard.are_port_sides_cached() {
-            node_guard.cache_port_sides();
-        }
+        node_guard.refresh_port_side_indices();
     }
 }
 

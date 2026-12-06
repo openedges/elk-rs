@@ -629,34 +629,82 @@ javap -c -classpath "$jar_path" org.eclipse.elk.alg.layered.intermediate.loops.S
 
 See the "Failure Analysis Loop" section in `tests/PARITY.md`.
 
-### 4.5 Layered Differences Outside the Model Corpus (2026-12-06)
+### 4.5 Layered Differences Outside the Model Corpus (2026-12-07)
 
 Found by comparing small graphs with ELK Java `0.12.2` across layered option
 combinations. No model of the corpus reaches them, so the parity gates do not
-show them. Reproducing graphs are in `HISTORY.md` (2026-12-06).
+show them. Reproducing graphs are in `HISTORY.md` (2026-12-06 and 2026-12-07).
+
+Fixed differences are regression cases in `tests/layered_java_parity/`
+(`<name>.input.json`, the ELK Java output `<name>.expected.json`, and the Java
+result of every case in `references.json`). They are read by
+`layered_java_parity_fixtures_test.rs`, `binary_layout_covers_layered_java_parity_fixtures`
+and `plugins/org.eclipse.elk.js/test/testLayeredJavaParity.test.js`. To check
+the fixtures against ELK Java, or to write them again with `--write`:
+
+```sh
+python3 -B tests/layered_java_parity/java/check_reference.py \
+  --classpath "$ELK_REFERENCE_CLASSPATH"
+```
+
+The classpath holds the compiled modules of unmodified ELK `v0.12.2` (core,
+graph, graph.json, alg.common, alg.layered) and their dependencies.
+
+Graphs for which both engines fail, with different exception classes (Java has
+an internal error, elk-rs reports an `org.eclipse.elk.core.*` exception from
+the same processor):
 
 - **Inside self loop from a compound port to the same port** (port on a side
-  along the layout direction): both engines fail. Java reports a
-  `ConcurrentModificationException` or a `NullPointerException`, elk-rs an
-  `UnsupportedGraphException` from the same processor.
-- **Open: post-compaction with an edge from a port to the same port.** Java
-  fails with `IllegalStateException: Invalid hitboxes for scanline constraint
-  calculation`, elk-rs returns a layout. The Rust scanline only rejects the same
-  node twice, Java's `TreeSet` rejects every interval with an equal centre.
-- **Open: `nodePlacement.strategy: NETWORK_SIMPLEX` with a self loop on a node
-  with ports.** Node positions differ.
-- **Open: `wrapping.strategy: MULTI_EDGE`.** elk-rs wraps a two-layer graph that
-  Java leaves in one row.
-- **Open: `compaction.postCompaction.strategy: EDGE_LENGTH`.** The x of one
-  junction point differs by 1 in a five-node cycle.
-- **Open: edge to a port with `elk.noLayout: true`.** Java leaves the port
-  alone and attaches the edge to a new port; elk-rs places the excluded port.
-- **Open: edge between two ports of the root graph.** `layout_json` puts one of
-  the ports on the opposite side; the binary NAPI/WASM path agrees with Java.
-- **Open: inside self loop between two different ports on a side across the
-  layout direction (`INCLUDE_CHILDREN`, compound without inner edges).** Java
-  fails with an `ArrayIndexOutOfBoundsException` in `LayerSweepTypeDecider`,
-  elk-rs returns a layout.
+  along the layout direction): Java `ConcurrentModificationException` or
+  `NullPointerException`, elk-rs `UnsupportedGraphException`.
+- **Inside self loop between two ports on a side across the layout direction**
+  (compound without an edge between a port and a child): Java
+  `ArrayIndexOutOfBoundsException` in `LayerSweepTypeDecider`, elk-rs
+  `UnsupportedGraphException`.
+- **Post-compaction with two hitboxes that have the same centre x** (for
+  example an edge from a port to the same port): Java `IllegalStateException`,
+  elk-rs `UnsupportedConfigurationException` with the same message.
+- **`NETWORK_SIMPLEX` node placement of a flexible node with self loop ports**:
+  Java `IllegalStateException`, elk-rs `UnsupportedConfigurationException` with
+  the same message.
+- **`NETWORK_SIMPLEX` node placement of a node with flexible port positions and
+  the port of a self loop on a side along the layout direction** (for example a
+  `FIXED_SIDE` node with `nodeFlexibility.default: PORT_POSITION`): Java
+  `NullPointerException` in `NetworkSimplexPlacer.applyPositions`, elk-rs
+  `UnsupportedGraphException`.
+
+Remaining differences:
+
+- **Open: port with free constraints that has an incoming and an outgoing
+  edge.** No `InvertedPortProcessor` runs for a graph without fixed port
+  sides, so the port goes to the input side and its outgoing edge leaves from
+  there. Java's crossing counters read port positions of an earlier layer pair
+  for such an edge. Java fails for most of these graphs
+  (`ArrayIndexOutOfBoundsException` in `BinaryIndexedTree`, or a
+  `NullPointerException` in the greedy switch counter); elkjs fails for some
+  and lays out others; elk-rs always returns a layout. Where Java and elkjs
+  lay the graph out (seen with `crossingMinimization.greedySwitch.type: OFF`),
+  elk-rs can order the nodes of a layer differently.
+- **Open: node with fixed port sides whose ports are on the sides against the
+  edge flow** (seen with `elk.direction: LEFT`, inputs on WEST and outputs on
+  EAST of a `FIXED_SIDE` node). Java and elkjs agree; elk-rs orders the nodes of
+  a layer differently. The first differing step is
+  `LayerSweepCrossingMinimizer`. `0.12.2` has the same difference.
+- **Open: hierarchical port on a side across the layout direction with
+  `POLYLINE` or `SPLINES` edge routing** (port constraints of the compound
+  node `FIXED_SIDE` or stricter; for example a NORTH port with
+  `elk.direction: RIGHT`). Java fails with a `NullPointerException`: in
+  `BetweenLayerEdgeTwoNodeCrossingsCounter` (greedy switch) if two or more
+  edges use the port, in `SplineSegment.anchorY` with `SPLINES`. elkjs fails
+  with a `TypeError`. elk-rs returns a layout, because the two places skip the
+  missing entry (`between_layer_edge_two_node_crossings_counter.rs`
+  `add_adjacency_of`, `spline_segment.rs` `anchor_y`).
+- **By design: external ports of the root graph** (`CUSTOM_FEATURES.md`). For
+  a root graph whose port is connected to a child, Java fails with a
+  `NullPointerException` (elkjs with a `TypeError`) and elk-rs lays the graph
+  out. For a root graph with `portConstraints` of `FIXED_SIDE` or stricter,
+  Java leaves the root ports where the input puts them and elk-rs places them
+  as external ports.
 
 ---
 

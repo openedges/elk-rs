@@ -244,7 +244,7 @@ impl GraphStats {
             .unwrap_or(Direction::Undefined);
         let aspect_ratio = graph
             .get_property(LayeredOptions::ASPECT_RATIO)
-            .unwrap_or(1.0);
+            .unwrap_or(LayeredOptions::ASPECT_RATIO_DEFAULT);
         let correction = graph
             .get_property(LayeredOptions::WRAPPING_CORRECTION_FACTOR)
             .unwrap_or(1.0);

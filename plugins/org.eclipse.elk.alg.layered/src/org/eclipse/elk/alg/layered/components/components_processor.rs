@@ -351,7 +351,7 @@ fn combine_simple_row(components: &[LGraphRef], target: &LGraphRef) {
         (
             target_guard
                 .get_property(LayeredOptions::ASPECT_RATIO)
-                .unwrap_or(1.6),
+                .unwrap_or(LayeredOptions::ASPECT_RATIO_DEFAULT),
             target_guard
                 .get_property(LayeredOptions::SPACING_COMPONENT_COMPONENT)
                 .unwrap_or(20.0),
@@ -366,7 +366,7 @@ fn combine_simple_row(components: &[LGraphRef], target: &LGraphRef) {
         max_row_width = max_row_width.max(size.x);
         total_area += size.x * size.y;
     }
-    max_row_width = max_row_width.max(total_area.sqrt() * aspect_ratio);
+    max_row_width = max_row_width.max(row_width_for_area(total_area, aspect_ratio));
 
     place_components_in_rows(
         &ordered_components,
@@ -743,9 +743,9 @@ fn place_components_in_rows_group(components: &[LGraphRef], spacing: f64) -> KVe
     let aspect_ratio = {
         let component_guard = components.first().unwrap().lock();
         component_guard.get_property(LayeredOptions::ASPECT_RATIO)
-            .unwrap_or(1.6)
+            .unwrap_or(LayeredOptions::ASPECT_RATIO_DEFAULT)
     };
-    max_row_width = max_row_width.max(total_area.sqrt() * aspect_ratio);
+    max_row_width = max_row_width.max(row_width_for_area(total_area, aspect_ratio));
 
     let mut xpos = 0.0f64;
     let mut ypos = 0.0f64;
@@ -794,7 +794,7 @@ fn combine_model_order_row(components: &[LGraphRef], target: &LGraphRef) {
         (
             target_guard
                 .get_property(LayeredOptions::ASPECT_RATIO)
-                .unwrap_or(1.6),
+                .unwrap_or(LayeredOptions::ASPECT_RATIO_DEFAULT),
             target_guard
                 .get_property(LayeredOptions::SPACING_COMPONENT_COMPONENT)
                 .unwrap_or(20.0),
@@ -809,7 +809,7 @@ fn combine_model_order_row(components: &[LGraphRef], target: &LGraphRef) {
         max_row_width = max_row_width.max(size.x);
         total_area += size.x * size.y;
     }
-    max_row_width = max_row_width.max(total_area.sqrt() * aspect_ratio);
+    max_row_width = max_row_width.max(row_width_for_area(total_area, aspect_ratio));
 
     place_components_in_rows_model_order(components, target, max_row_width, component_spacing);
 
@@ -1184,6 +1184,12 @@ fn shift_node_and_outgoing_edges(node: &LNodeRef, offset_x: f64, offset_y: f64) 
     }
 }
 
+/// The row width that gives rows of the components the aspect ratio, for the total area of
+/// the components. Java computes it as `(float) Math.sqrt(totalArea) * aspectRatio`.
+fn row_width_for_area(total_area: f64, aspect_ratio: f64) -> f64 {
+    (total_area.sqrt() as f32) as f64 * aspect_ratio
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -1193,6 +1199,20 @@ mod tests {
     use crate::org::eclipse::elk::alg::layered::components::components_processor::sort_components_by_priority;
     use crate::org::eclipse::elk::alg::layered::graph::{LGraph, LNode};
     use crate::org::eclipse::elk::alg::layered::options::LayeredMetaDataProvider;
+
+    #[test]
+    fn row_width_for_area_rounds_the_square_root_to_a_float() {
+        use super::{row_width_for_area, LayeredOptions};
+
+        // Java: `(float) Math.sqrt(totalArea) * aspectRatio`.
+        let total_area = 163_321.962_54_f64;
+        let aspect_ratio = LayeredOptions::ASPECT_RATIO_DEFAULT;
+        assert_eq!(aspect_ratio, 1.600_000_023_841_858);
+        let row_width = row_width_for_area(total_area, aspect_ratio);
+        assert_eq!(row_width, f64::from(total_area.sqrt() as f32) * aspect_ratio);
+        assert_ne!(row_width, total_area.sqrt() * aspect_ratio);
+        assert_ne!(row_width, total_area.sqrt() * 1.6);
+    }
 
     #[test]
     fn sort_components_by_priority_keeps_input_order_for_ties() {

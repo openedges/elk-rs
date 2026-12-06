@@ -2175,9 +2175,7 @@ impl AbstractBarycenterPortDistributor {
         {
             let mut node_guard = node.lock();
             *node_guard.ports_mut() = ports;
-            if node_guard.are_port_sides_cached() {
-                node_guard.cache_port_sides();
-            }
+            node_guard.refresh_port_side_indices();
         }
     }
 
@@ -2262,10 +2260,8 @@ impl AbstractBarycenterPortDistributor {
                     }
                 }
             }
-            if node_guard.are_port_sides_cached()
-                && (!already_sorted || !snap.node_ports_sorted_by_side(flat))
-            {
-                node_guard.cache_port_sides();
+            if !already_sorted || !snap.node_ports_sorted_by_side(flat) {
+                node_guard.refresh_port_side_indices();
             }
         }
         self.sort_port_ids_buf = port_ids;

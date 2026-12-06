@@ -394,15 +394,8 @@ impl NetworkSimplexPlacer {
             self.flexible_where_space_permits_edges.push(node_size_edge);
         }
 
-        let (west_port_refs, east_port_refs) = {
-            let s = self.sync();
-            let nid = s.node_id(node).unwrap();
-            let west: Vec<LPortRef> = s.arena().node_ports_by_side(nid, PortSide::West)
-                .iter().map(|&pid| s.port_ref(pid).clone()).collect();
-            let east: Vec<LPortRef> = s.arena().node_ports_by_side(nid, PortSide::East)
-                .iter().map(|&pid| s.port_ref(pid).clone()).collect();
-            (west, east)
-        };
+        let west_port_refs = java_port_side_view(node, PortSide::West);
+        let east_port_refs = java_port_side_view(node, PortSide::East);
         let mut west_ports_rev = west_port_refs;
         west_ports_rev.reverse();
         self.transform_ports(&west_ports_rev, &corners);
@@ -562,20 +555,32 @@ impl NetworkSimplexPlacer {
             .weight(weight)
             .delta(src_delta)
             .source(dummy.clone())
-            .target(self.port_map[&port_key(&source_port)].clone())
+            .target(self.port_rep(&source_port))
             .create();
 
         let right = NEdge::of_origin(origin)
             .weight(weight)
             .delta(tgt_delta)
             .source(dummy)
-            .target(self.port_map[&port_key(&target_port)].clone())
+            .target(self.port_rep(&target_port))
             .create();
 
         let edge_id = edge_id(edge);
         if edge_id < self.edge_reps.len() {
             self.edge_reps[edge_id] = Some(EdgeRep { left, right });
         }
+    }
+
+    /// The auxiliary node of a port (Java `portMap.get(port)`), as the end point of an
+    /// auxiliary edge.
+    ///
+    /// A port has none if it is not in the port side view that it belongs to (see
+    /// `java_port_side_view`). Java then fails in `NEdge.create()` with this message.
+    fn port_rep(&self, port: &LPortRef) -> NNodeRef {
+        self.port_map
+            .get(&port_key(port))
+            .cloned()
+            .unwrap_or_else(|| panic!("NEdge must have a source and target NNode specified."))
     }
 
     fn insert_in_layer_edge_auxiliary_edges(&mut self, graph: &LGraph) {
@@ -639,11 +644,11 @@ impl NetworkSimplexPlacer {
                         continue;
                     };
 
-                    let port_rep = self.port_map.get(&port_key(&port)).cloned();
+                    let port_rep = self.port_rep(&port);
                     let dummy_rep = self.node_reps[node_id(&dummy_node)]
                         .as_ref()
                         .map(|rep| rep.head.clone());
-                    let (Some(port_rep), Some(dummy_rep)) = (port_rep, dummy_rep) else {
+                    let Some(dummy_rep) = dummy_rep else {
                         continue;
                     };
 
@@ -686,15 +691,8 @@ impl NetworkSimplexPlacer {
             for node in nodes {
                 let node_id_val = node_id(&node);
 
-                let (south_ports, north_ports) = {
-                    let s = self.sync();
-                    let nid = s.node_id(&node).unwrap();
-                    let south: Vec<LPortRef> = s.arena().node_ports_by_side(nid, PortSide::South)
-                        .iter().map(|&pid| s.port_ref(pid).clone()).collect();
-                    let north: Vec<LPortRef> = s.arena().node_ports_by_side(nid, PortSide::North)
-                        .iter().map(|&pid| s.port_ref(pid).clone()).collect();
-                    (south, north)
-                };
+                let south_ports = java_port_side_view(&node, PortSide::South);
+                let north_ports = java_port_side_view(&node, PortSide::North);
 
                 for port in south_ports {
                     let dummy = {
@@ -839,15 +837,18 @@ impl NetworkSimplexPlacer {
                         };
                         for (port, is_ew) in &port_info {
                             if *is_ew {
-                                if let Some(n_node) = self.port_map.get(&port_key(port)) {
-                                    let layer_val = {
-                                        let node_guard = n_node.lock();
-                                        node_guard.layer
-                                    } as f64;
-                                    {
-                                        let mut port_guard = port.lock();
-                                        port_guard.shape().position().y = layer_val - min_y;
-                                    }
+                                // Java reads the auxiliary node of every such port and
+                                // fails for a port without one (`NullPointerException`).
+                                let Some(n_node) = self.port_map.get(&port_key(port)) else {
+                                    panic!("{PORT_WITHOUT_POSITION_MESSAGE}");
+                                };
+                                let layer_val = {
+                                    let node_guard = n_node.lock();
+                                    node_guard.layer
+                                } as f64;
+                                {
+                                    let mut port_guard = port.lock();
+                                    port_guard.shape().position().y = layer_val - min_y;
                                 }
                             }
                         }
@@ -861,7 +862,7 @@ impl NetworkSimplexPlacer {
                         }
 
                         if nf.is_flexible_size_where_space_permits() {
-                            let south_ports = node_guard.port_side_view(PortSide::South);
+                            let south_ports = node_guard.port_side_view_like_java(PortSide::South);
                             drop(node_guard);
                             for port in south_ports {
                                 {
@@ -1225,19 +1226,11 @@ impl NetworkSimplexPlacer {
             layer_guard.nodes().clone()
         };
         for node in &left_nodes {
-            let (east_port_refs, east_outgoing): (Vec<LPortRef>, Vec<Vec<LEdgeRef>>) = {
-                let s = self.sync();
-                let nid = s.node_id(node).unwrap();
-                let pids = s.arena().node_ports_by_side(nid, PortSide::East);
-                let refs: Vec<LPortRef> = pids.iter().map(|&pid| s.port_ref(pid).clone()).collect();
-                let outs: Vec<Vec<LEdgeRef>> = pids.iter().map(|&pid| {
-                    s.arena().port_outgoing_edges(pid).iter()
-                        .map(|&eid| s.edge_ref(eid).clone())
-                        .collect()
-                }).collect();
-                (refs, outs)
-            };
-            for (_port, outgoing) in east_port_refs.iter().zip(east_outgoing.iter()) {
+            let east_outgoing: Vec<Vec<LEdgeRef>> = java_port_side_view(node, PortSide::East)
+                .iter()
+                .map(|port| port.lock().outgoing_edges().clone())
+                .collect();
+            for outgoing in &east_outgoing {
                 for edge in outgoing {
                     // Extract ports WITHOUT holding edge lock during property checks
                     let (source_port, target_port) = {
@@ -1273,19 +1266,13 @@ impl NetworkSimplexPlacer {
             layer_guard.nodes().clone()
         };
         for node in right_nodes.into_iter().rev() {
-            let (west_port_refs, west_incoming): (Vec<LPortRef>, Vec<Vec<LEdgeRef>>) = {
-                let s = self.sync();
-                let nid = s.node_id(&node).unwrap();
-                let pids = s.arena().node_ports_by_side(nid, PortSide::West);
-                let refs: Vec<LPortRef> = pids.iter().map(|&pid| s.port_ref(pid).clone()).collect();
-                let incs: Vec<Vec<LEdgeRef>> = pids.iter().map(|&pid| {
-                    s.arena().port_incoming_edges(pid).iter()
-                        .map(|&eid| s.edge_ref(eid).clone())
-                        .collect()
-                }).collect();
-                (refs, incs)
-            };
-            for (_port, incoming) in west_port_refs.iter().zip(west_incoming.iter()) {
+            // The order of the edges of a port matters below. It is the order of the port's
+            // own list; the arena lists the incoming edges of a port by their source port.
+            let west_incoming: Vec<Vec<LEdgeRef>> = java_port_side_view(&node, PortSide::West)
+                .iter()
+                .map(|port| port.lock().incoming_edges().clone())
+                .collect();
+            for incoming in &west_incoming {
                 for edge in incoming {
                     // Extract ports WITHOUT holding edge lock during property checks
                     let (source_port, target_port) = {
@@ -1313,25 +1300,25 @@ impl NetworkSimplexPlacer {
                     }
 
                     if !open_edges.is_empty() {
-                        let mut idx = open_edges.len();
-                        while idx > 0 {
-                            idx -= 1;
-                            let last = open_edges[idx].clone();
-                            if Arc::ptr_eq(&last, edge) {
-                                if idx < open_edges.len() {
-                                    open_edges.remove(idx);
-                                }
-                                break;
-                            } else {
-                                let last_id = edge_id(&last);
-                                let edge_id_val = edge_id(edge);
-                                if last_id < self.crossing.len() {
-                                    self.crossing[last_id] = true;
-                                }
-                                if edge_id_val < self.crossing.len() {
-                                    self.crossing[edge_id_val] = true;
-                                }
+                        // Java walks the open edges from the end with a list iterator and
+                        // stops at the first one without looking at it: that edge is neither
+                        // marked as crossing `edge` nor removed. It matters for an edge that
+                        // is not open, which happens for the port side views of a node whose
+                        // self loop ports were restored (see `java_port_side_view`).
+                        let mut idx = open_edges.len() - 1;
+                        while idx > 0 && !Arc::ptr_eq(&open_edges[idx], edge) {
+                            let last_id = edge_id(&open_edges[idx]);
+                            let edge_id_val = edge_id(edge);
+                            if last_id < self.crossing.len() {
+                                self.crossing[last_id] = true;
                             }
+                            if edge_id_val < self.crossing.len() {
+                                self.crossing[edge_id_val] = true;
+                            }
+                            idx -= 1;
+                        }
+                        if idx > 0 {
+                            open_edges.remove(idx);
                         }
                     }
                 }
@@ -1559,13 +1546,8 @@ fn is_flexible_node(graph: &LGraph, node: &LNodeRef) -> bool {
             .get_property(LayeredOptions::SPACING_PORTS_SURROUNDING)
             .unwrap_or_else(|| ElkMargin::with_any(port_spacing));
 
-        let (west_count, east_count) = {
-            let mut node_guard = node.lock();
-            (
-                node_guard.port_side_view(PortSide::West).len(),
-                node_guard.port_side_view(PortSide::East).len(),
-            )
-        };
+        let west_count = java_port_side_view(node, PortSide::West).len();
+        let east_count = java_port_side_view(node, PortSide::East).len();
         let size_y = { node.lock().shape().size_ref().y };
         let required_west_height = additional_port_spacing.top
             + additional_port_spacing.bottom
@@ -1583,6 +1565,25 @@ fn is_flexible_node(graph: &LGraph, node: &LNodeRef) -> bool {
     }
 
     true
+}
+
+/// The error for a port of a node with flexible port positions that the placement has no
+/// position for.
+///
+/// Only the ports of the port side views get an auxiliary node (see `java_port_side_view`),
+/// so a port that is on the west or east side but in neither view has none. An edge at such
+/// a port fails earlier (`port_rep`); this is the port without one.
+const PORT_WITHOUT_POSITION_MESSAGE: &str = "org.eclipse.elk.core.UnsupportedGraphException: The \
+     network simplex node placement has no position for a port of a node with flexible port \
+     positions. This happens for the port of a self loop on a side along the layout direction; \
+     ELK Java fails for the same graph with a NullPointerException.";
+
+/// Java `LNode.getPortSideView`: the ports at the positions that the side had when the port
+/// sides were cached. For a node that got the ports of its self loops back since then, they
+/// are not the ports of that side. Java works with them in this processor, so the result
+/// depends on them.
+fn java_port_side_view(node: &LNodeRef, side: PortSide) -> Vec<LPortRef> {
+    node.lock().port_side_view_like_java(side)
 }
 
 fn edge_type_weight(node_type1: NodeType, node_type2: NodeType) -> f64 {

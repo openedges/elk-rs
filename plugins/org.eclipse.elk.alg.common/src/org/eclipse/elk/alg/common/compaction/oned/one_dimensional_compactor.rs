@@ -223,6 +223,13 @@ impl OneDimensionalCompactor {
     }
 
     pub fn is_locked_group(&self, group: &CGroupRef, direction: Direction) -> bool {
+        if let Some(locked) = self
+            .lock_fun
+            .as_ref()
+            .and_then(|lock_fun| lock_fun.is_group_locked(group, direction))
+        {
+            return locked;
+        }
         let nodes = group.borrow().c_nodes.clone();
         for node in &nodes {
             if self.is_locked_node(node, direction) {

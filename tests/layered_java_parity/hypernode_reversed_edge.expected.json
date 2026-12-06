@@ -1,0 +1,97 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered"
+  },
+  "children": [
+    {
+      "id": "a",
+      "width": 40.0,
+      "height": 30.0,
+      "layoutOptions": {
+        "elk.hypernode": true
+      },
+      "x": 72.0,
+      "y": 12.0
+    },
+    {
+      "id": "b",
+      "width": 40.0,
+      "height": 30.0,
+      "x": 12.0,
+      "y": 12.0
+    }
+  ],
+  "edges": [
+    {
+      "id": "ab",
+      "sources": [
+        "a"
+      ],
+      "targets": [
+        "b"
+      ],
+      "sections": [
+        {
+          "id": "ab_s0",
+          "startPoint": {
+            "x": 72.0,
+            "y": 22.0
+          },
+          "endPoint": {
+            "x": 52.0,
+            "y": 22.0
+          },
+          "incomingShape": "a",
+          "outgoingShape": "b"
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "ba",
+      "sources": [
+        "b"
+      ],
+      "targets": [
+        "a"
+      ],
+      "sections": [
+        {
+          "id": "ba_s0",
+          "startPoint": {
+            "x": 52.0,
+            "y": 32.0
+          },
+          "endPoint": {
+            "x": 72.0,
+            "y": 22.0
+          },
+          "bendPoints": [
+            {
+              "x": 62.0,
+              "y": 32.0
+            },
+            {
+              "x": 62.0,
+              "y": 22.0
+            }
+          ],
+          "incomingShape": "b",
+          "outgoingShape": "a"
+        }
+      ],
+      "junctionPoints": [
+        {
+          "x": 62.0,
+          "y": 22.0
+        }
+      ],
+      "container": "root"
+    }
+  ],
+  "x": 0.0,
+  "y": 0.0,
+  "width": 124.0,
+  "height": 54.0
+}

@@ -1,0 +1,111 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.hierarchyHandling": "INCLUDE_CHILDREN"
+  },
+  "children": [
+    {
+      "id": "a",
+      "width": 60,
+      "height": 40
+    },
+    {
+      "id": "b",
+      "width": 60,
+      "height": 40
+    },
+    {
+      "id": "c",
+      "width": 60,
+      "height": 40,
+      "ports": [
+        {
+          "id": "p",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.port.side": "EAST",
+            "elk.noLayout": true
+          }
+        },
+        {
+          "id": "q",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.port.side": "WEST"
+          }
+        }
+      ],
+      "layoutOptions": {
+        "elk.portConstraints": "FIXED_ORDER"
+      }
+    },
+    {
+      "id": "o",
+      "children": [
+        {
+          "id": "x",
+          "width": 60,
+          "height": 40,
+          "ports": [
+            {
+              "id": "xp",
+              "width": 5,
+              "height": 5,
+              "layoutOptions": {
+                "elk.noLayout": true
+              }
+            }
+          ]
+        },
+        {
+          "id": "y",
+          "width": 60,
+          "height": 40
+        }
+      ],
+      "edges": [
+        {
+          "id": "xy",
+          "sources": [
+            "xp"
+          ],
+          "targets": [
+            "y"
+          ]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "ab",
+      "sources": [
+        "a"
+      ],
+      "targets": [
+        "b"
+      ]
+    },
+    {
+      "id": "ao",
+      "sources": [
+        "a"
+      ],
+      "targets": [
+        "o"
+      ]
+    },
+    {
+      "id": "axp",
+      "sources": [
+        "a"
+      ],
+      "targets": [
+        "xp"
+      ]
+    }
+  ]
+}

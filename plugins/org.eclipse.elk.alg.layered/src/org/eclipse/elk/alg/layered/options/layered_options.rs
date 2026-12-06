@@ -878,6 +878,10 @@ impl LayeredOptions {
         &INTERACTIVE_REFERENCE_POINT_PROPERTY;
     pub const ALIGNMENT: &'static LazyLock<Property<Alignment>> = CoreOptions::ALIGNMENT;
     pub const ASPECT_RATIO: &'static LazyLock<Property<f64>> = CoreOptions::ASPECT_RATIO;
+    /// The value of `ASPECT_RATIO` for a graph that does not set it. Java declares this
+    /// default of the algorithm as the `float` literal `1.6f`; as a `double` that is
+    /// `1.600000023841858`, not `1.6`.
+    pub const ASPECT_RATIO_DEFAULT: f64 = 1.6_f32 as f64;
     pub const COMMENT_BOX: &'static LazyLock<Property<bool>> = CoreOptions::COMMENT_BOX;
     pub const DIRECTION: &'static LazyLock<Property<Direction>> = CoreOptions::DIRECTION;
     pub const EDGE_ROUTING: &'static LazyLock<Property<EdgeRouting>> = CoreOptions::EDGE_ROUTING;

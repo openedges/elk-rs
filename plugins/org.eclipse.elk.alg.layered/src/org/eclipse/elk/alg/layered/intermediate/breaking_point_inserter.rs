@@ -91,6 +91,11 @@ impl BreakingPointInserter {
         }
 
         let graph_ref = graph_ref_for(graph);
+        // Java walks the layers with a list iterator and counts them in `idx`. The two
+        // layers that it adds for a cut go before the cursor of the iterator: the walk
+        // does not visit them and `idx` does not count them, so the cut indexes stay those
+        // of the layers of the input. `position` is the cursor in the list of layers.
+        let mut position = 0usize;
         let mut idx = 0usize;
         let mut cut_index = 0usize;
         let mut next_cut = cuts[cut_index] as usize;
@@ -99,8 +104,8 @@ impl BreakingPointInserter {
         let mut already_split: Vec<LEdgeRef> = Vec::new();
         let mut open_edges: Vec<LEdgeRef> = Vec::new();
 
-        while idx < graph.layers().len() {
-            let layer = graph.layers()[idx].clone();
+        while position < graph.layers().len() {
+            let layer = graph.layers()[position].clone();
             let nodes = layer
                 .lock().nodes().clone();
 
@@ -122,9 +127,10 @@ impl BreakingPointInserter {
 
             if idx + 1 == next_cut {
                 let bp_layer1 = Layer::new(&graph_ref);
-                graph.layers_mut().insert(idx + 1, bp_layer1.clone());
+                graph.layers_mut().insert(position + 1, bp_layer1.clone());
                 let bp_layer2 = Layer::new(&graph_ref);
-                graph.layers_mut().insert(idx + 2, bp_layer2.clone());
+                graph.layers_mut().insert(position + 2, bp_layer2.clone());
+                position += 2;
 
                 for original_edge in open_edges.clone() {
                     if !contains_edge(&already_split, &original_edge) {
@@ -213,6 +219,7 @@ impl BreakingPointInserter {
             }
 
             idx += 1;
+            position += 1;
         }
 
         no_split_edges

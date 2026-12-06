@@ -1,0 +1,109 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered"
+  },
+  "children": [
+    {
+      "id": "outer",
+      "layoutOptions": {
+        "elk.layered.compaction.connectedComponents": true,
+        "elk.direction": "DOWN"
+      },
+      "ports": [
+        {
+          "id": "op0",
+          "width": 5,
+          "height": 5
+        }
+      ],
+      "children": [
+        {
+          "id": "c0",
+          "width": 40,
+          "height": 50
+        },
+        {
+          "id": "c1",
+          "width": 60,
+          "height": 30
+        },
+        {
+          "id": "c2",
+          "width": 20,
+          "height": 200
+        },
+        {
+          "id": "c3",
+          "width": 60,
+          "height": 80
+        },
+        {
+          "id": "c4",
+          "width": 140,
+          "height": 120
+        },
+        {
+          "id": "c5",
+          "width": 90,
+          "height": 30
+        },
+        {
+          "id": "c6",
+          "width": 90,
+          "height": 80
+        },
+        {
+          "id": "c7",
+          "width": 90,
+          "height": 30
+        }
+      ],
+      "edges": [
+        {
+          "id": "e0",
+          "sources": [
+            "c0"
+          ],
+          "targets": [
+            "c6"
+          ]
+        },
+        {
+          "id": "e1",
+          "sources": [
+            "c0"
+          ],
+          "targets": [
+            "c7"
+          ]
+        },
+        {
+          "id": "x0",
+          "sources": [
+            "op0"
+          ],
+          "targets": [
+            "c5"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "z",
+      "width": 60,
+      "height": 40
+    }
+  ],
+  "edges": [
+    {
+      "id": "oz",
+      "sources": [
+        "op0"
+      ],
+      "targets": [
+        "z"
+      ]
+    }
+  ]
+}

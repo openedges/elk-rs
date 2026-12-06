@@ -6,6 +6,13 @@ use crate::org::eclipse::elk::alg::layered::graph::{
 use crate::org::eclipse::elk::alg::layered::options::{InternalProperties, LayeredOptions, Origin};
 use crate::org::eclipse::elk::alg::layered::p3order::counting::IInitializable;
 
+/// The error for a graph that has a layer without nodes when its node order is computed.
+const EMPTY_LAYER_MESSAGE: &str = "org.eclipse.elk.core.UnsupportedGraphException: A graph has a \
+     layer without nodes when the order of its nodes is computed. This happens for an inside \
+     self loop between two ports that are on a side across the layout direction, if the node \
+     has no edge between a port and a child; ELK Java fails for the same graph with an \
+     ArrayIndexOutOfBoundsException.";
+
 pub struct LayerSweepTypeDecider {
     node_info: Vec<Vec<NodeInfo>>,
     l_graph: LGraphRef,
@@ -253,6 +260,11 @@ impl LayerSweepTypeDecider {
 
 impl IInitializable for LayerSweepTypeDecider {
     fn init_at_layer_level(&mut self, layer_index: usize, node_order: &[Vec<LNodeRef>]) {
+        // Java reads the first node of the layer and fails for a layer without nodes
+        // (`ArrayIndexOutOfBoundsException`).
+        if node_order.get(layer_index).is_some_and(|layer| layer.is_empty()) {
+            panic!("{EMPTY_LAYER_MESSAGE}");
+        }
         if let Some(first_node) = node_order.get(layer_index).and_then(|layer| layer.first()) {
             if let Some(layer) = first_node
                 .lock().layer()

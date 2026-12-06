@@ -1960,6 +1960,127 @@ mod tests {
         }
     }
 
+    /// The ports of all nodes, in the pre-order in which the encoder visits the nodes.
+    fn collect_ports_in_encoder_order<'a>(node: &'a Value, ports: &mut Vec<&'a Value>) {
+        if let Some(own) = node.get("ports").and_then(Value::as_array) {
+            ports.extend(own.iter());
+        }
+        if let Some(children) = node.get("children").and_then(Value::as_array) {
+            for child in children {
+                collect_ports_in_encoder_order(child, ports);
+            }
+        }
+    }
+
+    #[test]
+    fn binary_layout_covers_layered_java_parity_fixtures() {
+        // The cases of `tests/layered_java_parity`. `layered_java_parity_fixtures_test.rs`
+        // compares `layout_json` with ELK Java; here the binary path has to agree with it.
+        let directory = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/layered_java_parity");
+        let references: Value = serde_json::from_str(
+            &std::fs::read_to_string(directory.join("references.json")).unwrap(),
+        )
+        .unwrap();
+        let results = references["results"].as_object().unwrap();
+        assert!(results.len() >= 41, "fixtures are missing");
+
+        // Whether an edge of the graph has `sections` in the input. The JS encoder
+        // (`binary-codec.js`) does not encode such a graph and uses `layout_json` instead:
+        // the binary format has no input sections, and the end point of the first section
+        // says where the port of an edge without one is on a node with fixed port sides.
+        fn has_input_sections(node: &Value) -> bool {
+            let in_edges = node["edges"]
+                .as_array()
+                .is_some_and(|edges| edges.iter().any(|edge| edge.get("sections").is_some()));
+            in_edges
+                || node["children"]
+                    .as_array()
+                    .is_some_and(|children| children.iter().any(has_input_sections))
+        }
+
+        let mut layouts = 0;
+        let mut fallbacks = 0;
+        let mut json_only = 0;
+        let mut errors = 0;
+        for (name, java_result) in results {
+            let input = std::fs::read_to_string(directory.join(format!("{name}.input.json")))
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
+            let graph: Value = serde_json::from_str(&input).unwrap();
+            if has_input_sections(&graph) {
+                assert!(name.starts_with("edge_section_end_point_"), "{name}");
+                json_only += 1;
+                continue;
+            }
+            let (bin_in, enc) = TestEncoder::encode(&graph);
+
+            let (sender, receiver) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = sender.send((layout_json(&input, "{}"), layout_binary(&bin_in)));
+            });
+            let (json_out, bin_out) = receiver
+                .recv_timeout(std::time::Duration::from_secs(30))
+                .unwrap_or_else(|_| panic!("{name}: the layout did not finish"));
+
+            if java_result != "layout" {
+                // ELK Java fails for the graph: both paths report the same error, unless
+                // the binary path hands the graph over to `layout_json`.
+                let json_error = json_out.expect_err("layout_json must fail");
+                assert!(json_error.starts_with("org.eclipse.elk.core."), "{name}: {json_error}");
+                match bin_out {
+                    Err(bin_error) => assert_eq!(bin_error, json_error, "{name}"),
+                    Ok(bin_out) => {
+                        assert_eq!(read_u32(&bin_out, 0), STATUS_FALLBACK_JSON, "{name}")
+                    }
+                }
+                errors += 1;
+                continue;
+            }
+
+            let expected: Value = serde_json::from_str(&json_out.unwrap()).unwrap();
+            let bin_out = bin_out.unwrap_or_else(|error| panic!("{name}: {error}"));
+            if read_u32(&bin_out, 0) == STATUS_FALLBACK_JSON {
+                // The binary path hands a graph with inside self loops over to `layout_json`.
+                assert!(name.starts_with("inside_self_loop_"), "{name}");
+                fallbacks += 1;
+                continue;
+            }
+            assert_eq!(read_u32(&bin_out, 0), STATUS_OK, "{name}");
+
+            let mut nodes = Vec::new();
+            collect_nodes_pre_order(&expected, &mut nodes);
+            assert_eq!(nodes.len(), enc.nodes.len(), "{name}: node count");
+            for (ni, node) in nodes.iter().enumerate() {
+                for (fi, field) in ["x", "y", "width", "height"].iter().enumerate() {
+                    assert_matches_json(
+                        read_f64(&bin_out, 4 + ni * 32 + fi * 8),
+                        &node[field],
+                        &format!("{name} node {} {field}", node["id"]),
+                    );
+                }
+            }
+
+            let mut ports = Vec::new();
+            collect_ports_in_encoder_order(&expected, &mut ports);
+            assert_eq!(ports.len(), enc.ports.len(), "{name}: port count");
+            let port_off = 4 + enc.nodes.len() * 32;
+            for (pi, port) in ports.iter().enumerate() {
+                for (fi, field) in ["x", "y"].iter().enumerate() {
+                    assert_matches_json(
+                        read_f64(&bin_out, port_off + pi * 32 + fi * 8),
+                        &port[field],
+                        &format!("{name} port {} {field}", port["id"]),
+                    );
+                }
+            }
+            layouts += 1;
+        }
+        assert_eq!(errors, 4);
+        assert_eq!(fallbacks, 1);
+        assert_eq!(json_only, 8);
+        assert_eq!(layouts + fallbacks + json_only + errors, results.len());
+    }
+
     #[test]
     fn binary_layout_covers_port_self_loop_and_no_layout_endpoint() {
         // An edge from a port to the same port, beside an unconnected node. The layout

@@ -1,0 +1,79 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.layered.mergeEdges": true
+  },
+  "children": [
+    {
+      "id": "a",
+      "width": 40.0,
+      "height": 30.0,
+      "x": 72.0,
+      "y": 17.0
+    },
+    {
+      "id": "b",
+      "width": 40.0,
+      "height": 30.0,
+      "x": 12.0,
+      "y": 12.0
+    }
+  ],
+  "edges": [
+    {
+      "id": "ab",
+      "sources": [
+        "a"
+      ],
+      "targets": [
+        "b"
+      ],
+      "sections": [
+        {
+          "id": "ab_s0",
+          "startPoint": {
+            "x": 72.0,
+            "y": 27.0
+          },
+          "endPoint": {
+            "x": 52.0,
+            "y": 27.0
+          },
+          "incomingShape": "a",
+          "outgoingShape": "b"
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "ba",
+      "sources": [
+        "b"
+      ],
+      "targets": [
+        "a"
+      ],
+      "sections": [
+        {
+          "id": "ba_s0",
+          "startPoint": {
+            "x": 52.0,
+            "y": 27.0
+          },
+          "endPoint": {
+            "x": 72.0,
+            "y": 27.0
+          },
+          "incomingShape": "b",
+          "outgoingShape": "a"
+        }
+      ],
+      "container": "root"
+    }
+  ],
+  "x": 0.0,
+  "y": 0.0,
+  "width": 124.0,
+  "height": 59.0
+}

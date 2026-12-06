@@ -5,6 +5,95 @@
 
 ## 0.12.5 이후 계층 레이아웃 패리티 수정 (2026-12-06 ~ 2026-12-07, 미릴리스)
 
+### corpus 밖 계층 레이아웃 차이 7건과 추가로 찾은 6건 수정
+
+- **배경**: 바로 아래 단계에서 "미수정 기존 차이"로 남긴 7건을 모두 수정했다. 수정하면서 Java JVM 직접 대조 범위를 넓혔고, 거기서 찾은 같은 영역의 기존 차이 3건(아래 8~10)과, 코드리뷰·재검증에서 찾은 기존 결함 3건(아래 11~13)도 함께 수정했다. 13건 모두 `0.12.5`에도 있고 corpus에는 닿는 모델이 없다. 13번(레이아웃 멈춤)은 `0.12.2`에도 있다. 브랜치(`fix/hierarchy-port-flat-edge-base-value-parity`)와 패키지 버전(`0.12.5`)은 그대로다.
+- **원인 및 수정** (`L/` = `plugins/org.eclipse.elk.alg.layered/src/org/eclipse/elk/alg/layered/`):
+  1. **post-compaction에서 중심 x가 같은 hitbox** — `L/intermediate/horizontal_graph_compactor.rs`:
+     - Java `ScanlineConstraintCalculator`는 활성 구간을 hitbox 중심 x로 정렬한 `TreeSet`에 넣고, 같은 중심의 구간이 이미 있으면 `IllegalStateException("Invalid hitboxes for scanline constraint calculation.")`으로 끝난다(`ScanlineConstraintCalculator.java:177`). Rust `ConstraintsScanlineHandler::insert`는 같은 노드가 다시 들어올 때만 거부해 레이아웃을 냈다.
+     - 같은 중심의 구간이 있으면 같은 문구로 끝낸다. 비교는 `Double.compare`와 같게 했다(`java_double_compare`: `-0.0 < 0.0`, NaN끼리 같음). scanline 이벤트의 y 비교(`edge_aware_timestamp_cmp`)도 같은 함수를 쓴다. 공개 오류는 `org.eclipse.elk.core.UnsupportedConfigurationException: Invalid hitboxes for scanline constraint calculation.`이다.
+     - 재현: 같은 포트로 돌아오는 self-loop(`p3 -> p3`)가 있는 노드 + `compaction.postCompaction.strategy`.
+  2. **`NETWORK_SIMPLEX` node placement + self-loop 포트** — `L/graph/l_node.rs`, `L/p4nodes/network_simplex_placer.rs`:
+     - Java `LNode.getPortSideView`는 `cachePortSides()`(`PortListSorter`, `SweepCopy`만 호출)가 계산한 인덱스 범위를 그대로 쓴다. 이후 `SelfLoopPortRestorer`가 self-loop 포트를 되돌려 놓아도 범위는 갱신되지 않으므로, `NetworkSimplexPlacer`는 "예전 위치에 있는 포트"로 계산한다. Rust는 실제로 그 변에 있는 포트를 돌려줘 노드 y와 그래프 높이가 달랐다(Java 103, Rust 90).
+     - `LNode`에 `cache_port_sides()` 시점의 Java 범위(`java_port_side_indices`)를 따로 보관하고 `port_side_view_like_java`를 추가했다. `NetworkSimplexPlacer`는 이 view를 쓴다(flexible 노드의 포트, `mark_crossing_edges`, N/S 포트).
+     - Java에 대응이 없는 Rust 쪽 재계산 5곳(`SweepCopy`, `AbstractBarycenterPortDistributor` 2곳, `SortByInputModelProcessor`, `LabelAndNodeSizeProcessor::ensure_clockwise_port_order`, `NorthSouthPortPreprocessor::sort_port_list`)은 `cache_port_sides()` 대신 `refresh_port_side_indices()`를 호출해 Rust view의 범위만 갱신한다.
+     - `mark_crossing_edges`는 Java의 `ListIterator` 순회(`NetworkSimplexPlacer.java:1339-1349`)를 그대로 따른다: 맨 앞 원소는 비교·표시·삭제하지 않는다. 열려 있지 않은 간선이 닫히는 경우(위 view 때문에 생긴다)에만 결과가 달라진다. 포트의 incoming 간선 순서도 arena가 아니라 포트 자신의 목록 순서를 쓴다.
+     - flexible 노드(`nodePlacement.networkSimplex.nodeFlexibility.default: NODE_SIZE` 등)에서는 view 밖의 포트에 보조 노드가 없어 Java가 `IllegalStateException("NEdge must have a source and target NNode specified.")`으로 끝난다. Rust도 같은 문구로 끝낸다(`port_rep`).
+  3. **`wrapping.strategy`와 컴포넌트 행 배치의 기본 종횡비** — `L/options/layered_options.rs`, `L/intermediate/single_edge_graph_wrapper.rs`, `L/graph/l_graph_util.rs`, `L/components/components_processor.rs`:
+     - Java Layered의 `aspectRatio` 기본값은 `float` 리터럴 `1.6f`, 즉 `double` `1.600000023841858`이다. Rust는 wrapping(`GraphStats`)에서 `1.0`, 컴포넌트 배치에서 `1.6`을 썼다. wrapping은 목표 비율이 달라 Java가 한 줄로 두는 두 계층 그래프를 두 줄로 나눴다(Java 169×64, Rust 149×145).
+     - `LayeredOptions::ASPECT_RATIO_DEFAULT`(`1.6_f32 as f64`)를 추가해 5곳에서 쓴다.
+     - 컴포넌트 행 너비는 Java가 `(float) Math.sqrt(totalArea) * aspectRatio`로 계산한다. `row_width_for_area`로 제곱근을 `f32`로 반올림한다(행 배치 3곳). 행 너비 경계에 걸린 컴포넌트의 줄바꿈이 달라질 수 있다.
+  4. **post-compaction이 옮긴 간선의 junction point** — `L/intermediate/horizontal_graph_compactor.rs`:
+     - Java `VerticalSegment`는 세그먼트의 x에 있는 junction point를 모으고(`VerticalSegment.java:100-105`, `CompareFuzzy.eq`), `LGraphToCGraphTransformer.applyLayout`이 세그먼트와 함께 옮긴다(`:456`). Rust는 junction point를 옮기지 않아 x가 1 달랐다(Java 332, Rust 331).
+     - `VerticalSegment`에 `junction_points`(간선과 `JUNCTION_POINTS` 안의 인덱스)를 추가하고, 합칠 때 이어 붙이고, 적용할 때 `delta_x`만큼 옮긴다.
+  5. **`elk.noLayout: true`인 포트가 끝점인 간선** — `L/graph/transform/elk_graph_importer.rs`:
+     - Java `transformNode`는 제외된 포트를 변환하지 않는다. `transformEdge`는 그 포트의 `LPort`를 찾지 못하므로 포트의 노드에 새 포트를 만들어 간선을 붙인다(노드 자체가 끝점인 간선과 같다). 제외된 포트는 (0, 0)에 남는다.
+     - Rust `resolve_port`는 제외된 포트를 그 자리에서 변환해 배치했다(`bp` (-5, 17.5), `b.x` 97 → Java 92). 이제 `create_edge_port`로 새 포트를 만든다. 두 계층 모드 모두 해당한다.
+  6. **루트 그래프의 두 포트를 잇는 간선** — `plugins/org.eclipse.elk.graph.json/src/org/eclipse/elk/graph/json/json_importer.rs`:
+     - 두 끝점이 루트(의 포트)인 간선은 컨테이너가 없다. ElkGraph의 도형은 간선을 weak 참조로만 가지므로 DOM `JsonImporter`가 만든 이런 간선은 곧바로 해제됐고, 포트의 간선 목록이 비어 Java `ensureDefinedPortSide`(net flow로 변 결정)에 해당하는 계산이 달라졌다(`rp.x` Java 84, Rust 0).
+     - `layout_json`은 컨테이너 없는 간선이 있으면 스트리밍 출력을 포기하고 DOM 경로로 다시 레이아웃하므로 이 차이가 드러났다. 바이너리 경로는 간선을 직접 쥐고 있어 원래 Java와 같았다.
+     - `JsonImporter`가 이런 간선을 `uncontained_edges`에 보관한다(`release_import_scratch`에서도 지우지 않는다). 간선 자체는 Java처럼 라우팅되지 않는다(`sections` 없음).
+  7. **레이아웃 방향을 가로지르는 변의 두 포트를 잇는 inside self-loop** — `L/p3order/layer_sweep_type_decider.rs`:
+     - 포트-자식 간선이 없는 복합 노드에서 이런 간선은 노드가 없는 계층을 만든다. Java는 `LayerSweepTypeDecider.initAtLayerLevel:226`의 `nodeOrder[l][0]`에서 `ArrayIndexOutOfBoundsException`으로 끝나고 elkjs는 `TypeError`다. Rust는 레이아웃을 냈다.
+     - 같은 지점에서 `UnsupportedGraphException`("A graph has a layer without nodes when the order of its nodes is computed. …")으로 끝낸다. 포트가 방향과 나란한 변에 있거나 포트-자식 간선이 있어 Java가 배치하는 그래프의 결과는 그대로다.
+  8. **post-compaction의 마지막 수직 세그먼트** (추가 발견) — `L/intermediate/horizontal_graph_compactor.rs`:
+     - Java `collectVerticalSegmentsOrthogonal`은 다음 bend point가 있을 때만 `bend1 = bend2`를 한다(`LGraphToCGraphTransformer.java:279-281`). 그래서 루프 뒤 마지막 세그먼트의 `ignoreSpacing` 검사는 마지막에서 두 번째 bend point를 본다. Rust는 항상 갱신했다.
+     - `EdgeAwareScanlineConstraintCalculation.alterHitbox`가 `SMALL_EPSILON`만큼 넓혔다 줄이는 과정이 대칭이 아니어서, 이 플래그 차이가 그래프 크기 0.04 차이로 나타났다(예: 너비 Java 174.04, Rust 174).
+  9. **여러 번 자르는 `MULTI_EDGE` wrapping** (추가 발견) — `L/intermediate/breaking_point_inserter.rs`:
+     - Java `applyCuts`는 `ListIterator`로 계층을 순회한다. 자를 때 넣는 계층 2개는 커서 앞에 들어가 다시 방문되지 않고 `idx`에도 세지 않으므로, cut 인덱스는 끝까지 입력 계층 기준이다(`BreakingPointInserter.java:130-244`).
+     - Rust는 넣은 계층까지 `idx`로 세어 두 번째 cut부터 엉뚱한 계층에서 잘랐다. 리스트 위치(`position`)와 입력 계층 번호(`idx`)를 분리했다.
+  10. **연결 컴포넌트 compaction의 group 잠금** (추가 발견, `compaction.connectedComponents: true`) — `L/components/compaction/packing.rs`, `plugins/org.eclipse.elk.alg.common/…/compaction/oned/{i_lock_function,one_dimensional_compactor}.rs`:
+      - Java Layered의 `OneDimensionalCompactor.applyLockingStrategy`는 `CGroup.reposition`을 갱신하지만(`:367-373`), `compact()`가 끝날 때 되돌리는 것은 `CNode.reposition`뿐이다(`:164`). `LongestPathCompaction`은 최종 위치에 group 플래그를 쓴다(`:72`). 따라서 각 방향의 첫 "잠금 없는" compaction은 직전 잠금 compaction이 남긴 group 플래그로 실행된다.
+      - `ILockFunction`에 `is_group_locked`(기본 `None`: 노드 잠금에서 유도)를 추가하고, `packing.rs`의 `ComponentLocks`가 run 사이에 남는 group 잠금 상태를 넘긴다. 다른 `ILockFunction` 구현의 동작은 변하지 않는다.
+  11. **`NETWORK_SIMPLEX` node placement: flexible 노드의 위치 없는 포트** (리뷰 발견) — `L/p4nodes/network_simplex_placer.rs`:
+      - Java `applyPositions`는 포트 위치를 조정하는 flexible 노드의 모든 E/W 포트에 대해 `portMap`의 보조 노드를 읽는다(`NetworkSimplexPlacer.java:761`). 2번의 view 밖에 있는 포트(예: `FIXED_SIDE` 노드의 WEST 변 self-loop 포트 + `nodeFlexibility.default: PORT_POSITION`)는 보조 노드가 없어 `NullPointerException`(`Cannot read field "layer" because "nNode" is null`)으로 끝나고 elkjs는 `TypeError`다. Rust는 그 포트를 건너뛰어 위치가 정해지지 않은 포트로 레이아웃을 냈다.
+      - 같은 지점에서 `UnsupportedGraphException`("The network simplex node placement has no position for a port of a node with flexible port positions. …")으로 끝낸다. 264개 조합(포트 제약 × self-loop 포트 변 × flexibility) 대조: 같은 레이아웃 138, 둘 다 실패 126, 차이 0.
+  12. **포트 없이 노드에 닿는 간선의 section 끝점** (리뷰 발견) — `L/graph/transform/elk_graph_importer.rs`:
+      - Java `transformEdge`(`ElkGraphImporter.java:1211-1246`)는 끝점에 `LPort`가 없으면 `LGraphUtil.createPort(node, point, type, graph)`로 새 포트를 만든다. 노드의 포트 제약이 변을 고정하고(`isSideFixed()`) 간선에 section이 있으면 `point`는 입력의 첫 section 시작점/끝점이다(간선 컨테이너 기준 절대 좌표 → 변환 중인 그래프 기준 상대 좌표). `createPort`는 그 점이 노드의 어느 변에 가까운지로 포트의 변을 정한다. source 쪽은 target이 source의 자손이면 `INPUT` 포트로 만들고 source `LNode` 위치를 더한다.
+      - Rust `create_edge_port`는 항상 점 없이 만들어 기본 변(진행 방향의 뒤/앞)에 붙였다(예: 끝점이 `b`의 위쪽 변에 있는 `a -> b`에서 Java는 NORTH로 들어가 높이 94, Rust는 WEST로 들어가 높이 64).
+      - `resolve_port`를 `resolve_edge_end`(변환된 포트 또는 새 포트가 필요한 노드)로 바꾸고 `transform_edge`가 Java와 같은 점·포트 타입·그래프로 포트를 만든다. `transform_edge`는 Java처럼 변환 중인 그래프의 `ElkNode`(`elkparent`)를 받는다. 5번의 제외된 포트도 같은 경로를 탄다.
+      - JS 바이너리 인코더(`binary-codec.js`)는 입력에 `sections`가 있는 간선을 인코딩하지 않고 `layout_json`으로 넘기므로 NAPI·WASM 기본 경로도 같은 결과다.
+      - 70개 그래프 대조(source/target, 네 변, `FIXED_SIDE`/`FIXED_ORDER`/`FIXED_POS`, 중첩 그래프, 자손으로 가는/자손에서 오는 간선, 제외된 포트, section 2개): 수정 전 34개 일치 → 70개 일치.
+  13. **`mergeEdges`/`hypernode`에서 뒤집히는 간선의 레이아웃 멈춤** (재검증 중 발견) — `L/graph/l_edge.rs`:
+      - `LEdge::reverse(adapt_ports = true)`는 간선이 붙은 포트가 collector 포트(`INPUT_COLLECT`/`OUTPUT_COLLECT`)이면 반대 종류의 collector 포트로 옮긴다. `if let Some(node) = old_target.lock().node() { … }`가 본문이 끝날 때까지 포트 lock을 쥐고 있었고, 본문의 `LGraphUtil::provide_collector_port`는 노드의 모든 포트를 lock하므로 그 포트에서 영원히 멈췄다(`wasm32`는 `RefCell` 이중 대여 panic).
+      - `elk.layered.mergeEdges: true`(또는 `elk.hypernode`)이고 간선이 뒤집히면 발생한다: 순환(`a -> b`, `b -> a`), `layerConstraint: FIRST`인 노드로 들어오는 간선·`LAST`에서 나가는 간선, 복합 노드의 포트로 가는 간선. Java와 elkjs는 배치한다. `0.12.2`·`0.12.3`·`0.12.5` 모두 멈춘다.
+      - 노드를 먼저 꺼내 lock을 놓은 뒤 collector 포트를 찾는다. 결과는 Java와 같다.
+- **동작 변화** (모두 Java와 같아지는 방향):
+  - 이전에 레이아웃을 내던 그래프 중 Java가 실패하는 네 종류가 이제 실패한다(native·NAPI는 `Err`, WASM은 `RuntimeError: unreachable`): 1번(같은 중심 hitbox), 2번의 flexible 노드 + self-loop 포트, 7번, 11번. WASM 인스턴스는 트랩 뒤에도 다음 레이아웃을 정상 처리한다(Vitest로 확인).
+  - 좌표가 바뀌는 경우: 2·3·4·5·6·8·9·10·12번에 해당하는 그래프. 전체 corpus 1,998개 출력은 그대로다.
+  - 멈추던 그래프(13번)가 Java와 같은 레이아웃을 낸다.
+  - Layered의 등록 기본값 `aspectRatio`(`LayoutAlgorithmData`의 known option default)도 `1.6`에서 Java의 `1.6f`(`1.600000023841858`)로 바꿨다(`data/mod.rs`, `layered_meta_data_provider.rs`). 레이아웃 계산은 3번에서 이미 이 값을 쓴다.
+- **회귀 테스트 추가 (+45 Rust, +44 JS Vitest)** — 기대값은 수정하지 않은 ELK Java `0.12.2`의 출력이다:
+  - `tests/layered_java_parity/`: 41개 사례의 `<name>.input.json`, Java가 배치하는 37개의 `<name>.expected.json`, 사례별 Java 결과(배치 또는 예외)를 적은 `references.json`. `java/LayoutProbe.java`와 `java/check_reference.py --classpath <ELK 0.12.2 classpath>`로 Java 결과를 다시 확인하거나(`41 cases: 37 layouts, 4 exceptions, 0 failures`) `--write`로 다시 만든다.
+  - `plugins/org.eclipse.elk.graph.json/tests/all/layered_java_parity_fixtures_test.rs` (41건): 37개 사례를 DOM·`layout_json` 양경로에서 노드·포트·라벨 좌표와 크기, 간선 경로, junction point, `sections` 유무까지 Java 출력과 비교한다. 예외 4건의 오류 문구, Java 문구 유지 2건, 루트 포트 변 결정, fixture 누락 검사를 포함한다. 레이아웃은 30초 제한으로 실행한다(13번이 다시 멈추면 실패로 끝난다).
+  - `binary_api.rs`: `binary_layout_covers_layered_java_parity_fixtures` (바이너리 경로의 노드·포트 좌표가 `layout_json`과 같고, 예외 사례는 같은 오류이거나 JSON 폴백. 입력에 `sections`가 있는 8개는 JS 인코더가 JSON 경로로 넘기는 그래프라 제외한다).
+  - `L/graph/l_node.rs`: `port_side_view_like_java_keeps_the_ranges_of_the_last_caching`; `L/components/components_processor.rs`: `row_width_for_area_rounds_the_square_root_to_a_float`; `L/graph/l_edge.rs`: `reverse_with_adapted_ports_moves_the_edge_to_the_other_collector_ports`(30초 제한).
+  - `plugins/org.eclipse.elk.js/test/testLayeredJavaParity.test.js` (44건): `layout_json`·NAPI·WASM 세 백엔드를 같은 fixture의 Java 출력과 비교한다. elkjs `0.12.2`도 32개 사례에서 Java와 같음을 함께 확인한다. 나머지 5개는 elkjs가 Java와 다르다(`float` 반올림이 없는 컴포넌트 행 너비 1건, 입력에 없는 루트 포트 좌표를 `null`로 두는 4건). 예외 4건은 WASM을 제외하고, WASM은 예외 사례마다 트랩 뒤 다음 레이아웃이 Java 출력과 같은지 확인한다.
+  - 기존 `layout_algorithm_metadata_test.rs`의 Layered `aspectRatio` 등록 기본값 기대값을 `1.6`에서 `f64::from(1.6_f32)`로 고쳤다.
+  - 수정 전 소스(`b0a092d2`)에서는 41개 사례 중 40개가 Java와 달랐다(멈춤 5건 포함). `inside_self_loop_two_ports_along_direction`은 7번 수정이 Java가 배치하는 경우를 바꾸지 않음을 확인하는 대조군이다.
+- **검증** (모두 최종 소스 기준):
+  - ELK Java `0.12.2` JVM 직접 대조 2,338개(같은 입력을 Java·elkjs·Rust `layout_json`에 넣고 Rust는 20초 제한으로 실행. 직전 단계의 258개 포함, 수정 항목별 옵션 조합과 무작위 그래프): **멈춤 0건**, 같은 결과 2,040개, 둘 다 실패하고 예외 종류만 다른 230개(`TESTING.md` § 4.5의 다섯 종류), 차이 68개 = 아래 "남은 차이" 1번 20개 + 2번 4개 + 3번 37개 + 4번 7개.
+  - `cargo build --workspace` 오류/경고 0건, `cargo clippy --workspace --all-targets -- -D warnings` 경고 0건, `cargo check -p org-eclipse-elk-wasm --target wasm32-unknown-unknown` (기본 및 `+simd128`) 경고 0건, `bump_version.py --check` = `0.12.5`
+  - `cargo test --workspace` **1,326 passed / 0 failed / 2 ignored** (직전 단계 대비 +45)
+  - 작업 트리로 빌드한 로컬 NAPI(`darwin-arm64`)·WASM(`+simd128`, web·nodejs)에서 Vitest **135/135 (20 files)** (직전 단계 대비 +44)
+  - **Model parity (`MODEL_PARITY_STRICT=true`, ELK `v0.12.2` Java export 재사용)**: **1,989/1,989 일치** (`total=1998`, `compared=1989`, `drift=0`, `skipped=9`, `errors=0`, `total_diffs=0`)
+  - **Strict full phase-step trace (`verify_phase_corpus.py`, ELK `v0.12.2` + 3 패치 Java 기준 trace 재사용)**: **1,997 정상 + 1 예상 예외 · 196,407단계 전체 일치** (`expected_inputs=1998`, `successful_layouts=1997`, `expected_errors=1`, `failed_models=0`, `status=pass`)
+  - 3-way JS parity (`--require-java`, `elkjs 0.12.2` + Java `0.12.2`, 로컬 빌드 백엔드): NAPI·Web WASM·Node CJS WASM 각 **550/550 Java 일치** (PASS 547 + ELKJS_DRIFT 3, `failures=0`)
+  - 정적 메타데이터: `check_algorithm_option_default_parity.sh`·`check_algorithm_option_default_value_parity.sh` (`STRICT=true`) `status: ok`, 등록 기본값 변경 전후 리포트 동일.
+  - 성능 A/B (`rust_native`, 합성 26개, 10/3, 5라운드 교대, `b0a092d2` 대 작업 트리, 같은 머신, `mimalloc-alloc`): 중앙값 평균 `4.6575 → 4.6693 ms` (+0.25%), +5% 초과 0건, `layered_xlarge` `46.345 → 46.404 ms` (+0.13%). 노이즈 범위다. 측정 머신: MacBook Pro (`Mac15,6`), Apple M3 Pro (11코어: 5P+6E), 36 GB RAM, macOS `27.2.1` (`26B131`), Rust `1.97.1`. 최근 단계의 Mac mini M1 수치와 직접 비교하지 않는다.
+  - 실행하지 않은 항목: 나머지 정적 메타데이터·배선 parity, 1,998모델 릴리스 메모리 회귀, recursive 60 ms 예산, 다른 플랫폼 NAPI 빌드.
+- **코드리뷰** (`high` 단계 독립 리뷰, 지적 8건):
+  - 반영: 11번(flexible 노드의 위치 없는 포트 — Java 18개 그래프로 확인), 12번(section 끝점 — Java 14개 중 10개 차이로 확인), scanline 이벤트 비교의 `Double.compare`, Layered `aspectRatio` 등록 기본값 `1.6f`, WASM 트랩 동작의 문서화와 테스트, `.rules` 스냅샷.
+  - 재현되지 않아 변경하지 않음: "`ensure_clockwise_port_order`의 범위 갱신이 Java의 예전 범위와 달라질 수 있다" — Java와 대조한 `NETWORK_SIMPLEX` 조합 264개와 추가 120개에서 이 원인의 차이는 없었다(120개 중 4개 차이는 아래 "남은 차이" 2번이고 `NETWORK_SIMPLEX`·self-loop와 무관하다).
+  - 지적이 맞지 않아 변경하지 않음: "`alg.common`의 `ScanlineConstraintCalculator`도 같은 중심에서 Java처럼 실패해야 한다" — Java의 연결 컴포넌트 compaction(`OneDimensionalComponentsCompaction`)은 `org.eclipse.elk.alg.layered.compaction.oned` 사본을 쓰고, 그 `ScanlineConstraintCalculator`는 `intervals.add`의 결과를 보지 않는다(예외 없음). 예외를 던지는 `alg.common` 쪽은 `EdgeAwareScanlineConstraintCalculation`의 부모이며 1번에서 이미 맞췄다. Rust의 `alg.common` 계산기는 컴포넌트 compaction만 쓴다. Java 단위 실행으로 `alg.common` 쪽이 같은 중심에서 `IllegalStateException`을 던지는 것, 컴포넌트 compaction 310개 그래프(대칭 컴포넌트 150, 같은 외부 포트를 쓰는 간선 160)에서 레이아웃 차이가 없는 것을 확인했다.
+  - 리뷰가 Java와 대조해 문제없다고 본 곳: `mark_crossing_edges`, `apply_cuts`, `row_width_for_area`, 컴포넌트 compaction group 잠금, `bend1` 갱신, flat import 조건과 `elk.noLayout`, `apply_spacing_base_value`, `LayerConstraintPreprocessor` 거부 조건, `uncontained_edges`, 같은 포트 lock 수정.
+- **남은 차이 (미수정, corpus에 없음)** — 모두 `elk.algorithm: layered`이고 Java JVM에서 확인했다. `TESTING.md` § 4.5에 요약했다:
+  1. **들어오는 간선과 나가는 간선이 함께 있는 FREE 포트**: 자식 `n0`(포트 `n0p1`), `n1`, `n3`(포트 `n3p0`), `n5`(60×40, 포트 5×5); 간선 `n5 -> n1`, `n5 -> n0p1`, `n0p1 -> n3p0`. 포트 변이 고정되지 않은 그래프에는 `InvertedPortProcessor`가 없어 포트가 입력 쪽 변에 놓이고 나가는 간선도 거기서 출발한다. Java는 `CrossingsCounter.countCrossingsOnPorts:380`이 앞 계층 쌍의 포트 위치를 읽어 `ArrayIndexOutOfBoundsException`(`BinaryIndexedTree.add:53`)으로 끝난다(그래프에 따라 greedy switch 카운터의 `NullPointerException`). elkjs와 Rust는 같은 레이아웃을 낸다. 여기에 `n6`, `n0 -> n6`, `n5 -> n6`, `crossingMinimization.greedySwitch.type: OFF`, `n1`에 쓰지 않는 포트 2개를 더하면 Java·elkjs는 배치하고 Rust는 계층 안 노드 순서가 다르다(`n0.y` Java 72, Rust 108.67). 이 변형은 `0.12.2`에서는 Java와 같았고 `0.12.3`부터 다르다. Java의 실패가 내부 배열의 이전 상태에 달려 있고 elkjs가 일부를 배치하므로 Java 실패를 재현하지 않았고, 노드 순서 차이는 원인을 찾지 못했다.
+  2. **포트가 간선 진행 방향과 반대쪽 변에 있는 `FIXED_SIDE` 노드**: `elk.direction: LEFT`; 자식 `s1`, `s2`, `t0`, `t2`, `c`(`portConstraints: FIXED_SIDE`, 포트 `e0` EAST, `e1` EAST, `w2` WEST, `w0` WEST); 간선 `s1 -> w0`, `s2 -> c`, `s1 -> w2`, `e0 -> t2`, `e1 -> t0`. Java와 elkjs는 같고 Rust는 계층 안 노드 순서(와 `c`의 포트 순서)가 다르다. 처음 달라지는 단계는 `LayerSweepCrossingMinimizer`다. `0.12.2`·`0.12.3`도 같다. self-loop·`NETWORK_SIMPLEX`와 무관하다.
+  3. **레이아웃 방향을 가로지르는 변의 계층 포트 + `POLYLINE`/`SPLINES` 라우팅**: 루트의 자식 `P`(`elk.direction: RIGHT`, `portConstraints: FIXED_SIDE`, `elk.edgeRouting: POLYLINE`, NORTH 포트 `p`, 자식 `a`, `b`); 간선 `a -> p`, `b -> p`. Java는 greedy switch의 `BetweenLayerEdgeTwoNodeCrossingsCounter$AdjacencyList.addAdjacencyOf:283`에서 `NullPointerException`(포트 위치 맵에 없는 포트), `SPLINES`는 간선이 하나여도 `SplineSegment.anchorY:247`에서 `NullPointerException`(`SPLINE_NS_PORT_Y_COORD` 없음)으로 끝나고 elkjs는 `TypeError`다. Rust는 두 곳에서 없는 값을 건너뛰어(`add_adjacency_of`, `anchor_y`) 포트로 가는 경로가 있는 레이아웃을 낸다. `DOWN`에서 EAST/WEST 포트도 같다. 144개 조합 중 20개가 여기에 해당하고 나머지 124개는 Java와 같다. 쓸 수 있는 레이아웃을 실패로 바꾸는 변경이라 사용자 결정 없이 Java 실패를 재현하지 않았다.
+  4. **루트 그래프의 external port** (`CUSTOM_FEATURES.md`의 Rust 전용 기능, 의도된 차이): 루트 포트가 자식과 이어지면 Java는 `NullPointerException`(elkjs `TypeError`), Rust는 배치한다. 루트의 `portConstraints`가 `FIXED_SIDE` 이상이면 Java는 루트 포트를 입력 위치에 두고 Rust는 external port로 배치한다.
+- **참고**:
+  - 공개 수정판에는 패키지 버전 상향이 필요하다(`VERSIONING.md` § 1). 이번 작업에서도 올리지 않았다.
 ### 같은 포트를 잇는 간선의 레이아웃 멈춤, flat import `elk.noLayout` 끝점 간선의 예외 누락 수정
 
 - **배경**: 바로 아래 단계의 코드리뷰에서 찾아 "미수정 기존 결함"으로 남긴 2건을 수정했다. 둘 다 `0.12.5`에도 있는 결함이다. 브랜치(`fix/hierarchy-port-flat-edge-base-value-parity`)와 패키지 버전(`0.12.5`)은 그대로다.
@@ -41,7 +130,7 @@
   - 3-way JS parity (`--require-java`, `elkjs 0.12.2` + Java `0.12.2`, 로컬 빌드 백엔드): NAPI·Web WASM·Node CJS WASM 각 **550/550 Java 일치** (PASS 547 + ELKJS_DRIFT 3, `failures=0`)
   - 실행하지 않은 항목: 정적 메타데이터·배선 parity, 1,998모델 릴리스 메모리 회귀, 성능 게이트(`split`·`CrossMinSnapshot`에 간선당 포인터 비교 1회만 추가), 다른 플랫폼 NAPI 빌드.
 - **코드리뷰**: `high` 단계 독립 리뷰에서 이번 변경으로 생긴 결함 0건(임의 그래프 약 600개의 로컬 NAPI `layout_json`·바이너리 출력이 `elkjs 0.12.2`와 일치하거나 elkjs가 실패하는 곳에서 실패). 지적 반영: `CrossMinSnapshot`의 같은 lock 순서 제거, 바이너리 테스트의 기준 `layout_json` 호출도 시간 제한 안에서 실행, 예외 메시지 검사를 `edge <id> `로 강화(`ca`·`ap`는 고정 문구에도 들어 있었다), 새 오류 문구에서 의미 없는 dummy 번호(`Node '-1'`) 제거. 반영하지 않은 지적: JS 테스트는 동기 NAPI 호출이라 멈춤을 Vitest 제한 시간으로 잡지 못한다(멈춤 감지는 Rust 테스트가 맡는다). 새 오류에 원본 포트·간선 이름을 넣으려면 `ORIGIN` 조회가 필요해 넣지 않았다.
-- **미수정 기존 차이 (검증·리뷰 중 발견, 이번 수정과 무관, corpus에 없음)** — 모두 `elk.algorithm: layered`, 노드 60×40, 포트 5×5이며 Java JVM에서 확인했다. `TESTING.md` § 4.5에 요약했다:
+- **미수정 기존 차이 (검증·리뷰 중 발견, 이번 수정과 무관, corpus에 없음)** — 아래 7건은 위 "corpus 밖 계층 레이아웃 차이 7건과 추가로 찾은 6건 수정" 단계에서 모두 수정했다. 모두 `elk.algorithm: layered`, 노드 60×40, 포트 5×5이며 Java JVM에서 확인했다. `TESTING.md` § 4.5에 요약했다:
   - post-compaction + 같은 포트 self-loop: 자식 `c`(포트 `p1`, `p2`, `p3`), `d`; 간선 `p2 -> d`, `p3 -> p3`; `elk.layered.compaction.postCompaction.strategy: LEFT_RIGHT_CONSTRAINT_LOCKING`(또는 `EDGE_LENGTH`). Java는 `IllegalStateException: Invalid hitboxes for scanline constraint calculation.`, Rust는 레이아웃을 낸다(수정 전에는 멈춤). Java `ScanlineConstraintCalculator`의 `TreeSet`은 중심 x가 같은 구간이 이미 있으면 거부하는데, Rust `ConstraintsScanlineHandler::insert`는 같은 노드가 다시 들어올 때만 거부한다.
   - `nodePlacement.strategy: NETWORK_SIMPLEX` + 포트 self-loop: 자식 `a`, `b`, `c`(포트 `p1`, `p2`, `p3`), `d`, `e`(포트 `q`); 간선 `a -> b`, `b -> p1`, `p2 -> d`, `p3 -> p2`, `d -> q`, `q -> a`. 노드 y와 그래프 높이가 다르다(Java 103, Rust 90). self-loop가 `p3 -> p3`여도 같고, self-loop가 없으면 일치한다.
   - `wrapping.strategy: MULTI_EDGE`: 자식 `a`, `e`(포트 `q`); 간선 `q -> a`. Java는 한 줄(169×64), Rust는 두 줄로 나눈다(149×145).

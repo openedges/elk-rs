@@ -1588,7 +1588,7 @@ fn register_option_supports(registry: &mut dyn LayoutMetaDataRegistry) {
     registry.add_option_support(
         algo,
         LayeredOptions::ASPECT_RATIO.id(),
-        explicit_default_any(1.6),
+        explicit_default_any(LayeredOptions::ASPECT_RATIO_DEFAULT),
     );
     registry.add_option_support(
         algo,

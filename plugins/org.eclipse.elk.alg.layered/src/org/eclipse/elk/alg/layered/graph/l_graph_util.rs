@@ -1263,7 +1263,7 @@ impl LGraphUtil {
                     .unwrap_or(Direction::Undefined),
                 graph_guard
                     .get_property(LayeredOptions::ASPECT_RATIO)
-                    .unwrap_or(1.0),
+                    .unwrap_or(LayeredOptions::ASPECT_RATIO_DEFAULT),
             )
         };
 

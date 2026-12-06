@@ -247,11 +247,10 @@ impl SweepCopy {
                             }
                         }
                     }
-                    if node_guard.are_port_sides_cached()
-                        && (!snapshot.node_ports_sorted_by_side(flat_idx)
-                            || snapshot.live_ports_side_dirty())
+                    if !snapshot.node_ports_sorted_by_side(flat_idx)
+                        || snapshot.live_ports_side_dirty()
                     {
-                        node_guard.cache_port_sides();
+                        node_guard.refresh_port_side_indices();
                     }
                     if set_port_constraints {
                         let constraints = node_guard

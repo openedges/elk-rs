@@ -651,7 +651,7 @@ impl<'a> ElkGraphImporter<'a> {
                 );
             }
 
-            self.transform_edge(&edge, &parent_lgraph);
+            self.transform_edge(&edge, &parent_elk_graph, &parent_lgraph);
         }
 
         if !is_hierarchical {
@@ -693,7 +693,7 @@ impl<'a> ElkGraphImporter<'a> {
                         .graph_property(&source_node, CoreOptions::INSIDE_SELF_LOOPS_ACTIVATE)
                         .unwrap_or(false);
                     if inside_self_loops_enabled && inside_self_loop_yo {
-                        self.transform_edge(&edge, lgraph);
+                        self.transform_edge(&edge, elkgraph, lgraph);
                     }
                 }
             }
@@ -1159,8 +1159,10 @@ impl<'a> ElkGraphImporter<'a> {
         Some(lport)
     }
 
-    fn transform_edge(&mut self, elkedge: &ElkEdgeRef, lgraph: &LGraphRef) {
-        let (sources, targets, properties, labels, edge_id) = {
+    /// Transforms the edge. `elkparent` is the node of the original graph that is transformed
+    /// into `lgraph` (Java `transformEdge(elkedge, elkparent, lgraph)`).
+    fn transform_edge(&mut self, elkedge: &ElkEdgeRef, elkparent: &ElkNodeRef, lgraph: &LGraphRef) {
+        let (sources, targets, properties, labels, edge_id, edge_section) = {
             let mut edge_mut = elkedge.borrow_mut();
             let sources: Vec<ElkConnectableShapeRef> =
                 edge_mut.sources_ro().iter().collect();
@@ -1173,7 +1175,8 @@ impl<'a> ElkGraphImporter<'a> {
                 .identifier()
                 .map(|id| id.to_string())
                 .unwrap_or_else(|| "<no-edge-id>".to_string());
-            (sources, targets, props, labels, edge_id)
+            let edge_section = edge_mut.sections().iter().next().cloned();
+            (sources, targets, props, labels, edge_id, edge_section)
         };
         let trace_edge_origin_map = ElkTrace::global().edge_origin_map;
 
@@ -1184,20 +1187,87 @@ impl<'a> ElkGraphImporter<'a> {
             return;
         };
 
-        let source_port = match self.resolve_port(source_shape, PortType::Output, lgraph) {
-            Some(port) => port,
-            None => {
-                panic!(
-                    "org.eclipse.elk.core.UnsupportedGraphException: The source of edge {edge_id} could not be found in the current layout scope. An edge cannot cross into a different layout algorithm."
-                );
+        let Some(source_end) = self.resolve_edge_end(source_shape) else {
+            panic!(
+                "org.eclipse.elk.core.UnsupportedGraphException: The source of edge {edge_id} could not be found in the current layout scope. An edge cannot cross into a different layout algorithm."
+            );
+        };
+        let Some(target_end) = self.resolve_edge_end(target_shape) else {
+            panic!(
+                "org.eclipse.elk.core.UnsupportedGraphException: The target of edge {edge_id} could not be found in the current layout scope. An edge cannot cross into a different layout algorithm."
+            );
+        };
+
+        // Java transformEdge: create the source and target ports if they do not exist yet.
+        // For a node with fixed port sides, the end point of the edge's first section says
+        // where the new port is, and with that on which side.
+        let source_port = match source_end {
+            EdgeEnd::Port(port) => port,
+            EdgeEnd::Node(source_lnode) => {
+                let mut port_type = PortType::Output;
+                let mut source_point = None;
+                if let Some(section) = edge_section
+                    .as_ref()
+                    .filter(|_| has_fixed_port_sides(&source_lnode))
+                {
+                    let (start_x, start_y) = {
+                        let section_ref = section.borrow();
+                        (section_ref.start_x(), section_ref.start_y())
+                    };
+                    // The coordinates need to be relative to the transformed graph.
+                    let mut point = ElkUtil::to_relative(
+                        ElkUtil::to_absolute(
+                            KVector::with_values(start_x, start_y),
+                            elkedge.borrow().containing_node(),
+                        ),
+                        Some(elkparent.clone()),
+                    );
+                    // A hierarchical edge here goes from the node to one of its descendants:
+                    // the port is an external source port.
+                    let target_inside_source = match (
+                        ElkGraphUtil::connectable_shape_to_node(source_shape),
+                        ElkGraphUtil::connectable_shape_to_node(target_shape),
+                    ) {
+                        (Some(source_node), Some(target_node)) => {
+                            ElkGraphUtil::is_descendant(&target_node, &source_node)
+                        }
+                        _ => false,
+                    };
+                    if target_inside_source {
+                        port_type = PortType::Input;
+                        let position = *source_lnode.lock().shape().position_ref();
+                        point.add(&position);
+                    }
+                    source_point = Some(point);
+                }
+                LGraphUtil::create_port(&source_lnode, source_point, port_type, lgraph)
             }
         };
-        let target_port = match self.resolve_port(target_shape, PortType::Input, lgraph) {
-            Some(port) => port,
-            None => {
-                panic!(
-                    "org.eclipse.elk.core.UnsupportedGraphException: The target of edge {edge_id} could not be found in the current layout scope. An edge cannot cross into a different layout algorithm."
-                );
+        let target_port = match target_end {
+            EdgeEnd::Port(port) => port,
+            EdgeEnd::Node(target_lnode) => {
+                let target_point = edge_section
+                    .as_ref()
+                    .filter(|_| has_fixed_port_sides(&target_lnode))
+                    .map(|section| {
+                        let (end_x, end_y) = {
+                            let section_ref = section.borrow();
+                            (section_ref.end_x(), section_ref.end_y())
+                        };
+                        ElkUtil::to_relative(
+                            ElkUtil::to_absolute(
+                                KVector::with_values(end_x, end_y),
+                                elkedge.borrow().containing_node(),
+                            ),
+                            Some(elkparent.clone()),
+                        )
+                    });
+                // Java creates the target port in the graph of the target node.
+                let target_graph = target_lnode
+                    .lock()
+                    .graph()
+                    .unwrap_or_else(|| lgraph.clone());
+                LGraphUtil::create_port(&target_lnode, target_point, PortType::Input, &target_graph)
             }
         };
 
@@ -1457,19 +1527,17 @@ impl<'a> ElkGraphImporter<'a> {
         llabel
     }
 
-    fn resolve_port(
-        &mut self,
-        shape: &ElkConnectableShapeRef,
-        port_type: PortType,
-        lgraph: &LGraphRef,
-    ) -> Option<LPortRef> {
+    /// The transformed end point of an edge: the port that the shape was transformed into
+    /// or, for a shape without one, the node that gets a new port for the edge. `None` if
+    /// the node is not part of the current layout run.
+    fn resolve_edge_end(&mut self, shape: &ElkConnectableShapeRef) -> Option<EdgeEnd> {
         match shape {
             ElkConnectableShapeRef::Port(port) => {
                 let origin_id = self
                     .origin_store
                     .store(ElkGraphElementRef::Port(port.clone()));
                 if let Some(existing) = self.port_map.get(&origin_id) {
-                    return Some(existing.clone());
+                    return Some(EdgeEnd::Port(existing.clone()));
                 }
                 let parent = port.borrow().parent()?;
                 let lnode = match self.node_for(&parent) {
@@ -1500,63 +1568,12 @@ impl<'a> ElkGraphImporter<'a> {
                         return None;
                     }
                 };
-                let direction = LGraphUtil::get_direction(lgraph);
-                let mut graph_properties = {
-                    let graph_guard = lgraph.lock();
-                    graph_guard.get_property(InternalProperties::GRAPH_PROPERTIES)
-                        .unwrap_or_else(EnumSet::none_of)
-                };
-                let mut port_constraints = {
-                    let node_guard = lnode.lock();
-                    node_guard.get_property(LayeredOptions::PORT_CONSTRAINTS)
-                        .unwrap_or(PortConstraints::Undefined)
-                };
-                if port_constraints == PortConstraints::Undefined {
-                    {
-                        let mut node_guard = lnode.lock();
-                        node_guard
-                            .set_property(LayeredOptions::PORT_CONSTRAINTS, Some(PortConstraints::Free));
-                    }
-                    port_constraints = PortConstraints::Free;
-                } else if port_constraints != PortConstraints::Free {
-                    graph_properties.insert(GraphProperties::NonFreePorts);
-                }
-
-                let result = self.transform_port(
-                    port,
-                    &lnode,
-                    &mut graph_properties,
-                    direction,
-                    port_constraints,
-                );
-
-                {
-                    let mut graph_guard = lgraph.lock();
-                    graph_guard.set_property(InternalProperties::GRAPH_PROPERTIES, Some(graph_properties));
-                }
-
-                result
+                // Java transformEdge: a port without a counterpart was excluded from
+                // layout (transformNode skips it). The edge then only has the port's node
+                // and gets a new port there, like an edge that names the node itself.
+                Some(EdgeEnd::Node(lnode))
             }
-            ElkConnectableShapeRef::Node(node) => {
-                let lnode = self.node_for(node)?;
-                // Java parity:
-                // - source endpoint creation uses the current edge-containing graph (`lgraph`)
-                // - target endpoint creation uses `targetLNode.getGraph()`
-                // Here, `transform_edge` always resolves target with `PortType::Input`.
-                let graph_for_port = if port_type == PortType::Input {
-                    lnode
-                        .lock().graph()
-                        .unwrap_or_else(|| lgraph.clone())
-                } else {
-                    lgraph.clone()
-                };
-                Some(LGraphUtil::create_port(
-                    &lnode,
-                    None,
-                    port_type,
-                    &graph_for_port,
-                ))
-            }
+            ElkConnectableShapeRef::Node(node) => self.node_for(node).map(EdgeEnd::Node),
         }
     }
 
@@ -2241,6 +2258,22 @@ impl<'a> ElkGraphImporter<'a> {
 
 trait GraphPropertyOwner {
     fn with_graph_properties<R>(&self, f: impl FnOnce(&MapPropertyHolder) -> R) -> R;
+}
+
+/// The transformed end point of an edge.
+enum EdgeEnd {
+    /// The port that the end point shape was transformed into.
+    Port(LPortRef),
+    /// The node of an end point without a transformed port. The edge gets a new port there.
+    Node(LNodeRef),
+}
+
+/// Whether the port constraints of the node fix the sides of its ports.
+fn has_fixed_port_sides(node: &LNodeRef) -> bool {
+    node.lock()
+        .get_property(LayeredOptions::PORT_CONSTRAINTS)
+        .unwrap_or(PortConstraints::Undefined)
+        .is_side_fixed()
 }
 
 impl GraphPropertyOwner for ElkNodeRef {

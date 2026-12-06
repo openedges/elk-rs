@@ -1,0 +1,90 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.layered.compaction.postCompaction.strategy": "EDGE_LENGTH",
+    "elk.direction": "DOWN",
+    "elk.edgeRouting": "ORTHOGONAL"
+  },
+  "children": [
+    {
+      "id": "a",
+      "width": 60,
+      "height": 40,
+      "ports": [
+        {
+          "id": "pa",
+          "width": 5,
+          "height": 5
+        },
+        {
+          "id": "pb",
+          "width": 5,
+          "height": 5
+        }
+      ]
+    },
+    {
+      "id": "b",
+      "width": 60,
+      "height": 40
+    },
+    {
+      "id": "c",
+      "width": 60,
+      "height": 40
+    },
+    {
+      "id": "d",
+      "width": 60,
+      "height": 40
+    }
+  ],
+  "edges": [
+    {
+      "id": "1",
+      "sources": [
+        "pa"
+      ],
+      "targets": [
+        "b"
+      ]
+    },
+    {
+      "id": "2",
+      "sources": [
+        "pa"
+      ],
+      "targets": [
+        "c"
+      ]
+    },
+    {
+      "id": "3",
+      "sources": [
+        "pb"
+      ],
+      "targets": [
+        "c"
+      ]
+    },
+    {
+      "id": "4",
+      "sources": [
+        "pb"
+      ],
+      "targets": [
+        "d"
+      ]
+    },
+    {
+      "id": "5",
+      "sources": [
+        "b"
+      ],
+      "targets": [
+        "d"
+      ]
+    }
+  ]
+}

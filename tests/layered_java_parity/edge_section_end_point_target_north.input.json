@@ -1,0 +1,50 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered"
+  },
+  "children": [
+    {
+      "id": "a",
+      "x": 0,
+      "y": 0,
+      "width": 60,
+      "height": 40,
+      "layoutOptions": {}
+    },
+    {
+      "id": "b",
+      "x": 200,
+      "y": 100,
+      "width": 60,
+      "height": 40,
+      "layoutOptions": {
+        "elk.portConstraints": "FIXED_SIDE"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "ab",
+      "sources": [
+        "a"
+      ],
+      "targets": [
+        "b"
+      ],
+      "sections": [
+        {
+          "id": "ab_s0",
+          "startPoint": {
+            "x": 60,
+            "y": 20
+          },
+          "endPoint": {
+            "x": 230,
+            "y": 100
+          }
+        }
+      ]
+    }
+  ]
+}

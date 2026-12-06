@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use org_eclipse_elk_alg_common::org::eclipse::elk::alg::common::compaction::oned::{
-    CGraph, CGraphRef, CGroup, CGroupRef, CNode, CNodeRef, ISpacingsHandler,
+    CGraph, CGraphRef, CGroup, CGroupRef, CNode, CNodeRef, ILockFunction, ISpacingsHandler,
     OneDimensionalCompactor,
 };
 use org_eclipse_elk_core::org::eclipse::elk::core::math::KVector;
@@ -51,6 +51,31 @@ impl ISpacingsHandler for Spacing {
 
 fn key(node: &CNodeRef) -> usize {
     Rc::as_ptr(node) as usize
+}
+
+fn group_key(group: &CGroupRef) -> usize {
+    Rc::as_ptr(group) as usize
+}
+
+/// The locks of one compaction. Java keeps them in two flags: `CNode.reposition`, which
+/// every compaction resets, and `CGroup.reposition`, which keeps its value until the locking
+/// strategy is applied again. The compaction that starts a direction without applying the
+/// strategy therefore still sees the group flags of the compaction before it.
+struct ComponentLocks {
+    /// The nodes that keep their position where the constraints permit it.
+    nodes: FxHashMap<usize, bool>,
+    /// The groups that keep their position where the constraints permit it.
+    groups: FxHashMap<usize, bool>,
+}
+
+impl ILockFunction for ComponentLocks {
+    fn is_locked(&self, node: &CNodeRef, _: Direction) -> bool {
+        self.nodes.get(&key(node)).copied().unwrap_or(false)
+    }
+
+    fn is_group_locked(&self, group: &CGroupRef, _: Direction) -> Option<bool> {
+        Some(self.groups.get(&group_key(group)).copied().unwrap_or(false))
+    }
 }
 
 fn locks(sides: &EnumSet<PortSide>) -> [bool; 4] {
@@ -152,13 +177,28 @@ pub(super) fn pack(components: &[Component], spacing: f64) -> (Vec<KVector>, KVe
         CGroup::remove_c_node(&extension.group, &extension.node);
     }
 
+    let mut locked_groups = FxHashMap::default();
     for run in 0..MAX_ITERATIONS {
-        let delta = compact_round(&mut compactor, &extensions, top_left, &node_locks, false);
+        let delta = compact_round(
+            &mut compactor,
+            &extensions,
+            top_left,
+            &node_locks,
+            &mut locked_groups,
+            false,
+        );
         if run >= 1 && delta <= EPSILON {
             break;
         }
     }
-    compact_round(&mut compactor, &extensions, top_left, &node_locks, true);
+    compact_round(
+        &mut compactor,
+        &extensions,
+        top_left,
+        &node_locks,
+        &mut locked_groups,
+        true,
+    );
     compactor.finish();
 
     let mut min = KVector::with_values(f64::INFINITY, f64::INFINITY);
@@ -214,6 +254,7 @@ fn compact_round(
     extensions: &[Extension],
     top_left: KVector,
     node_locks: &FxHashMap<usize, [bool; 4]>,
+    locked_groups: &mut FxHashMap<usize, bool>,
     align: bool,
 ) -> f64 {
     let graph = compactor.c_graph.clone();
@@ -259,7 +300,14 @@ fn compact_round(
         if !is_horizontal {
             compactor.force_constraints_recalculation();
         }
-        compactor.set_lock_function(None).compact();
+        // Java does not apply the locking strategy here, so no node is locked, but the groups
+        // still have the flags of the compaction before this one.
+        compactor
+            .set_lock_function(Some(Box::new(ComponentLocks {
+                nodes: FxHashMap::default(),
+                groups: locked_groups.clone(),
+            })))
+            .compact();
         for direction in [backward, forward] {
             compactor.change_direction(direction);
             // Snapshot the Java reposition flags before the solver consumes degrees.
@@ -278,9 +326,22 @@ fn compact_round(
                     (key(node), !reposition)
                 })
                 .collect();
+            // Java `applyLockingStrategy`: a group of the graph is locked if one of its
+            // nodes in the graph is. A group that is not in the graph keeps its flag.
+            for group in &graph.borrow().c_groups {
+                locked_groups.insert(group_key(group), false);
+            }
+            for node in &graph.borrow().c_nodes {
+                if frozen.get(&key(node)).copied().unwrap_or(false) {
+                    if let Some(group) = node.borrow().group() {
+                        locked_groups.insert(group_key(&group), true);
+                    }
+                }
+            }
             compactor
-                .set_lock_function(Some(Box::new(move |node: &CNodeRef, _: Direction| {
-                    frozen.get(&key(node)).copied().unwrap_or(false)
+                .set_lock_function(Some(Box::new(ComponentLocks {
+                    nodes: frozen,
+                    groups: locked_groups.clone(),
                 })))
                 .compact();
         }

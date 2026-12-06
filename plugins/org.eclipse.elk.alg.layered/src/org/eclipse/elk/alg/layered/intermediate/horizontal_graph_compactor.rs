@@ -92,6 +92,10 @@ struct VerticalSegment {
     port: Option<LPortRef>,
     affected_bends: Vec<(LEdgeRef, usize)>,
     affected_spline_segments: Vec<SplineSegmentRef>,
+    /// The junction points of the represented edges that lie on this segment, as indices
+    /// into the `JUNCTION_POINTS` of their edge. They move with the segment. Like the
+    /// Java list, this may hold a junction point more than once.
+    junction_points: Vec<(LEdgeRef, usize)>,
     potential_group_parents: Vec<CNodeRef>,
 }
 
@@ -452,6 +456,21 @@ impl CompactionContext {
                     point.x += delta_x;
                     chain.set(*bend_index, point);
                 }
+            }
+            for (edge, junction_index) in &segment.junction_points {
+                let mut edge_guard = edge.lock();
+                let Some(mut junction_points) =
+                    edge_guard.get_property(LayeredOptions::JUNCTION_POINTS)
+                else {
+                    continue;
+                };
+                if *junction_index >= junction_points.len() {
+                    continue;
+                }
+                let mut point = junction_points.get(*junction_index);
+                point.x += delta_x;
+                junction_points.set(*junction_index, point);
+                edge_guard.set_property(LayeredOptions::JUNCTION_POINTS, Some(junction_points));
             }
             let mut adjusted_spline_segments: HashSet<usize> = HashSet::new();
             for spline_segment in &segment.affected_spline_segments {
@@ -831,7 +850,12 @@ impl CompactionContext {
                         segments.push(segment);
                         last_regular_segment_index = Some(segments.len() - 1);
                     }
-                    bend1 = bend2;
+                    // Java advances `bend1` only while another bend point follows, so the
+                    // check of the last vertical segment below reads the bend point before
+                    // the last one.
+                    if i + 1 < bend_points.len() {
+                        bend1 = bend2;
+                    }
                 }
 
                 if let Some(index) = last_regular_segment_index {
@@ -987,6 +1011,7 @@ impl CompactionContext {
         if let Some(parent) = potential_parent {
             potential_group_parents.push(parent);
         }
+        let junction_points = junction_points_at(edge, bend1.x);
 
         VerticalSegment {
             segment_id,
@@ -1005,6 +1030,7 @@ impl CompactionContext {
             port: None,
             affected_bends,
             affected_spline_segments: Vec::new(),
+            junction_points,
             potential_group_parents,
         }
     }
@@ -1025,6 +1051,7 @@ impl CompactionContext {
         let segment_id = self.allocate_segment_id();
         let mut represented_edge_keys = HashSet::new();
         represented_edge_keys.insert(arc_key(&representative_edge));
+        let junction_points = junction_points_at(&representative_edge, hitbox.x);
 
         Some(VerticalSegment {
             segment_id,
@@ -1038,6 +1065,7 @@ impl CompactionContext {
             port: None,
             affected_bends: Vec::new(),
             affected_spline_segments: vec![spline_segment.clone()],
+            junction_points,
             potential_group_parents: Vec::new(),
         })
     }
@@ -1471,7 +1499,7 @@ fn edge_aware_timestamp_cmp(left: &EdgeAwareTimestamp, right: &EdgeAwareTimestam
         right_y += right.node.borrow().hitbox.height;
     }
 
-    let cmp = left_y.partial_cmp(&right_y).unwrap_or(Ordering::Equal);
+    let cmp = java_double_compare(left_y, right_y);
     if cmp == Ordering::Equal {
         if !left.low && right.low {
             return Ordering::Less;
@@ -1506,6 +1534,15 @@ impl EdgeAwareScanlineHandler {
 
     fn insert(&mut self, node: &CNodeRef) {
         let position = self.insertion_pos(node);
+        // Java keeps the intervals in a `TreeSet` that is ordered by the centre of the
+        // hitbox, and fails if it already holds an interval with the same centre: two
+        // hitboxes that overlap vertically and share their x coordinate.
+        let center = cnode_center_x(node);
+        if self.intervals.get(position).is_some_and(|candidate| {
+            java_double_compare(cnode_center_x(candidate), center) == Ordering::Equal
+        }) {
+            panic!("Invalid hitboxes for scanline constraint calculation.");
+        }
         self.intervals.insert(position, node.clone());
 
         let node_id = node.borrow().id as usize;
@@ -1547,7 +1584,9 @@ impl EdgeAwareScanlineHandler {
     fn insertion_pos(&self, node: &CNodeRef) -> usize {
         let center = cnode_center_x(node);
         let mut position = 0usize;
-        while position < self.intervals.len() && cnode_center_x(&self.intervals[position]) < center
+        while position < self.intervals.len()
+            && java_double_compare(cnode_center_x(&self.intervals[position]), center)
+                == Ordering::Less
         {
             position += 1;
         }
@@ -1915,6 +1954,26 @@ impl ICompactionAlgorithm for NetworkSimplexCompaction {
     }
 }
 
+/// Java `Double.compare`: `-0.0` is less than `0.0`, and NaN is equal to itself and greater
+/// than every other value.
+fn java_double_compare(a: f64, b: f64) -> Ordering {
+    if a < b {
+        Ordering::Less
+    } else if a > b {
+        Ordering::Greater
+    } else {
+        // `Double.doubleToLongBits`, which maps every NaN to the same value.
+        let bits = |value: f64| {
+            if value.is_nan() {
+                0x7ff8_0000_0000_0000_i64
+            } else {
+                value.to_bits() as i64
+            }
+        };
+        bits(a).cmp(&bits(b))
+    }
+}
+
 fn cnode_center_x(node: &CNodeRef) -> f64 {
     let node_ref = node.borrow();
     node_ref.hitbox.x + node_ref.hitbox.width / 2.0
@@ -2060,6 +2119,7 @@ fn join_segments(mut left: VerticalSegment, right: VerticalSegment) -> VerticalS
     left.affected_bends.extend(right.affected_bends);
     left.affected_spline_segments
         .extend(right.affected_spline_segments);
+    left.junction_points.extend(right.junction_points);
     left.potential_group_parents
         .extend(right.potential_group_parents);
 
@@ -2069,6 +2129,20 @@ fn join_segments(mut left: VerticalSegment, right: VerticalSegment) -> VerticalS
     let max_y = (left.hitbox.y + left.hitbox.height).max(right.hitbox.y + right.hitbox.height);
     left.hitbox.set_rect(x, y, max_x - x, max_y - y);
     left
+}
+
+/// The junction points of the edge at the given x coordinate (Java `VerticalSegment`
+/// collects those with `CompareFuzzy.eq(jp.x, bend1.x)`).
+fn junction_points_at(edge: &LEdgeRef, x: f64) -> Vec<(LEdgeRef, usize)> {
+    let Some(junction_points) = edge.lock().get_property(LayeredOptions::JUNCTION_POINTS) else {
+        return Vec::new();
+    };
+    junction_points
+        .iter()
+        .enumerate()
+        .filter(|(_, junction_point)| compare_fuzzy::eq(junction_point.x, x))
+        .map(|(index, _)| (edge.clone(), index))
+        .collect()
 }
 
 fn fuzzy_cmp(left: f64, right: f64) -> std::cmp::Ordering {

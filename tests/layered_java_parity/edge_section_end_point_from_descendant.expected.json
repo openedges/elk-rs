@@ -1,0 +1,106 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.hierarchyHandling": "INCLUDE_CHILDREN"
+  },
+  "children": [
+    {
+      "id": "outer",
+      "x": 12.0,
+      "y": 20.0,
+      "width": 104.0,
+      "height": 124.0,
+      "layoutOptions": {
+        "elk.portConstraints": "FIXED_SIDE"
+      },
+      "children": [
+        {
+          "id": "x",
+          "x": 12.0,
+          "y": 72.0,
+          "width": 60.0,
+          "height": 40.0
+        },
+        {
+          "id": "y",
+          "x": 12.0,
+          "y": 12.0,
+          "width": 60.0,
+          "height": 40.0
+        }
+      ],
+      "edges": [
+        {
+          "id": "xo",
+          "sources": [
+            "x"
+          ],
+          "targets": [
+            "outer"
+          ],
+          "sections": [
+            {
+              "id": "xo_s",
+              "startPoint": {
+                "x": 72.0,
+                "y": 92.0
+              },
+              "endPoint": {
+                "x": 92.0,
+                "y": 0.0
+              },
+              "bendPoints": [
+                {
+                  "x": 92.0,
+                  "y": 92.0
+                }
+              ],
+              "incomingShape": "x",
+              "outgoingShape": "outer"
+            }
+          ],
+          "container": "outer"
+        }
+      ]
+    },
+    {
+      "id": "a",
+      "x": 136.0,
+      "y": 12.0,
+      "width": 60.0,
+      "height": 40.0
+    }
+  ],
+  "edges": [
+    {
+      "id": "oa",
+      "sources": [
+        "outer"
+      ],
+      "targets": [
+        "a"
+      ],
+      "sections": [
+        {
+          "id": "oa_s0",
+          "startPoint": {
+            "x": 116.0,
+            "y": 32.0
+          },
+          "endPoint": {
+            "x": 136.0,
+            "y": 32.0
+          },
+          "incomingShape": "outer",
+          "outgoingShape": "a"
+        }
+      ],
+      "container": "root"
+    }
+  ],
+  "x": 0.0,
+  "y": 0.0,
+  "width": 208.0,
+  "height": 156.0
+}

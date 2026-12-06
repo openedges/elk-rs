@@ -1,0 +1,41 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered"
+  },
+  "children": [
+    {
+      "id": "a",
+      "width": 40,
+      "height": 30,
+      "layoutOptions": {
+        "elk.hypernode": true
+      }
+    },
+    {
+      "id": "b",
+      "width": 40,
+      "height": 30
+    }
+  ],
+  "edges": [
+    {
+      "id": "ab",
+      "sources": [
+        "a"
+      ],
+      "targets": [
+        "b"
+      ]
+    },
+    {
+      "id": "ba",
+      "sources": [
+        "b"
+      ],
+      "targets": [
+        "a"
+      ]
+    }
+  ]
+}

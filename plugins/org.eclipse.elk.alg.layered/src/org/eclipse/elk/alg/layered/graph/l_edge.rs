@@ -255,7 +255,10 @@ impl LEdge {
                     .get_property(InternalProperties::INPUT_COLLECT)
                     .unwrap_or(false);
             if use_collector {
-                if let Some(node) = old_target.lock().node() {
+                // The port must not stay locked: `provide_collector_port` looks at every
+                // port of the node, and this port is one of them.
+                let node = old_target.lock().node();
+                if let Some(node) = node {
                     let port = LGraphUtil::provide_collector_port(
                         layered_graph,
                         &node,
@@ -276,7 +279,8 @@ impl LEdge {
                     .get_property(InternalProperties::OUTPUT_COLLECT)
                     .unwrap_or(false);
             if use_collector {
-                if let Some(node) = old_source.lock().node() {
+                let node = old_source.lock().node();
+                if let Some(node) = node {
                     let port = LGraphUtil::provide_collector_port(
                         layered_graph,
                         &node,
@@ -426,6 +430,62 @@ impl fmt::Display for LEdge {
 mod tests {
     use super::*;
     use crate::org::eclipse::elk::alg::layered::graph::{LGraph, LNode, LPort};
+
+    #[test]
+    fn reverse_with_adapted_ports_moves_the_edge_to_the_other_collector_ports() {
+        // With `mergeEdges`, all incoming edges of a node share one port and all outgoing
+        // edges another. An edge that is reversed there moves to the collector port of the
+        // other kind. Looking for that port must not block on the port that the edge leaves.
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            crate::org::eclipse::elk::alg::layered::plain_java_initialization::initialize_plain_java_layout();
+            let graph = LGraph::new();
+            let source_node = LNode::new(&graph);
+            let target_node = LNode::new(&graph);
+            let source_port = LPort::new();
+            let target_port = LPort::new();
+            LPort::set_node(&source_port, Some(source_node.clone()));
+            LPort::set_node(&target_port, Some(target_node.clone()));
+            source_port
+                .lock()
+                .set_property(InternalProperties::OUTPUT_COLLECT, Some(true));
+            target_port
+                .lock()
+                .set_property(InternalProperties::INPUT_COLLECT, Some(true));
+            let edge = LEdge::new();
+            LEdge::set_source(&edge, Some(source_port.clone()));
+            LEdge::set_target(&edge, Some(target_port.clone()));
+
+            LEdge::reverse(&edge, &graph, true);
+
+            let (new_source, new_target) = {
+                let edge_guard = edge.lock();
+                (edge_guard.source().unwrap(), edge_guard.target().unwrap())
+            };
+            let on_node = |port: &LPortRef, node: &LNodeRef| {
+                port.lock()
+                    .node()
+                    .is_some_and(|owner| Arc::ptr_eq(&owner, node))
+            };
+            let collects = |port: &LPortRef, property| {
+                port.lock().get_property(property).unwrap_or(false)
+            };
+            let _ = sender.send((
+                on_node(&new_source, &target_node),
+                collects(&new_source, InternalProperties::OUTPUT_COLLECT),
+                !Arc::ptr_eq(&new_source, &target_port),
+                on_node(&new_target, &source_node),
+                collects(&new_target, InternalProperties::INPUT_COLLECT),
+                !Arc::ptr_eq(&new_target, &source_port),
+                target_node.lock().ports().len(),
+                source_node.lock().ports().len(),
+            ));
+        });
+        let result = receiver
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("reversing the edge did not finish");
+        assert_eq!(result, (true, true, true, true, true, true, 2, 2));
+    }
 
     #[test]
     fn is_self_loop_tracks_cached_owner_ptrs_on_port_moves() {

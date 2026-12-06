@@ -96,6 +96,9 @@ pub struct LNode {
     port_side_indices: Option<[Option<Pair<usize, usize>>; 5]>,
     port_sides_cached: bool,
     cached_port_len: usize,
+    /// Java `portSideIndices` as of the last `cache_port_sides()` call, indexed by side.
+    /// See `port_side_view_like_java`.
+    java_port_side_indices: [Option<(usize, usize)>; 5],
 }
 
 impl LNode {
@@ -115,6 +118,7 @@ impl LNode {
                 port_side_indices: None,
                 port_sides_cached: false,
                 cached_port_len: 0,
+                java_port_side_indices: [None; 5],
             })
         })
     }
@@ -256,6 +260,50 @@ impl LNode {
             .collect()
     }
 
+    /// Java `getPortSideView`, including what it returns for a port list that changed after
+    /// the port sides were cached.
+    ///
+    /// Java computes the index range of each side in `cachePortSides()` and keeps it. For a
+    /// node that got ports afterwards (`SelfLoopPortRestorer` puts the ports of self loops
+    /// back), it returns the ports at the old positions, whatever their side.
+    /// `port_side_view` returns the ports that are on the side instead. Use this function
+    /// where the Java result depends on the difference.
+    pub fn port_side_view_like_java(&self, side: PortSide) -> Vec<LPortRef> {
+        let indices = if self.port_sides_cached {
+            self.java_port_side_indices
+        } else {
+            self.java_port_indices()
+        };
+        match indices[side as usize] {
+            Some((first, second)) => {
+                // Java fails for a range that ends after the list. The ports of a node are
+                // not removed between the caching and the users of this function.
+                let len = self.ports.len();
+                self.ports[first.min(len)..second.min(len)].to_vec()
+            }
+            None => Vec::new(),
+        }
+    }
+
+    /// Java `findPortIndices`: per side, the last run of consecutive ports of that side.
+    fn java_port_indices(&self) -> [Option<(usize, usize)>; 5] {
+        let mut indices = [None; 5];
+        let mut first_index = 0usize;
+        let mut current_side = PortSide::North;
+        for (current_index, port) in self.ports.iter().enumerate() {
+            let side = port.lock().side();
+            if side != current_side {
+                if first_index != current_index {
+                    indices[current_side as usize] = Some((first_index, current_index));
+                }
+                current_side = side;
+                first_index = current_index;
+            }
+        }
+        indices[current_side as usize] = Some((first_index, self.ports.len()));
+        indices
+    }
+
     pub fn ports_by_type_and_side(&self, port_type: PortType, side: PortSide) -> Vec<LPortRef> {
         self.ports
             .iter()
@@ -373,9 +421,21 @@ impl LNode {
         self.port_sides_cached
     }
 
+    /// Java `cachePortSides`. Call it only where Java does (`PortListSorter` and
+    /// `SweepCopy`); `port_side_view_like_java` depends on that.
     pub fn cache_port_sides(&mut self) {
         self.port_sides_cached = true;
         self.find_port_indices();
+        self.java_port_side_indices = self.java_port_indices();
+    }
+
+    /// Recomputes the index ranges of `port_side_view` for a node with cached port sides
+    /// whose ports were reordered. Java has no counterpart: it keeps the ranges of the last
+    /// `cachePortSides()` call.
+    pub(crate) fn refresh_port_side_indices(&mut self) {
+        if self.port_sides_cached {
+            self.find_port_indices();
+        }
     }
 
     pub(crate) fn invalidate_port_side_cache(&mut self) {
@@ -595,5 +655,99 @@ mod tests {
         assert_eq!(node.lock().ports().len(), 2);
         assert_eq!(node.lock().port_side_view(PortSide::West).len(), 2);
         assert!(node.lock().port_side_view(PortSide::North).is_empty());
+    }
+
+    fn port_on(node: &LNodeRef, side: PortSide) -> LPortRef {
+        let port = LPort::new();
+        port.lock().set_side(side);
+        LPort::set_node(&port, Some(node.clone()));
+        port
+    }
+
+    fn same_ports(actual: &[LPortRef], expected: &[&LPortRef]) -> bool {
+        actual.len() == expected.len()
+            && actual
+                .iter()
+                .zip(expected)
+                .all(|(actual, expected)| Arc::ptr_eq(actual, expected))
+    }
+
+    #[test]
+    fn port_side_view_like_java_keeps_the_ranges_of_the_last_caching() {
+        let graph = LGraph::new();
+        let node = LNode::new(&graph);
+        let e0 = port_on(&node, PortSide::East);
+        let w0 = port_on(&node, PortSide::West);
+
+        // Without caching, Java computes the ranges for every view.
+        assert!(same_ports(
+            &node.lock().port_side_view_like_java(PortSide::East),
+            &[&e0]
+        ));
+        let e1 = port_on(&node, PortSide::East);
+        // Java takes the last run of ports of a side: `e0` is not next to `e1`.
+        assert!(same_ports(
+            &node.lock().port_side_view_like_java(PortSide::East),
+            &[&e1]
+        ));
+        LPort::set_node(&e1, None);
+
+        node.lock().cache_port_sides();
+        assert!(same_ports(
+            &node.lock().port_side_view_like_java(PortSide::East),
+            &[&e0]
+        ));
+        assert!(same_ports(
+            &node.lock().port_side_view_like_java(PortSide::West),
+            &[&w0]
+        ));
+
+        // A port that joins the node after the caching is in no view, where Java has not
+        // cached the port sides again.
+        let w1 = port_on(&node, PortSide::West);
+        let s0 = port_on(&node, PortSide::South);
+        assert!(same_ports(
+            &node.lock().port_side_view_like_java(PortSide::West),
+            &[&w0]
+        ));
+        assert!(node
+            .lock()
+            .port_side_view_like_java(PortSide::South)
+            .is_empty());
+        // The view for the processors that have no Java counterpart sees every port.
+        assert!(same_ports(
+            &node.lock().port_side_view(PortSide::West),
+            &[&w0, &w1]
+        ));
+
+        // The update of the ranges that has no Java counterpart leaves the Java ranges.
+        node.lock().refresh_port_side_indices();
+        assert!(same_ports(
+            &node.lock().port_side_view_like_java(PortSide::West),
+            &[&w0]
+        ));
+
+        // Java caches the port sides again: the ranges follow the list of ports.
+        node.lock().cache_port_sides();
+        assert!(same_ports(
+            &node.lock().port_side_view_like_java(PortSide::West),
+            &[&w0, &w1]
+        ));
+        assert!(same_ports(
+            &node.lock().port_side_view_like_java(PortSide::South),
+            &[&s0]
+        ));
+
+        // A range that ends after the list of ports is cut at its end.
+        LPort::set_node(&s0, None);
+        LPort::set_node(&w1, None);
+        assert!(same_ports(
+            &node.lock().port_side_view_like_java(PortSide::West),
+            &[&w0]
+        ));
+        assert!(node
+            .lock()
+            .port_side_view_like_java(PortSide::South)
+            .is_empty());
     }
 }

@@ -1,0 +1,85 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered"
+  },
+  "children": [
+    {
+      "id": "P",
+      "layoutOptions": {
+        "elk.algorithm": "layered",
+        "elk.direction": "RIGHT",
+        "elk.layered.compaction.connectedComponents": true,
+        "elk.portConstraints": "FIXED_ORDER",
+        "elk.layered.mergeEdges": true
+      },
+      "ports": [
+        {
+          "id": "p",
+          "width": 8,
+          "height": 8,
+          "layoutOptions": {
+            "elk.port.side": "WEST"
+          }
+        }
+      ],
+      "children": [
+        {
+          "id": "a0",
+          "width": 60,
+          "height": 40
+        },
+        {
+          "id": "a1",
+          "width": 60,
+          "height": 40
+        },
+        {
+          "id": "c0a",
+          "width": 80,
+          "height": 60
+        },
+        {
+          "id": "c0b",
+          "width": 40,
+          "height": 30
+        }
+      ],
+      "edges": [
+        {
+          "id": "ap0",
+          "sources": [
+            "a0"
+          ],
+          "targets": [
+            "p"
+          ]
+        },
+        {
+          "id": "ap1",
+          "sources": [
+            "a1"
+          ],
+          "targets": [
+            "p"
+          ]
+        },
+        {
+          "id": "c0",
+          "sources": [
+            "c0a"
+          ],
+          "targets": [
+            "c0b"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "o",
+      "width": 40,
+      "height": 30
+    }
+  ],
+  "edges": []
+}

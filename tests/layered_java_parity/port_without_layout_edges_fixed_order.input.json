@@ -1,0 +1,84 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.hierarchyHandling": "INCLUDE_CHILDREN"
+  },
+  "children": [
+    {
+      "id": "a",
+      "width": 60,
+      "height": 40
+    },
+    {
+      "id": "b",
+      "width": 60,
+      "height": 40
+    },
+    {
+      "id": "c",
+      "width": 60,
+      "height": 40,
+      "ports": [
+        {
+          "id": "p",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.port.side": "EAST",
+            "elk.noLayout": true
+          }
+        },
+        {
+          "id": "q",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.port.side": "WEST"
+          }
+        }
+      ],
+      "layoutOptions": {
+        "elk.portConstraints": "FIXED_ORDER"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "ab",
+      "sources": [
+        "a"
+      ],
+      "targets": [
+        "b"
+      ]
+    },
+    {
+      "id": "ap",
+      "sources": [
+        "a"
+      ],
+      "targets": [
+        "p"
+      ]
+    },
+    {
+      "id": "bp",
+      "sources": [
+        "b"
+      ],
+      "targets": [
+        "p"
+      ]
+    },
+    {
+      "id": "pb",
+      "sources": [
+        "p"
+      ],
+      "targets": [
+        "b"
+      ]
+    }
+  ]
+}

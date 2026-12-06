@@ -565,7 +565,11 @@ impl LayoutMetaDataService {
         layered_data
             .add_known_option_default(CoreOptions::PORT_BORDER_OFFSET.id(), arc_any(0.0_f64));
         layered_data.add_known_option_default(CoreOptions::RANDOM_SEED.id(), arc_any(1_i32));
-        layered_data.add_known_option_default(CoreOptions::ASPECT_RATIO.id(), arc_any(1.6_f64));
+        // Layered.melk: `supports org.eclipse.elk.aspectRatio = 1.6f`, a `float`.
+        layered_data.add_known_option_default(
+            CoreOptions::ASPECT_RATIO.id(),
+            arc_any(f64::from(1.6_f32)),
+        );
         layered_data.add_known_option_default(CoreOptions::NO_LAYOUT.id(), None);
         self.register_layout_algorithm(layered_data);
     }

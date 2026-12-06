@@ -9,6 +9,7 @@ mod hierarchy_parity_regressions_test;
 mod id_test;
 mod individual_spacings_test;
 mod inside_self_loops_test;
+mod layered_java_parity_fixtures_test;
 mod layered_parity_regressions_test;
 mod layout_options_test;
 mod port_self_loop_and_no_layout_test;

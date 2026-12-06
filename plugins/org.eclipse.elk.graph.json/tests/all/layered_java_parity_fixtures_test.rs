@@ -1,0 +1,441 @@
+//! Java reference cases for differences between the layered algorithm and ELK Java `0.12.2`
+//! that are not covered by the model corpus.
+//!
+//! Each case is a pair of files in `tests/layered_java_parity`: `<name>.input.json` and, where
+//! ELK Java lays the graph out, `<name>.expected.json` with the output of unmodified ELK Java
+//! `0.12.2`. `references.json` in the same directory records the Java result of every case,
+//! which is the exception for the graphs that ELK Java does not lay out.
+//!
+//! The cases cover:
+//!
+//! 1. Post-compaction of a graph with a self loop from a port to the same port (Java fails).
+//! 2. `NETWORK_SIMPLEX` node placement of a node with ports of self loops.
+//! 3. The default aspect ratio of graph wrapping and of the rows of connected components.
+//! 4. Junction points of edges that post-compaction moves.
+//! 5. An edge that ends at a port that is excluded from layout.
+//! 6. An edge between two ports of the root graph.
+//! 7. An inside self loop between two ports on a side across the layout direction (Java
+//!    fails).
+//! 8. Several cuts of multi-edge graph wrapping.
+//! 9. The last vertical segment of an edge in post-compaction.
+//! 10. Compaction of connected components.
+//! 11. An edge that is reversed at a port that merges edges (`mergeEdges`, `hypernode`): the
+//!     layout used to block.
+//! 12. An edge without a port that ends at a node with fixed port sides: the end point of the
+//!     edge's first section in the input says on which side the new port is.
+//! 13. `NETWORK_SIMPLEX` node placement of a node with flexible port positions and the port of
+//!     a self loop on a side along the layout direction (Java fails).
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::thread;
+use std::time::Duration;
+
+use serde_json::Value;
+
+use org_eclipse_elk_alg_layered::org::eclipse::elk::alg::layered::plain_java_initialization::initialize_plain_java_layout;
+use org_eclipse_elk_core::org::eclipse::elk::core::graph_layout_engine::IGraphLayoutEngine;
+use org_eclipse_elk_core::org::eclipse::elk::core::recursive_graph_layout_engine::RecursiveGraphLayoutEngine;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::{BasicProgressMonitor, Maybe};
+use org_eclipse_elk_graph_json::org::eclipse::elk::graph::json::layout_api::layout_json;
+use org_eclipse_elk_graph_json::org::eclipse::elk::graph::json::ElkGraphJson;
+
+const EPSILON: f64 = 1e-6;
+
+/// A layout of these small graphs takes milliseconds.
+const LAYOUT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The cases that ELK Java lays out.
+const LAYOUT_CASES: &[&str] = &[
+    "network_simplex_port_self_loop",
+    "wrapping_multi_edge_default_aspect_ratio",
+    "wrapping_default_aspect_ratio_without_ports",
+    "wrapping_single_edge_default_aspect_ratio",
+    "wrapping_multi_edge_three_cuts",
+    "wrapping_multi_edge_three_cuts_down",
+    "component_row_width_float",
+    "post_compaction_edge_length_junction_point",
+    "post_compaction_edge_length_junction_points_left",
+    "post_compaction_last_vertical_segment",
+    "post_compaction_last_vertical_segment_down",
+    "port_without_layout_edge",
+    "port_without_layout_edge_include_children",
+    "port_without_layout_edges_fixed_order",
+    "port_without_layout_edge_in_nested_graph",
+    "root_port_edge",
+    "root_port_edge_reversed",
+    "root_port_edge_down",
+    "root_port_edge_sized_root",
+    "root_port_edge_include_children",
+    "components_compaction_group_locks",
+    "components_compaction_group_locks_with_edge",
+    "components_compaction_group_locks_nested",
+    "inside_self_loop_two_ports_along_direction",
+    "merge_edges_reversed_edge",
+    "merge_edges_layer_constraint_first",
+    "merge_edges_layer_constraint_last",
+    "hypernode_reversed_edge",
+    "merge_edges_external_port",
+    "edge_section_end_point_target_north",
+    "edge_section_end_point_source_south",
+    "edge_section_end_point_fixed_position",
+    "edge_section_end_point_in_nested_graph",
+    "edge_section_end_point_to_descendant",
+    "edge_section_end_point_from_descendant",
+    "edge_section_end_point_port_without_layout",
+    "edge_section_end_point_two_sections",
+];
+
+/// The cases that ELK Java does not lay out, with a part of the error that the layout must
+/// report. The first two errors have the message of the Java exception.
+const ERROR_CASES: &[(&str, &str)] = &[
+    (
+        "post_compaction_port_self_loop",
+        "Invalid hitboxes for scanline constraint calculation.",
+    ),
+    (
+        "network_simplex_flexible_node_port_self_loop",
+        "NEdge must have a source and target NNode specified.",
+    ),
+    (
+        "inside_self_loop_two_ports_across_direction",
+        "org.eclipse.elk.core.UnsupportedGraphException: A graph has a layer without nodes",
+    ),
+    (
+        "network_simplex_flexible_node_port_position",
+        "org.eclipse.elk.core.UnsupportedGraphException: The network simplex node placement has \
+         no position for a port of a node with flexible port positions.",
+    ),
+];
+
+fn fixture_directory() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/layered_java_parity")
+}
+
+fn read_fixture(file_name: &str) -> String {
+    let path = fixture_directory().join(file_name);
+    std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+/// Runs `job` on its own thread, so that a layout that blocks fails the test instead of
+/// stopping the whole test run.
+fn run_with_timeout<T: Send + 'static>(label: &str, job: impl FnOnce() -> T + Send + 'static) -> T {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = sender.send(job());
+    });
+    match receiver.recv_timeout(LAYOUT_TIMEOUT) {
+        Ok(result) => result,
+        Err(RecvTimeoutError::Timeout) => {
+            panic!("{label}: the layout did not finish within {LAYOUT_TIMEOUT:?}")
+        }
+        Err(RecvTimeoutError::Disconnected) => panic!("{label}: the layout panicked"),
+    }
+}
+
+fn layout_via_dom(input: &str) -> Value {
+    let input = input.to_owned();
+    run_with_timeout("dom", move || {
+        initialize_plain_java_layout();
+        let shared = Rc::new(RefCell::new(
+            serde_json::from_str::<Value>(&input).expect("valid input json"),
+        ));
+        let mut importer = Maybe::default();
+        let root = ElkGraphJson::for_graph_shared(shared.clone())
+            .remember_importer(&mut importer)
+            .to_elk()
+            .unwrap();
+
+        let mut engine = RecursiveGraphLayoutEngine::new();
+        engine.layout(&root, &mut BasicProgressMonitor::new());
+
+        importer
+            .get_mut()
+            .expect("importer")
+            .transfer_layout(&root)
+            .unwrap();
+
+        let computed = shared.borrow().clone();
+        computed
+    })
+}
+
+fn try_layout_via_api(input: &str) -> Result<Value, String> {
+    let input = input.to_owned();
+    run_with_timeout("layout_json", move || {
+        initialize_plain_java_layout();
+        layout_json(&input, "{}").map(|out| serde_json::from_str(&out).expect("valid output json"))
+    })
+}
+
+/// The geometry of a laid-out graph: the position and size of every node, port and label
+/// and the route and junction points of every edge. A key is the path of identifiers from
+/// the root to the element, followed by the name of the value.
+type Geometry = BTreeMap<String, Vec<f64>>;
+
+fn point(value: &Value, target: &mut Vec<f64>) {
+    target.push(value["x"].as_f64().expect("x of a point"));
+    target.push(value["y"].as_f64().expect("y of a point"));
+}
+
+fn collect_geometry(element: &Value, path: &str, geometry: &mut Geometry) {
+    for key in ["x", "y", "width", "height"] {
+        if let Some(number) = element.get(key).and_then(Value::as_f64) {
+            geometry.insert(format!("{path}/{key}"), vec![number]);
+        }
+    }
+
+    if element.get("sources").is_some() {
+        // An edge. One that is not routed has no `sections` member at all.
+        if let Some(sections) = element.get("sections").and_then(Value::as_array) {
+            geometry.insert(format!("{path}/sections"), vec![sections.len() as f64]);
+            for (index, section) in sections.iter().enumerate() {
+                let mut points = Vec::new();
+                point(&section["startPoint"], &mut points);
+                if let Some(bend_points) = section.get("bendPoints").and_then(Value::as_array) {
+                    bend_points
+                        .iter()
+                        .for_each(|bend_point| point(bend_point, &mut points));
+                }
+                point(&section["endPoint"], &mut points);
+                geometry.insert(format!("{path}/section:{index}"), points);
+            }
+        }
+        let junction_points = element
+            .get("junctionPoints")
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice);
+        if !junction_points.is_empty() {
+            let mut points = Vec::new();
+            junction_points
+                .iter()
+                .for_each(|junction_point| point(junction_point, &mut points));
+            geometry.insert(format!("{path}/junctionPoints"), points);
+        }
+    }
+
+    for list in ["children", "ports", "labels", "edges"] {
+        let Some(elements) = element.get(list).and_then(Value::as_array) else {
+            continue;
+        };
+        for (index, child) in elements.iter().enumerate() {
+            let id = child
+                .get("id")
+                .and_then(Value::as_str)
+                .map_or_else(|| index.to_string(), str::to_owned);
+            collect_geometry(child, &format!("{path}/{list}:{id}"), geometry);
+        }
+    }
+}
+
+fn geometry_of(graph: &Value) -> Geometry {
+    let mut geometry = Geometry::new();
+    collect_geometry(graph, "", &mut geometry);
+    geometry
+}
+
+fn assert_same_geometry(expected: &Value, actual: &Value, label: &str) {
+    let expected = geometry_of(expected);
+    let actual = geometry_of(actual);
+
+    let expected_keys: Vec<_> = expected.keys().collect();
+    let actual_keys: Vec<_> = actual.keys().collect();
+    assert_eq!(expected_keys, actual_keys, "{label}: different elements");
+
+    for (key, expected_values) in &expected {
+        let actual_values = &actual[key];
+        assert_eq!(
+            expected_values.len(),
+            actual_values.len(),
+            "{label} {key}: expected {expected_values:?}, got {actual_values:?}"
+        );
+        for (expected_value, actual_value) in expected_values.iter().zip(actual_values) {
+            assert!(
+                (expected_value - actual_value).abs() <= EPSILON,
+                "{label} {key}: expected {expected_values:?}, got {actual_values:?}"
+            );
+        }
+    }
+}
+
+/// Lays the case out through the DOM importer and through `layout_json` and compares both
+/// results with the output of ELK Java.
+fn check_layout_case(name: &str) {
+    let input = read_fixture(&format!("{name}.input.json"));
+    let expected: Value =
+        serde_json::from_str(&read_fixture(&format!("{name}.expected.json"))).unwrap();
+
+    assert_same_geometry(&expected, &layout_via_dom(&input), &format!("{name} (dom)"));
+    let api = try_layout_via_api(&input).unwrap_or_else(|error| panic!("{name}: {error}"));
+    assert_same_geometry(&expected, &api, &format!("{name} (layout_json)"));
+}
+
+fn java_results() -> Value {
+    serde_json::from_str(&read_fixture("references.json")).unwrap()
+}
+
+macro_rules! java_layout_cases {
+    ($($name:ident),* $(,)?) => { $(
+        #[test]
+        fn $name() {
+            assert!(LAYOUT_CASES.contains(&stringify!($name)));
+            check_layout_case(stringify!($name));
+        }
+    )* };
+}
+
+java_layout_cases!(
+    network_simplex_port_self_loop,
+    wrapping_multi_edge_default_aspect_ratio,
+    wrapping_default_aspect_ratio_without_ports,
+    wrapping_single_edge_default_aspect_ratio,
+    wrapping_multi_edge_three_cuts,
+    wrapping_multi_edge_three_cuts_down,
+    component_row_width_float,
+    post_compaction_edge_length_junction_point,
+    post_compaction_edge_length_junction_points_left,
+    post_compaction_last_vertical_segment,
+    post_compaction_last_vertical_segment_down,
+    port_without_layout_edge,
+    port_without_layout_edge_include_children,
+    port_without_layout_edges_fixed_order,
+    port_without_layout_edge_in_nested_graph,
+    root_port_edge,
+    root_port_edge_reversed,
+    root_port_edge_down,
+    root_port_edge_sized_root,
+    root_port_edge_include_children,
+    components_compaction_group_locks,
+    components_compaction_group_locks_with_edge,
+    components_compaction_group_locks_nested,
+    inside_self_loop_two_ports_along_direction,
+    merge_edges_reversed_edge,
+    merge_edges_layer_constraint_first,
+    merge_edges_layer_constraint_last,
+    hypernode_reversed_edge,
+    merge_edges_external_port,
+    edge_section_end_point_target_north,
+    edge_section_end_point_source_south,
+    edge_section_end_point_fixed_position,
+    edge_section_end_point_in_nested_graph,
+    edge_section_end_point_to_descendant,
+    edge_section_end_point_from_descendant,
+    edge_section_end_point_port_without_layout,
+    edge_section_end_point_two_sections,
+);
+
+#[test]
+fn graphs_that_java_does_not_lay_out_are_rejected() {
+    let results = java_results();
+    for (name, expected_error) in ERROR_CASES {
+        let input = read_fixture(&format!("{name}.input.json"));
+        let error = match try_layout_via_api(&input) {
+            Ok(_) => panic!("{name}: expected an error, ELK Java fails for this graph"),
+            Err(error) => error,
+        };
+        assert!(
+            error.starts_with("org.eclipse.elk.core."),
+            "{name}: {error}"
+        );
+        assert!(error.contains(expected_error), "{name}: {error}");
+
+        // The Java result of the case is an exception, not a layout.
+        let java = results["results"][name]
+            .as_str()
+            .unwrap_or_else(|| panic!("{name}: missing in references.json"));
+        assert!(java.starts_with("java.lang."), "{name}: {java}");
+    }
+}
+
+#[test]
+fn errors_of_internal_java_failures_keep_the_java_message() {
+    let results = java_results();
+    for name in [
+        "post_compaction_port_self_loop",
+        "network_simplex_flexible_node_port_self_loop",
+    ] {
+        let java = results["results"][name].as_str().unwrap();
+        let message = java
+            .strip_prefix("java.lang.IllegalStateException: ")
+            .unwrap_or_else(|| panic!("{name}: {java}"));
+        let error = try_layout_via_api(&read_fixture(&format!("{name}.input.json")))
+            .expect_err("expected an error");
+        assert_eq!(
+            error,
+            format!("org.eclipse.elk.core.UnsupportedConfigurationException: {message}"),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn root_port_edge_sets_the_side_of_the_source_port() {
+    // The edge makes `rp` an output of the root graph: it goes to the side that the layout
+    // direction points to and moves with the border of the root graph. `rq` stays.
+    let input = read_fixture("root_port_edge.input.json");
+    for (label, out) in [
+        ("dom", layout_via_dom(&input)),
+        (
+            "layout_json",
+            try_layout_via_api(&input).expect("layout_json"),
+        ),
+    ] {
+        let port = |id: &str| {
+            out["ports"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|port| port["id"] == id)
+                .unwrap_or_else(|| panic!("{label}: missing {id}"))
+        };
+        assert_eq!(out["width"].as_f64(), Some(84.0), "{label} width");
+        assert_eq!(port("rp")["x"].as_f64(), Some(84.0), "{label} rp x");
+        assert_eq!(port("rq")["x"].as_f64(), Some(0.0), "{label} rq x");
+        assert!(
+            out["edges"][0].get("sections").is_none(),
+            "{label}: the edge between the root ports is not routed"
+        );
+    }
+}
+
+#[test]
+fn every_fixture_is_a_test_case() {
+    let results = java_results();
+    assert_eq!(results["java"], "unmodified ELK v0.12.2");
+
+    let mut fixtures: Vec<String> = std::fs::read_dir(fixture_directory())
+        .unwrap()
+        .filter_map(|entry| {
+            let file_name = entry.unwrap().file_name().into_string().unwrap();
+            file_name.strip_suffix(".input.json").map(str::to_owned)
+        })
+        .collect();
+    fixtures.sort();
+
+    let mut cases: Vec<String> = LAYOUT_CASES
+        .iter()
+        .copied()
+        .chain(ERROR_CASES.iter().map(|(name, _)| *name))
+        .map(str::to_owned)
+        .collect();
+    cases.sort();
+    assert_eq!(fixtures, cases);
+
+    for name in LAYOUT_CASES {
+        assert_eq!(results["results"][name], "layout", "{name}");
+        assert!(
+            fixture_directory()
+                .join(format!("{name}.expected.json"))
+                .exists(),
+            "{name}: missing expected output"
+        );
+    }
+    assert_eq!(
+        results["results"].as_object().unwrap().len(),
+        cases.len(),
+        "references.json lists other cases"
+    );
+}

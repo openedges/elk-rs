@@ -1,0 +1,97 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.layered.compaction.connectedComponents": true,
+    "elk.spacing.componentComponent": 7.5
+  },
+  "children": [
+    {
+      "id": "c0",
+      "width": 74.0,
+      "height": 315.9,
+      "x": 12.0,
+      "y": 39.698184699999985
+    },
+    {
+      "id": "c1",
+      "width": 69.7,
+      "height": 53.2,
+      "x": 106.0,
+      "y": 171.0481847
+    },
+    {
+      "id": "c2",
+      "width": 165.0,
+      "height": 144.647,
+      "x": 496.33198139999996,
+      "y": 67.946
+    },
+    {
+      "id": "c3",
+      "width": 134.0,
+      "height": 197.0,
+      "x": 668.8319813999999,
+      "y": 12.0
+    },
+    {
+      "id": "c4",
+      "width": 235.405,
+      "height": 20.1981847,
+      "x": 12.0,
+      "y": 12.0
+    },
+    {
+      "id": "c5",
+      "width": 305.6319814,
+      "height": 279.92,
+      "x": 183.2,
+      "y": 67.946
+    },
+    {
+      "id": "c6",
+      "width": 309.311,
+      "height": 48.446,
+      "x": 254.90500000000003,
+      "y": 12.0
+    },
+    {
+      "id": "c7",
+      "width": 305.331,
+      "height": 307.5,
+      "x": 496.33198139999996,
+      "y": 220.093
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "c0"
+      ],
+      "targets": [
+        "c1"
+      ],
+      "sections": [
+        {
+          "id": "e0_s0",
+          "startPoint": {
+            "x": 86.0,
+            "y": 197.64818469999997
+          },
+          "endPoint": {
+            "x": 106.0,
+            "y": 197.6481847
+          },
+          "incomingShape": "c0",
+          "outgoingShape": "c1"
+        }
+      ],
+      "container": "root"
+    }
+  ],
+  "x": 0.0,
+  "y": 0.0,
+  "width": 814.8319813999999,
+  "height": 539.593
+}

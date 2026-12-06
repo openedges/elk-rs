@@ -47,7 +47,8 @@ fn layered_metadata_defaults_match_core() {
     assert_eq!(*seed, 1);
 
     let aspect = expect_value::<f64>(algo.default_value_any(CoreOptions::ASPECT_RATIO.id()));
-    assert!((*aspect - 1.6).abs() < f64::EPSILON);
+    // Layered.melk declares the default as the `float` literal `1.6f`.
+    assert_eq!(*aspect, f64::from(1.6_f32));
 
     let priority = expect_value::<i32>(algo.default_value_any(CoreOptions::PRIORITY.id()));
     assert_eq!(*priority, 0);

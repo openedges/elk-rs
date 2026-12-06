@@ -1,0 +1,61 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.layered.compaction.connectedComponents": true,
+    "elk.spacing.componentComponent": 7.5
+  },
+  "children": [
+    {
+      "id": "c0",
+      "width": 74.0,
+      "height": 315.9
+    },
+    {
+      "id": "c1",
+      "width": 69.7,
+      "height": 53.2
+    },
+    {
+      "id": "c2",
+      "width": 165.0,
+      "height": 144.647
+    },
+    {
+      "id": "c3",
+      "width": 134.0,
+      "height": 197.0
+    },
+    {
+      "id": "c4",
+      "width": 235.405,
+      "height": 20.1981847
+    },
+    {
+      "id": "c5",
+      "width": 305.6319814,
+      "height": 279.92
+    },
+    {
+      "id": "c6",
+      "width": 309.311,
+      "height": 48.446
+    },
+    {
+      "id": "c7",
+      "width": 305.331,
+      "height": 307.5
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "c0"
+      ],
+      "targets": [
+        "c1"
+      ]
+    }
+  ]
+}

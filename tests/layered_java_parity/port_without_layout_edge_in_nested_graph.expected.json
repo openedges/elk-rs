@@ -1,0 +1,209 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.hierarchyHandling": "INCLUDE_CHILDREN"
+  },
+  "children": [
+    {
+      "id": "a",
+      "width": 60.0,
+      "height": 40.0,
+      "x": 17.0,
+      "y": 84.0
+    },
+    {
+      "id": "b",
+      "width": 60.0,
+      "height": 40.0,
+      "x": 102.0,
+      "y": 12.0
+    },
+    {
+      "id": "c",
+      "width": 60.0,
+      "height": 40.0,
+      "ports": [
+        {
+          "id": "p",
+          "width": 5.0,
+          "height": 5.0,
+          "layoutOptions": {
+            "elk.port.side": "EAST",
+            "elk.noLayout": true
+          },
+          "x": 0.0,
+          "y": 0.0
+        },
+        {
+          "id": "q",
+          "width": 5.0,
+          "height": 5.0,
+          "layoutOptions": {
+            "elk.port.side": "WEST"
+          },
+          "x": -5.0,
+          "y": 17.5
+        }
+      ],
+      "layoutOptions": {
+        "elk.portConstraints": "FIXED_ORDER"
+      },
+      "x": 17.0,
+      "y": 24.0
+    },
+    {
+      "id": "o",
+      "children": [
+        {
+          "id": "x",
+          "width": 60.0,
+          "height": 40.0,
+          "ports": [
+            {
+              "id": "xp",
+              "width": 5.0,
+              "height": 5.0,
+              "layoutOptions": {
+                "elk.noLayout": true
+              },
+              "x": 0.0,
+              "y": 0.0
+            }
+          ],
+          "x": 12.0,
+          "y": 12.0
+        },
+        {
+          "id": "y",
+          "width": 60.0,
+          "height": 40.0,
+          "x": 92.0,
+          "y": 12.0
+        }
+      ],
+      "edges": [
+        {
+          "id": "xy",
+          "sources": [
+            "xp"
+          ],
+          "targets": [
+            "y"
+          ],
+          "sections": [
+            {
+              "id": "xy_s0",
+              "startPoint": {
+                "x": 72.0,
+                "y": 32.0
+              },
+              "endPoint": {
+                "x": 92.0,
+                "y": 32.0
+              },
+              "incomingShape": "xp",
+              "outgoingShape": "y"
+            }
+          ],
+          "container": "o"
+        }
+      ],
+      "x": 102.0,
+      "y": 72.0,
+      "width": 164.0,
+      "height": 64.0
+    }
+  ],
+  "edges": [
+    {
+      "id": "ab",
+      "sources": [
+        "a"
+      ],
+      "targets": [
+        "b"
+      ],
+      "sections": [
+        {
+          "id": "ab_s0",
+          "startPoint": {
+            "x": 77.0,
+            "y": 94.0
+          },
+          "endPoint": {
+            "x": 102.0,
+            "y": 32.0
+          },
+          "bendPoints": [
+            {
+              "x": 87.0,
+              "y": 94.0
+            },
+            {
+              "x": 87.0,
+              "y": 32.0
+            }
+          ],
+          "incomingShape": "a",
+          "outgoingShape": "b"
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "ao",
+      "sources": [
+        "a"
+      ],
+      "targets": [
+        "o"
+      ],
+      "sections": [
+        {
+          "id": "ao_s0",
+          "startPoint": {
+            "x": 77.0,
+            "y": 114.0
+          },
+          "endPoint": {
+            "x": 102.0,
+            "y": 114.0
+          },
+          "incomingShape": "a",
+          "outgoingShape": "o"
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "axp",
+      "sources": [
+        "a"
+      ],
+      "targets": [
+        "xp"
+      ],
+      "sections": [
+        {
+          "id": "axp_s0",
+          "startPoint": {
+            "x": 77.0,
+            "y": 104.0
+          },
+          "endPoint": {
+            "x": 114.0,
+            "y": 104.0
+          },
+          "incomingShape": "a",
+          "outgoingShape": "xp"
+        }
+      ],
+      "container": "root"
+    }
+  ],
+  "x": 0.0,
+  "y": 0.0,
+  "width": 278.0,
+  "height": 148.0
+}

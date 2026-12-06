@@ -200,6 +200,10 @@ pub struct JsonImporter {
     edge_ids_by_key: FxHashMap<usize, JsonId>,
     edge_section_ids_by_key: FxHashMap<usize, JsonId>,
     edge_original_parent: FxHashMap<usize, ElkNodeRef>,
+    /// The edges that no node contains: both ends are the root node or ports of it. A
+    /// shape refers to its edges weakly, so nothing else keeps such an edge. In Java the
+    /// ports still list it, and the layout algorithm counts it for their sides.
+    uncontained_edges: Vec<ElkEdgeRef>,
     global_x_map: RefCell<FxHashMap<usize, f64>>,
     global_y_map: RefCell<FxHashMap<usize, f64>>,
     shape_coords_map: FxHashMap<usize, ShapeCoords>,
@@ -1190,6 +1194,7 @@ impl JsonImporter {
         self.edge_ids_by_key.clear();
         self.edge_section_ids_by_key.clear();
         self.edge_original_parent.clear();
+        self.uncontained_edges.clear();
         self.global_x_map.get_mut().clear();
         self.global_y_map.get_mut().clear();
         self.shape_coords_map.clear();
@@ -1292,6 +1297,9 @@ impl JsonImporter {
                         self.transform_primitive_edge(edge_obj, &node, &edge_path)?
                     };
                     ElkGraphUtil::update_containment(&edge);
+                    if edge.borrow().containing_node().is_none() {
+                        self.uncontained_edges.push(edge);
+                    }
                 }
             }
         }

@@ -1,0 +1,46 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered"
+  },
+  "ports": [
+    {
+      "id": "rp",
+      "width": 5.0,
+      "height": 5.0,
+      "x": -16.0,
+      "y": 0.0
+    },
+    {
+      "id": "rq",
+      "width": 5.0,
+      "height": 5.0,
+      "x": 0.0,
+      "y": 0.0
+    }
+  ],
+  "children": [
+    {
+      "id": "a",
+      "width": 60.0,
+      "height": 40.0,
+      "x": 12.0,
+      "y": 12.0
+    }
+  ],
+  "edges": [
+    {
+      "id": "rr",
+      "sources": [
+        "rp"
+      ],
+      "targets": [
+        "rq"
+      ]
+    }
+  ],
+  "width": 84.0,
+  "height": 64.0,
+  "x": 0.0,
+  "y": 0.0
+}
