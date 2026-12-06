@@ -11,6 +11,7 @@ mod individual_spacings_test;
 mod inside_self_loops_test;
 mod layered_parity_regressions_test;
 mod layout_options_test;
+mod port_self_loop_and_no_layout_test;
 mod root_external_ports_test;
 mod sections_test;
 mod transfer_layout_test;

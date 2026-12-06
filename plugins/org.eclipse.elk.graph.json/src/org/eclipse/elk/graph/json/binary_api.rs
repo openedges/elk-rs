@@ -1959,4 +1959,86 @@ mod tests {
             assert_eq!(off, bin_out.len(), "case {idx} consumed the whole output");
         }
     }
+
+    #[test]
+    fn binary_layout_covers_port_self_loop_and_no_layout_endpoint() {
+        // An edge from a port to the same port, beside an unconnected node. The layout
+        // used to block, so run it with a time limit.
+        let self_loop = json!({
+            "id": "root",
+            "layoutOptions": { "elk.algorithm": "layered" },
+            "children": [
+                { "id": "c", "width": 60, "height": 40,
+                  "ports": [{ "id": "p3", "width": 5, "height": 5 }] },
+                { "id": "d", "width": 60, "height": 40 }
+            ],
+            "edges": [{ "id": "l2", "sources": ["p3"], "targets": ["p3"] }]
+        });
+        let (bin_in, enc) = TestEncoder::encode(&self_loop);
+        let json_in = self_loop.to_string();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send((layout_json(&json_in, "{}"), layout_binary(&bin_in)));
+        });
+        let (json_out, bin_out) = receiver
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("the layout did not finish");
+        let expected: Value = serde_json::from_str(&json_out.unwrap()).unwrap();
+        let bin_out = bin_out.unwrap();
+        assert_eq!(read_u32(&bin_out, 0), STATUS_OK);
+
+        // Node geometry in the encoder's pre-order (root, c, d), then the port of `c`.
+        let mut nodes = Vec::new();
+        collect_nodes_pre_order(&expected, &mut nodes);
+        assert_eq!(nodes.len(), enc.nodes.len());
+        for (ni, node) in nodes.iter().enumerate() {
+            for (fi, field) in ["x", "y", "width", "height"].iter().enumerate() {
+                assert_matches_json(
+                    read_f64(&bin_out, 4 + ni * 32 + fi * 8),
+                    &node[field],
+                    &format!("node {ni} {field}"),
+                );
+            }
+        }
+        assert_eq!(enc.ports.len(), 1);
+        let port = &expected["children"][0]["ports"][0];
+        let port_off = 4 + enc.nodes.len() * 32;
+        assert_matches_json(read_f64(&bin_out, port_off), &port["x"], "port x");
+        assert_matches_json(read_f64(&bin_out, port_off + 8), &port["y"], "port y");
+
+        // The self loop is routed: one section in the root graph.
+        let edge_off = port_off + enc.ports.len() * 32;
+        assert_eq!(read_u32(&bin_out, edge_off), 0, "container of l2");
+        assert_eq!(read_u32(&bin_out, edge_off + 4), 1, "section count of l2");
+        let section = &expected["edges"][0]["sections"][0];
+        assert_matches_json(
+            read_f64(&bin_out, edge_off + 12),
+            &section["startPoint"]["x"],
+            "start x of l2",
+        );
+        assert_matches_json(
+            read_f64(&bin_out, edge_off + 20),
+            &section["startPoint"]["y"],
+            "start y of l2",
+        );
+
+        // Flat import: an edge to a node that is excluded from layout is an error.
+        let no_layout = json!({
+            "id": "root",
+            "layoutOptions": { "elk.algorithm": "layered" },
+            "children": [
+                { "id": "a", "width": 60, "height": 40 },
+                { "id": "c", "width": 60, "height": 40,
+                  "layoutOptions": { "elk.noLayout": true } }
+            ],
+            "edges": [{ "id": "ac", "sources": ["a"], "targets": ["c"] }]
+        });
+        let (bin_in, _) = TestEncoder::encode(&no_layout);
+        let error = layout_binary(&bin_in).expect_err("expected UnsupportedGraphException");
+        assert!(
+            error.contains("org.eclipse.elk.core.UnsupportedGraphException")
+                && error.contains("edge ac "),
+            "{error}"
+        );
+    }
 }

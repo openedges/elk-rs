@@ -3,7 +3,55 @@
 - 본 문서는 기존 `AGENTS.md`의 `진행된 작업` 섹션을 분리 보관한 기록이다.
 - 신규 단계 완료 시 이 문서에 누적 기록하고, `AGENTS.md`의 핵심 스냅샷/우선순위를 동기화한다.
 
-## 0.12.5 이후 계층 레이아웃 패리티 수정 (2026-12-06, 미릴리스)
+## 0.12.5 이후 계층 레이아웃 패리티 수정 (2026-12-06 ~ 2026-12-07, 미릴리스)
+
+### 같은 포트를 잇는 간선의 레이아웃 멈춤, flat import `elk.noLayout` 끝점 간선의 예외 누락 수정
+
+- **배경**: 바로 아래 단계의 코드리뷰에서 찾아 "미수정 기존 결함"으로 남긴 2건을 수정했다. 둘 다 `0.12.5`에도 있는 결함이다. 브랜치(`fix/hierarchy-port-flat-edge-base-value-parity`)와 패키지 버전(`0.12.5`)은 그대로다.
+- **원인 및 수정**:
+  - `org.eclipse.elk.alg.layered/components/components_processor.rs` (source와 target이 같은 포트인 간선):
+    - `ComponentsProcessor::split`의 인접 목록 사전 구축은 포트 lock을 잡은 채 그 포트 간선들의 반대쪽 포트를 lock한다. 간선이 포트 `p`에서 `p`로 가면 반대쪽 포트가 이미 잠근 `p`여서, 재진입할 수 없는 `parking_lot` mutex에서 영원히 멈췄다(`wasm32`는 `RefCell` 이중 대여 panic → `RuntimeError: unreachable`).
+    - `split`은 `INCLUDE_CHILDREN`이 아닌 모든 Layered 레이아웃(`do_layout`)에서 실행되므로 노드가 1개여도 멈춘다. 직전 기록의 "노드 2개 이상"은 부정확했다. `INCLUDE_CHILDREN`(`do_compound_layout`)은 `split`을 거치지 않아 중첩 그래프 안의 같은 포트 self-loop는 원래 정상이었다.
+    - 같은 포트로 돌아오는 간선은 자기 노드로 이어질 뿐이므로 인접 목록에서 건너뛴다(`Arc::ptr_eq`). 이후 단계는 수정 없이 Java와 같은 결과를 낸다.
+  - `org.eclipse.elk.alg.layered/p3order/cross_min_snapshot.rs` (같은 lock 순서):
+    - `CrossMinSnapshot::build_with_options`도 포트 lock을 잡은 채 간선의 반대쪽 포트를 lock해 id를 읽는다. 반대쪽이 지금 잠근 포트이면 lock 없이 이미 읽은 `pid`를 쓴다. 값은 정의상 같으므로 다른 입력의 동작은 변하지 않는다.
+    - 아래 inside self-loop가 `INCLUDE_CHILDREN`에서 이 지점에 닿아 멈췄다. 그 입력은 이제 앞 단계에서 오류로 끝나므로 현재 이 분기에 닿는 JSON 입력은 찾지 못했다(리뷰 지적에 따라 방어적으로 수정).
+  - `org.eclipse.elk.alg.layered/intermediate/layer_constraint_preprocessor.rs` (복합 노드의 포트에서 같은 포트로 가는 inside self-loop):
+    - `insideSelfLoops.activate` 복합 노드의 포트 `op`에서 `op`로 가는 `insideSelfLoops.yo` 간선은 external port dummy의 포트 하나를 source이자 target으로 갖는다. 포트가 레이아웃 방향과 나란한 변(`RIGHT`의 WEST/EAST, `DOWN`의 NORTH/SOUTH)에 있으면 이 dummy는 `FIRST_SEPARATE`/`LAST_SEPARATE`로 숨겨진다.
+    - Java `LayerConstraintPreprocessor.hide`(`:104-131`)는 포트의 live 간선 목록을 순회하면서 `setTarget(null)`로 순회 중인 incoming 목록에서 그 간선을 지운다. 그래서 `ConcurrentModificationException`으로 끝나고, 그런 간선이 2개면 반복자가 일찍 끝난 뒤 outgoing 목록에서 같은 간선을 다시 만나 `NullPointerException`으로 끝난다. elkjs는 `TypeError`다. 즉 Java·elkjs는 이 입력을 배치하지 못한다.
+    - Rust는 간선 목록의 사본으로 숨기기 때문에 계속 진행했다. `SEPARATE_CHILDREN`은 위 `split`에서, `INCLUDE_CHILDREN`은 위 `CrossMinSnapshot`에서 멈췄다. 두 lock만 고치면 Java에 없는 레이아웃이 나온다.
+    - `ensure_no_edge_reached_through_own_target`을 추가했다. 숨길 노드의 포트를 순서대로 보면서, incoming 간선의 source가 같은 노드의 같은 포트이거나 더 뒤 포트이면(Java가 그 간선을 target 포트의 incoming 목록에서 먼저 만나는 경우) `UnsupportedGraphException`으로 끝낸다. 예외 종류는 Java의 내부 오류와 다르지만 같은 프로세서에서 같은 입력에 대해 실패한다.
+    - 포트가 방향과 수직인 변에 있으면 Java도 배치에 성공하며 Rust 결과가 일치한다(아래 96개 조합에서 Java 오류 48건 ↔ Rust 오류 48건, Java 레이아웃 48건 ↔ 같은 레이아웃 48건).
+  - `org.eclipse.elk.alg.layered/graph/transform/elk_graph_importer.rs` (flat import에서 끝점 노드가 `elk.noLayout`인 간선):
+    - Java `importFlatGraph`(`ElkGraphImporter.java:273`)는 간선 자신의 `NO_LAYOUT`만 검사한다. 끝점 노드의 `NO_LAYOUT` 검사(`:409-411`)는 `importHierarchicalGraph`에만 있다. Rust는 두 import가 함께 쓰는 `import_flat_graph_edges`에서 끝점 검사를 항상 적용해 flat import에서도 그 간선을 조용히 건너뛰었다.
+    - 끝점 검사를 `is_hierarchical`일 때만 적용한다. flat import에서는 간선이 `transform_edge`로 넘어가고, 제외된 노드에는 `LNode`가 없어 Java와 같은 `UnsupportedGraphException`("The source/target of edge … could not be found in the current layout scope")이 된다. 포트가 끝점인 경우와 제외된 노드의 self-loop도 같다.
+    - **동작 변화**: 해당 간선만 경로 없이 성공하던 그래프가 이제 실패한다(native·NAPI는 `Err`, WASM은 `RuntimeError: unreachable`). 간선에도 `elk.noLayout`을 주거나 `INCLUDE_CHILDREN`을 쓰면 이전처럼 건너뛴다. 계층을 벗어나는 간선은 끝점이 제외된 노드여도 flat import가 아예 보지 않으므로 그대로 성공한다.
+- **회귀 테스트 추가 (+14 Rust, +9 JS Vitest)** — Rust 기대 좌표는 같은 입력의 ELK Java `0.12.2` 출력이고, JS는 실행 시 `elkjs 0.12.2` 출력과 직접 비교한다:
+  - `plugins/org.eclipse.elk.graph.json/tests/all/port_self_loop_and_no_layout_test.rs` (13건, DOM·`layout_json` 양경로): 같은 포트 self-loop — 연결 없는 노드 옆, 단일 노드, 연결된 노드(`RIGHT`·`DOWN`), 한 포트의 self-loop 2개, 일반 간선과 포트 공유, 여러 컴포넌트, `INCLUDE_CHILDREN` 중첩 그래프; 같은 포트 inside self-loop의 오류(두 계층 모드); flat import 예외 4종(target·source·self-loop·포트 끝점, 옵션 미지정과 `SEPARATE_CHILDREN`), 중첩 그래프의 flat import 예외, 간선 자체 `noLayout`·계층 이탈 간선·`INCLUDE_CHILDREN`의 건너뛰기 유지. 모든 레이아웃은 별도 스레드에서 30초 제한으로 실행해 멈춤이 테스트 실패로 드러난다.
+  - `plugins/org.eclipse.elk.graph.json/src/org/eclipse/elk/graph/json/binary_api.rs`: `binary_layout_covers_port_self_loop_and_no_layout_endpoint` (NAPI/WASM 바이너리 프로토콜: self-loop 그래프의 노드·포트 좌표와 경로, `noLayout` 끝점 간선의 `Err`).
+  - `plugins/org.eclipse.elk.js/test/testPortSelfLoopAndNoLayout.test.js` (9건): `layout_json`·NAPI·WASM 세 백엔드를 `elkjs 0.12.2`와 비교(방향 4종, 라우팅 3종 포함). 오류를 기대하는 2건은 WASM을 제외한다.
+  - 수정 전 소스에서는 `port_self_loop_and_no_layout_test` 13건 중 9건이 실패(멈춤 7건, 예외 누락 2건)함을 확인했다.
+- **검증** (모두 최종 소스 기준):
+  - ELK Java `0.12.2` JVM 직접 대조 258개(같은 입력을 Java·elkjs·Rust `layout_json`에 넣고 Rust는 20초 제한으로 실행): `elk.noLayout` 조합과 같은 포트 self-loop 46개(포트 변·방향·라우팅·라벨·중첩 포함), layer constraint·inside self-loop 조합 36개, 같은 포트 self-loop × Layered 옵션 80종(각 단계 전략, 라우팅, 방향, 포트 제약, compaction, wrapping 등), 같은 포트 inside self-loop 96개(계층 모드 2 × 방향 2 × 포트 변 4 × 포트 제약 3 × 내부 간선 유무 2). **멈춤 0건**, 192개 동일(레이아웃 185 + 같은 예외 7), 62개는 Java 내부 오류(`ConcurrentModificationException`/`NullPointerException`) ↔ Rust `UnsupportedGraphException`, 4개는 아래 기존 차이.
+  - `cargo build --workspace` 오류/경고 0건, `cargo clippy --workspace --all-targets -- -D warnings` 경고 0건, `cargo check -p org-eclipse-elk-wasm --target wasm32-unknown-unknown` (기본 및 `+simd128`) 경고 0건, `bump_version.py --check` = `0.12.5`
+  - `cargo test --workspace` **1,281 passed / 0 failed / 2 ignored** (직전 단계 대비 +14)
+  - 작업 트리로 빌드한 로컬 NAPI(`darwin-arm64`)·WASM(`+simd128`, web·nodejs)에서 Vitest **91/91 (19 files)** (직전 단계 대비 +9)
+  - **Model parity (`MODEL_PARITY_STRICT=true`, ELK `v0.12.2` Java export 재사용)**: **1,989/1,989 일치** (`total=1998`, `compared=1989`, `drift=0`, `skipped=9`, `errors=0`, `total_diffs=0`)
+  - **Strict full phase-step trace (`verify_phase_corpus.py`, ELK `v0.12.2` + 3 패치 Java 기준 trace 재사용)**: **1,997 정상 + 1 예상 예외 · 196,407단계 전체 일치** (`expected_inputs=1998`, `successful_layouts=1997`, `expected_errors=1`, `failed_models=0`, `status=pass`)
+  - 3-way JS parity (`--require-java`, `elkjs 0.12.2` + Java `0.12.2`, 로컬 빌드 백엔드): NAPI·Web WASM·Node CJS WASM 각 **550/550 Java 일치** (PASS 547 + ELKJS_DRIFT 3, `failures=0`)
+  - 실행하지 않은 항목: 정적 메타데이터·배선 parity, 1,998모델 릴리스 메모리 회귀, 성능 게이트(`split`·`CrossMinSnapshot`에 간선당 포인터 비교 1회만 추가), 다른 플랫폼 NAPI 빌드.
+- **코드리뷰**: `high` 단계 독립 리뷰에서 이번 변경으로 생긴 결함 0건(임의 그래프 약 600개의 로컬 NAPI `layout_json`·바이너리 출력이 `elkjs 0.12.2`와 일치하거나 elkjs가 실패하는 곳에서 실패). 지적 반영: `CrossMinSnapshot`의 같은 lock 순서 제거, 바이너리 테스트의 기준 `layout_json` 호출도 시간 제한 안에서 실행, 예외 메시지 검사를 `edge <id> `로 강화(`ca`·`ap`는 고정 문구에도 들어 있었다), 새 오류 문구에서 의미 없는 dummy 번호(`Node '-1'`) 제거. 반영하지 않은 지적: JS 테스트는 동기 NAPI 호출이라 멈춤을 Vitest 제한 시간으로 잡지 못한다(멈춤 감지는 Rust 테스트가 맡는다). 새 오류에 원본 포트·간선 이름을 넣으려면 `ORIGIN` 조회가 필요해 넣지 않았다.
+- **미수정 기존 차이 (검증·리뷰 중 발견, 이번 수정과 무관, corpus에 없음)** — 모두 `elk.algorithm: layered`, 노드 60×40, 포트 5×5이며 Java JVM에서 확인했다. `TESTING.md` § 4.5에 요약했다:
+  - post-compaction + 같은 포트 self-loop: 자식 `c`(포트 `p1`, `p2`, `p3`), `d`; 간선 `p2 -> d`, `p3 -> p3`; `elk.layered.compaction.postCompaction.strategy: LEFT_RIGHT_CONSTRAINT_LOCKING`(또는 `EDGE_LENGTH`). Java는 `IllegalStateException: Invalid hitboxes for scanline constraint calculation.`, Rust는 레이아웃을 낸다(수정 전에는 멈춤). Java `ScanlineConstraintCalculator`의 `TreeSet`은 중심 x가 같은 구간이 이미 있으면 거부하는데, Rust `ConstraintsScanlineHandler::insert`는 같은 노드가 다시 들어올 때만 거부한다.
+  - `nodePlacement.strategy: NETWORK_SIMPLEX` + 포트 self-loop: 자식 `a`, `b`, `c`(포트 `p1`, `p2`, `p3`), `d`, `e`(포트 `q`); 간선 `a -> b`, `b -> p1`, `p2 -> d`, `p3 -> p2`, `d -> q`, `q -> a`. 노드 y와 그래프 높이가 다르다(Java 103, Rust 90). self-loop가 `p3 -> p3`여도 같고, self-loop가 없으면 일치한다.
+  - `wrapping.strategy: MULTI_EDGE`: 자식 `a`, `e`(포트 `q`); 간선 `q -> a`. Java는 한 줄(169×64), Rust는 두 줄로 나눈다(149×145).
+  - `compaction.postCompaction.strategy: EDGE_LENGTH`: 위 NETWORK_SIMPLEX 그래프에서 `p3`와 self-loop를 뺀 그래프. `q -> a`의 junction point x가 Java 332, Rust 331이다.
+  - `elk.noLayout: true`인 포트로 가는 간선: 자식 `a`, `b`(포트 `bp`, `elk.noLayout: true`); 간선 `a -> bp`. Java는 `bp`를 (0, 0)에 두고 간선을 새 익명 포트에 붙인다(`b.x` 92, 너비 164). Rust는 `resolve_port`가 제외된 포트를 변환해 `bp`를 (-5, 17.5)로 옮긴다(`b.x` 97, 너비 169). 두 계층 모드 모두 같다.
+  - 루트 그래프의 두 포트를 잇는 간선: 루트 포트 `rp`, `rq`, 자식 `a`; 간선 `rp -> rq`. `layout_json`은 `rp.x` 0, Java는 84다. 리뷰에 따르면 바이너리 NAPI/WASM 경로는 Java와 같다(`stream_json.rs`의 간선 컨테이너 처리 차이로 추정).
+  - 서로 다른 두 포트를 잇는 inside self-loop: `INCLUDE_CHILDREN`, `elk.direction: DOWN`; 복합 `outer`(`insideSelfLoops.activate`, `portConstraints: FIXED_SIDE`, EAST 포트 `op`, `oq`, `or`, 자식 `x`), 형제 `e`, `f`; 간선 `op -> oq`(`insideSelfLoops.yo`), `e -> f`. Java는 `ArrayIndexOutOfBoundsException`(`LayerSweepTypeDecider.initAtLayerLevel:226`), elkjs는 `TypeError`, Rust는 레이아웃을 낸다. `UP`과, `RIGHT`에서 NORTH 포트일 때도 같다.
+- **참고**:
+  - WASM은 unwind가 없어 새 예외 두 종류도 `RuntimeError: unreachable`로 보고한다(기존 동작).
+  - 공개 수정판에는 패키지 버전 상향이 필요하다(`VERSIONING.md` § 1). 이번 작업에서도 올리지 않았다.
 
 ### 복합 노드 자체 포트 위치, flat import 계층 이탈 간선, `spacing.baseValue` 수정
 
@@ -38,7 +86,7 @@
   - 3-way JS parity (`--require-java`, `elkjs 0.12.2` + Java `0.12.2`, 로컬 빌드 백엔드): NAPI·Web WASM·Node CJS WASM 각 **550/550 Java 일치** (PASS 547 + ELKJS_DRIFT 3, `failures=0`)
   - 실행하지 않은 항목: 정적 메타데이터·배선 parity, 1,998모델 릴리스 메모리 회귀, 성능 게이트(옵션·프로세서 구성과 핫패스 변경 없음), 다른 플랫폼 NAPI 빌드.
 - **코드리뷰**: `high` 단계 독립 리뷰에서 이번 변경으로 생긴 결함 0건. 임의 그래프 약 300개의 로컬 NAPI 출력을 `elkjs 0.12.2`와 비교해 세 변경 모두 일치를 확인했다. 문구 지적 2건(레이아웃에 포함되지 않은 간선은 "section이 없다"가 아니라 "건드리지 않는다")을 주석과 `TESTING.md` § 4.2에 반영했다.
-- **미수정 기존 결함 (리뷰에서 발견, `0.12.5`에도 있음, 이번 범위 밖)** — Java·elkjs·Rust에서 재현을 확인했고 후속 작업으로 남긴다:
+- **미수정 기존 결함 (리뷰에서 발견, `0.12.5`에도 있음, 이번 범위 밖)** — Java·elkjs·Rust에서 재현을 확인했고 후속 작업으로 남겼다. **두 건 모두 위 단계에서 수정했다**:
   - flat import에서 끝점 노드가 `elk.noLayout: true`인 간선: Java·elkjs는 `UnsupportedGraphException`, Rust는 해당 간선만 경로 없이 성공한다. Java `importFlatGraph`는 간선 자신의 `NO_LAYOUT`만 검사하는데 Rust `import_flat_graph_edges`는 끝점의 `NO_LAYOUT`도 건너뛴다(`importHierarchicalGraph`에만 있는 검사). 재현: `elk.algorithm: layered`, 자식 `a`, `b`, `c`(`elk.noLayout: true`), 간선 `a -> b`, `a -> c`.
   - 같은 포트가 source이자 target인 간선 + 노드 2개 이상: Java·elkjs는 정상 배치, Rust는 `ComponentsProcessor::split`에서 포트 lock을 잡은 채 같은 포트를 다시 lock해 멈춘다(`components_processor.rs`). 재현: 자식 `c`(포트 `p3`), `d`, 간선 `p3 -> p3`.
 - **참고**:

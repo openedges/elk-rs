@@ -560,7 +560,11 @@ impl<'a> ElkGraphImporter<'a> {
             let target_no_layout = self
                 .graph_property(&target_node, CoreOptions::NO_LAYOUT)
                 .unwrap_or(false);
-            if edge_no_layout || source_no_layout || target_no_layout {
+            // Java importHierarchicalGraph skips an edge if the edge or one of its end points
+            // is excluded from layout. importFlatGraph only looks at the edge itself: an edge
+            // to an excluded node is transformed and raises an UnsupportedGraphException.
+            let endpoint_no_layout = is_hierarchical && (source_no_layout || target_no_layout);
+            if edge_no_layout || endpoint_no_layout {
                 if trace_edge_selection {
                     let edge_property_ids = edge
                         .borrow_mut()

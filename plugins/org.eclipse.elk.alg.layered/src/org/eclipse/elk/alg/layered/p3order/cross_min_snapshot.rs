@@ -257,17 +257,20 @@ impl CrossMinSnapshot {
                                 port_owner[pid_usize] = flat_node_idx;
                                 port_refs_vec[pid_usize] = Some(port_ref.clone());
 
-                                // Collect incoming edge source ports
+                                // Collect incoming edge source ports. An edge may connect
+                                // this port with itself: the port is locked already, and
+                                // its id is `pid`.
                                 for edge in port_guard.incoming_edges() {
                                     {
                                         let edge_guard = edge.lock();
                                         if let Some(src_port) = edge_guard.source() {
-                                            {
+                                            let src_pid = if Arc::ptr_eq(&src_port, port_ref) {
+                                                pid
+                                            } else {
                                                 let mut src_guard = src_port.lock();
-                                                let src_pid =
-                                                    src_guard.shape().graph_element().id as u32;
-                                                port_in_lists[pid_usize].push(src_pid);
-                                            }
+                                                src_guard.shape().graph_element().id as u32
+                                            };
+                                            port_in_lists[pid_usize].push(src_pid);
                                         }
                                     }
                                 }
@@ -277,12 +280,13 @@ impl CrossMinSnapshot {
                                     {
                                         let edge_guard = edge.lock();
                                         if let Some(tgt_port) = edge_guard.target() {
-                                            {
+                                            let tgt_pid = if Arc::ptr_eq(&tgt_port, port_ref) {
+                                                pid
+                                            } else {
                                                 let mut tgt_guard = tgt_port.lock();
-                                                let tgt_pid =
-                                                    tgt_guard.shape().graph_element().id as u32;
-                                                port_out_lists[pid_usize].push(tgt_pid);
-                                            }
+                                                tgt_guard.shape().graph_element().id as u32
+                                            };
+                                            port_out_lists[pid_usize].push(tgt_pid);
                                         }
                                     }
                                 }

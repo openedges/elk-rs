@@ -46,9 +46,47 @@ fn is_relevant_node(node: &LNodeRef) -> bool {
 
 fn hide(node: &LNodeRef, hidden_connections: &mut FxHashMap<usize, HiddenNodeConnections>) {
     ensure_no_inacceptable_edges(node);
+    ensure_no_edge_reached_through_own_target(node);
     let connected_edges = node.lock().connected_edges();
     for edge in connected_edges {
         hide_edge(node, &edge, hidden_connections);
+    }
+}
+
+/// ELK Java hides the edges of the node while it iterates over the live edge lists of the
+/// node's ports. An edge that ends at the port it starts from, or at an earlier port of
+/// the node, is reached through the incoming edges of its own target port and is removed
+/// from the very list under iteration. Java then fails with a
+/// `ConcurrentModificationException`, or with a `NullPointerException` at the second visit
+/// of the edge if the list iterator happens to stop early. This is the case for the
+/// external port dummy of an inside self loop that starts and ends at the same port.
+///
+/// The edges are hidden from a snapshot here, so the layout would go on with an edge that
+/// Java never gets past this processor with. Report the graph as unsupported instead.
+fn ensure_no_edge_reached_through_own_target(node: &LNodeRef) {
+    let ports = node.lock().ports().clone();
+    for (target_index, port) in ports.iter().enumerate() {
+        let incoming = port.lock().incoming_edges().clone();
+        for edge in incoming {
+            let Some(source) = edge.lock().source() else {
+                continue;
+            };
+            let reached_through_target = ports
+                .iter()
+                .position(|candidate| Arc::ptr_eq(candidate, &source))
+                .is_some_and(|source_index| source_index >= target_index);
+            if reached_through_target {
+                panic!(
+                    "org.eclipse.elk.core.UnsupportedGraphException: A node that is hidden \
+                     from the layering (an external port, or a node with a FIRST_SEPARATE \
+                     or LAST_SEPARATE layer constraint) has an edge that ends at the port \
+                     it starts from, or at an earlier port of that node. Such an edge \
+                     cannot be hidden. This happens for an inside self loop that starts and \
+                     ends at the same port of its node; ELK Java fails for the same graph \
+                     with a ConcurrentModificationException."
+                );
+            }
+        }
     }
 }
 

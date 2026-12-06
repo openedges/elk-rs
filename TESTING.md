@@ -315,7 +315,8 @@ placement, inherited flexibility, port/label refresh, layer unzipping, ELK
 fallback). `test/testHierarchyParity.test.js` compares hierarchical layered
 layouts (compound ports beside a border crossing, edges that leave their
 hierarchy level, `spacing.baseValue`) with `elkjs` on `layout_json`, NAPI and
-WASM. The ELK `0.12.2` 550-model run has 547 `PASS` and 3 `ELKJS_DRIFT`
+WASM. `test/testPortSelfLoopAndNoLayout.test.js` does the same for an edge from
+a port to the same port and for edges to a node with `elk.noLayout`. The ELK `0.12.2` 550-model run has 547 `PASS` and 3 `ELKJS_DRIFT`
 classifications per backend (after `elkjs 0.12.2` restored DisCo); all 550 Rust
 outputs match independently exported Java JSON. See the
 [ELK 0.12.2 port report](tests/upgrade_0_12_2.md) and
@@ -574,9 +575,12 @@ layout run cannot route:
   Examples are elkjs#8 (a child connected to its own parent) and ticket 588.
   Ticket 588 is an explicit negative fixture and both engines must return that
   exception. Its input remains in the full-corpus denominator.
-  Open difference: under a flat import, elk-rs leaves an edge to a sibling with
-  `elk.noLayout: true` unrouted, where Java raises the exception (`HISTORY.md`,
-  2026-12-06).
+- **Edge to a node that is excluded from layout.** `importFlatGraph` only skips
+  an edge that has `elk.noLayout: true` itself. An edge to a child with
+  `elk.noLayout: true` is transformed, its endpoint has no counterpart in the
+  layout, and the result is the same `UnsupportedGraphException`. Only the
+  hierarchical import (`INCLUDE_CHILDREN`) skips an edge because of its
+  endpoints.
 
 Two Rust-only behaviours that did not match Java are removed: the earlier
 graceful skip of every unresolved edge (2026-10-23) and the center-to-center
@@ -584,7 +588,9 @@ fallback section that was generated for an edge without a route (2026-12-06).
 `elk_live_examples_test` and the full workspace suite pass. The per-example
 30-second timeout remains. See the [validation report](tests/phase_trace_audit.md).
 Regression tests: `plugins/org.eclipse.elk.graph.json/tests/all/hierarchy_parity_regressions_test.rs`
-and `plugins/org.eclipse.elk.js/test/testHierarchyParity.test.js`.
+and `plugins/org.eclipse.elk.js/test/testHierarchyParity.test.js`; for edges to a
+node without layout `plugins/org.eclipse.elk.graph.json/tests/all/port_self_loop_and_no_layout_test.rs`
+and `plugins/org.eclipse.elk.js/test/testPortSelfLoopAndNoLayout.test.js`.
 
 ### 4.3 Stale Maven Cache (Java Export)
 
@@ -622,6 +628,35 @@ javap -c -classpath "$jar_path" org.eclipse.elk.alg.layered.intermediate.loops.S
 ### 4.4 Failure Analysis
 
 See the "Failure Analysis Loop" section in `tests/PARITY.md`.
+
+### 4.5 Layered Differences Outside the Model Corpus (2026-12-06)
+
+Found by comparing small graphs with ELK Java `0.12.2` across layered option
+combinations. No model of the corpus reaches them, so the parity gates do not
+show them. Reproducing graphs are in `HISTORY.md` (2026-12-06).
+
+- **Inside self loop from a compound port to the same port** (port on a side
+  along the layout direction): both engines fail. Java reports a
+  `ConcurrentModificationException` or a `NullPointerException`, elk-rs an
+  `UnsupportedGraphException` from the same processor.
+- **Open: post-compaction with an edge from a port to the same port.** Java
+  fails with `IllegalStateException: Invalid hitboxes for scanline constraint
+  calculation`, elk-rs returns a layout. The Rust scanline only rejects the same
+  node twice, Java's `TreeSet` rejects every interval with an equal centre.
+- **Open: `nodePlacement.strategy: NETWORK_SIMPLEX` with a self loop on a node
+  with ports.** Node positions differ.
+- **Open: `wrapping.strategy: MULTI_EDGE`.** elk-rs wraps a two-layer graph that
+  Java leaves in one row.
+- **Open: `compaction.postCompaction.strategy: EDGE_LENGTH`.** The x of one
+  junction point differs by 1 in a five-node cycle.
+- **Open: edge to a port with `elk.noLayout: true`.** Java leaves the port
+  alone and attaches the edge to a new port; elk-rs places the excluded port.
+- **Open: edge between two ports of the root graph.** `layout_json` puts one of
+  the ports on the opposite side; the binary NAPI/WASM path agrees with Java.
+- **Open: inside self loop between two different ports on a side across the
+  layout direction (`INCLUDE_CHILDREN`, compound without inner edges).** Java
+  fails with an `ArrayIndexOutOfBoundsException` in `LayerSweepTypeDecider`,
+  elk-rs returns a layout.
 
 ---
 

@@ -95,7 +95,10 @@ impl ComponentsProcessor {
                         for edge in port_guard.incoming_edges() {
                             let src_node = {
                                 let e = edge.lock();
+                                // An edge may connect `port` with itself. That port is locked
+                                // already and leads back to this node, so there is nothing to add.
                                 e.source()
+                                    .filter(|p| !Arc::ptr_eq(p, port))
                                     .and_then(|p| { let pg = p.lock(); pg.node() })
                             };
                             if let Some(src_node) = src_node {
@@ -108,6 +111,7 @@ impl ComponentsProcessor {
                             let tgt_node = {
                                 let e = edge.lock();
                                 e.target()
+                                    .filter(|p| !Arc::ptr_eq(p, port))
                                     .and_then(|p| { let pg = p.lock(); pg.node() })
                             };
                             if let Some(tgt_node) = tgt_node {
