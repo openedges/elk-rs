@@ -1,0 +1,59 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered"
+  },
+  "children": [
+    {
+      "id": "P",
+      "layoutOptions": {
+        "elk.algorithm": "layered",
+        "elk.direction": "RIGHT",
+        "elk.edgeRouting": "SPLINES",
+        "elk.portConstraints": "FIXED_SIDE"
+      },
+      "ports": [
+        {
+          "id": "p",
+          "width": 8,
+          "height": 8,
+          "layoutOptions": {
+            "elk.port.side": "EAST"
+          }
+        }
+      ],
+      "children": [
+        {
+          "id": "a",
+          "width": 40,
+          "height": 30
+        },
+        {
+          "id": "b",
+          "width": 40,
+          "height": 30
+        }
+      ],
+      "edges": [
+        {
+          "id": "ap",
+          "sources": [
+            "a"
+          ],
+          "targets": [
+            "p"
+          ]
+        },
+        {
+          "id": "bp",
+          "sources": [
+            "b"
+          ],
+          "targets": [
+            "p"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -6,6 +6,13 @@ use org_eclipse_elk_core::org::eclipse::elk::core::options::port_side::PortSide;
 use crate::org::eclipse::elk::alg::layered::graph::{LEdgeRef, LNodeRef, LPortRef};
 use crate::org::eclipse::elk::alg::layered::p3order::counting::in_north_south_east_west_order;
 
+/// The error for an edge whose other end has no port position. ELK Java ends with a
+/// `NullPointerException` in `AdjacencyList.addAdjacencyOf` for such a graph.
+pub(crate) const ADJACENT_PORT_WITHOUT_POSITION_MESSAGE: &str =
+    "org.eclipse.elk.core.UnsupportedGraphException: The greedy switch crossing counter has no \
+     position for the port at the other end of an edge. The port is not on the facing side of \
+     a node in the neighbouring layer.";
+
 pub struct BetweenLayerEdgeTwoNodeCrossingsCounter {
     upper_lower_crossings: i32,
     lower_upper_crossings: i32,
@@ -231,14 +238,13 @@ impl AdjacencyList {
     }
 
     fn add_adjacency_of(&mut self, edge: &LEdgeRef, port_positions: &FxHashMap<usize, i32>) {
-        let adjacent_port = adjacent_port_of(edge, self.side);
-        let Some(adjacent_port) = adjacent_port else {
-            return;
-        };
-        let Some(adjacent_position) = port_positions.get(&port_ptr_id(&adjacent_port)).copied()
-        else {
-            return;
-        };
+        // Java reads the position without a check (`int adjacentPortPosition =
+        // portPositions.get(adjacentPort)`) and ends with a NullPointerException for a port
+        // that has none. Only the ports on the facing side of the nodes of the neighbouring
+        // layer have a position.
+        let adjacent_position = adjacent_port_of(edge, self.side)
+            .and_then(|port| port_positions.get(&port_ptr_id(&port)).copied())
+            .unwrap_or_else(|| panic!("{}", ADJACENT_PORT_WITHOUT_POSITION_MESSAGE));
 
         if let Some(last) = self.adjacency_list.last_mut() {
             if last.position == adjacent_position {

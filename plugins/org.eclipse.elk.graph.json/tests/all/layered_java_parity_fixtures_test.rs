@@ -25,6 +25,8 @@
 //!     edge's first section in the input says on which side the new port is.
 //! 13. `NETWORK_SIMPLEX` node placement of a node with flexible port positions and the port of
 //!     a self loop on a side along the layout direction (Java fails).
+//! 14. A hierarchical port with a fixed side across the layout direction and `POLYLINE` or
+//!     `SPLINES` edge routing (Java fails), and the graphs next to it that Java lays out.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -87,6 +89,10 @@ const LAYOUT_CASES: &[&str] = &[
     "edge_section_end_point_from_descendant",
     "edge_section_end_point_port_without_layout",
     "edge_section_end_point_two_sections",
+    "hierarchical_port_across_direction_polyline_single_edge",
+    "hierarchical_port_across_direction_orthogonal",
+    "hierarchical_port_across_direction_splines_free_ports",
+    "hierarchical_port_along_direction_splines",
 ];
 
 /// The cases that ELK Java does not lay out, with a part of the error that the layout must
@@ -109,7 +115,35 @@ const ERROR_CASES: &[(&str, &str)] = &[
         "org.eclipse.elk.core.UnsupportedGraphException: The network simplex node placement has \
          no position for a port of a node with flexible port positions.",
     ),
+    (
+        "hierarchical_port_across_direction_polyline",
+        GREEDY_SWITCH_PORT_ERROR,
+    ),
+    (
+        "hierarchical_port_across_direction_polyline_down",
+        GREEDY_SWITCH_PORT_ERROR,
+    ),
+    (
+        "hierarchical_port_across_direction_splines",
+        SPLINE_PORT_ERROR,
+    ),
+    (
+        "hierarchical_port_across_direction_splines_down",
+        SPLINE_PORT_ERROR,
+    ),
 ];
+
+/// The error where ELK Java fails in `AdjacencyList.addAdjacencyOf` of the greedy switch
+/// crossing counter.
+const GREEDY_SWITCH_PORT_ERROR: &str =
+    "org.eclipse.elk.core.UnsupportedGraphException: The greedy switch crossing counter has no \
+     position for the port at the other end of an edge. The port is not on the facing side of \
+     a node in the neighbouring layer.";
+
+/// The error where ELK Java fails in `SplineSegment.anchorY`.
+const SPLINE_PORT_ERROR: &str =
+    "org.eclipse.elk.core.UnsupportedGraphException: The spline edge router has no y coordinate \
+     for a port on the north or south side of its node.";
 
 fn fixture_directory() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/layered_java_parity")
@@ -325,6 +359,10 @@ java_layout_cases!(
     edge_section_end_point_from_descendant,
     edge_section_end_point_port_without_layout,
     edge_section_end_point_two_sections,
+    hierarchical_port_across_direction_polyline_single_edge,
+    hierarchical_port_across_direction_orthogonal,
+    hierarchical_port_across_direction_splines_free_ports,
+    hierarchical_port_along_direction_splines,
 );
 
 #[test]
@@ -347,6 +385,45 @@ fn graphs_that_java_does_not_lay_out_are_rejected() {
             .as_str()
             .unwrap_or_else(|| panic!("{name}: missing in references.json"));
         assert!(java.starts_with("java.lang."), "{name}: {java}");
+    }
+}
+
+#[test]
+fn hierarchical_port_across_direction_fails_where_java_fails() {
+    // ELK Java fails with a NullPointerException at two places. The message of the Java
+    // exception names the value that is missing: the position of a port in the crossing
+    // counter (`Integer`), or the y coordinate of a port in the spline router (`Double`).
+    let results = java_results();
+    for (name, java_value, expected_error) in [
+        (
+            "hierarchical_port_across_direction_polyline",
+            "java.lang.Integer.intValue()",
+            GREEDY_SWITCH_PORT_ERROR,
+        ),
+        (
+            "hierarchical_port_across_direction_polyline_down",
+            "java.lang.Integer.intValue()",
+            GREEDY_SWITCH_PORT_ERROR,
+        ),
+        (
+            "hierarchical_port_across_direction_splines",
+            "java.lang.Double.doubleValue()",
+            SPLINE_PORT_ERROR,
+        ),
+        (
+            "hierarchical_port_across_direction_splines_down",
+            "java.lang.Double.doubleValue()",
+            SPLINE_PORT_ERROR,
+        ),
+    ] {
+        let java = results["results"][name].as_str().unwrap();
+        assert!(
+            java.starts_with("java.lang.NullPointerException: ") && java.contains(java_value),
+            "{name}: {java}"
+        );
+        let error = try_layout_via_api(&read_fixture(&format!("{name}.input.json")))
+            .expect_err("expected an error");
+        assert_eq!(error, expected_error, "{name}");
     }
 }
 

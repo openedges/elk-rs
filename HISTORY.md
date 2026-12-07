@@ -5,6 +5,57 @@
 
 ## 0.12.5 이후 계층 레이아웃 패리티 수정 (2026-12-06 ~ 2026-12-07, 미릴리스)
 
+### 방향을 가로지르는 변의 계층 포트 + `POLYLINE`/`SPLINES`: Java처럼 실패
+
+- **배경**: 바로 아래 단계에서 "남은 차이" 3번으로 남긴 유형을 사용자 결정에 따라 Java처럼 실패하도록 바꿨다. Java와 elkjs가 실패하는 그래프에 Rust만 레이아웃을 내던 차이이고, `0.12.5`에도 있으며 corpus에는 닿는 모델이 없다. 브랜치(`fix/hierarchy-port-flat-edge-base-value-parity`)와 패키지 버전(`0.12.5`)은 그대로다.
+- **원인 및 수정** (`L/` = `plugins/org.eclipse.elk.alg.layered/src/org/eclipse/elk/alg/layered/`):
+  1. **greedy switch의 교차 계수** — `L/intermediate/greedyswitch/between_layer_edge_two_node_crossings_counter.rs`:
+     - Java `AdjacencyList.addAdjacencyOf`는 `int adjacentPortPosition = portPositions.get(adjacentPort)`로 위치를 확인 없이 읽는다. `portPositions`에는 이웃 계층 노드의 마주보는 변 포트(앞 계층은 EAST, 뒤 계층은 WEST)만 들어 있다. 간선의 반대쪽 끝이 그 밖의 포트이면 `NullPointerException`으로 끝난다.
+     - Rust `add_adjacency_of`는 위치가 없는 간선을 건너뛰었다. 이제 `UnsupportedGraphException`으로 끝낸다(`ADJACENT_PORT_WITHOUT_POSITION_MESSAGE`).
+     - 방향을 가로지르는 변의 계층 포트에 간선이 둘 이상 닿아, 같은 계층의 두 노드를 비교할 때 여기에 닿는다.
+  2. **spline 라우터** — `L/p5edges/splines/spline_segment.rs`:
+     - Java `SplineSegment.anchorY`는 NORTH/SOUTH 포트의 `SPLINE_NS_PORT_Y_COORD`를 확인 없이 unboxing한다. 이 속성은 edge routing 뒤에 `NorthSouthPortPostprocessor`가 설정하므로, spline 세그먼트의 끝점이 NORTH/SOUTH 포트이면 `NullPointerException`으로 끝난다.
+     - Rust `anchor_y`는 속성이 없으면 포트의 anchor y를 대신 썼다(Rust 전용 fallback). 이제 `UnsupportedGraphException`으로 끝낸다(`NORTH_SOUTH_PORT_WITHOUT_Y_MESSAGE`).
+  - 두 지점 모두 값을 채우는 쪽(`set_port_positions_for_layer`, `north_south_port_postprocessor.rs`)과 읽는 순서는 Java와 같다. 예외 종류는 직전 단계의 같은 유형(Java 내부 오류)처럼 `UnsupportedGraphException`으로 했다.
+- **동작 변화**:
+  - 복합 노드의 `portConstraints`가 `FIXED_SIDE`·`FIXED_ORDER`·`FIXED_RATIO`·`FIXED_POS`이고 계층 포트가 방향을 가로지르는 변(`RIGHT`/`LEFT`에서 NORTH/SOUTH, `DOWN`/`UP`에서 EAST/WEST)에 있는 그래프가 Java처럼 실패한다. `POLYLINE`은 그 포트에 간선이 둘 이상일 때, `SPLINES`는 그 포트로 들어오는 간선이 하나만 있어도 실패한다(나가는 간선 하나는 Java도 배치한다). native·NAPI는 `Err`, WASM은 `RuntimeError: unreachable`이고 WASM 인스턴스는 그 뒤에도 다음 레이아웃을 처리한다.
+  - `ORTHOGONAL` 라우팅, `FREE` 포트, 방향과 나란한 변의 포트는 그대로 Java와 같은 레이아웃을 낸다.
+  - 같은 교차 계수 지점에 닿는 다른 그래프도 Java처럼 실패한다. 대조 세트에서는 아래 단계의 "남은 차이" 1번(들어오는 간선과 나가는 간선이 함께 있는 FREE 포트) 20개 중 7개가 해당한다. 이 7개는 Java가 같은 `addAdjacencyOf`에서 실패하고 elkjs도 실패한다.
+  - 전체 corpus 1,998개 출력은 그대로다.
+- **회귀 테스트 추가 (+5 Rust, +8 JS Vitest)** — 기대값은 수정하지 않은 ELK Java `0.12.2`의 결과다:
+  - `tests/layered_java_parity/`: 8개 사례를 더해 49개(배치 41, 예외 8, `check_reference.py` 결과 `49 cases: 41 layouts, 8 exceptions, 0 failures`). 예외 4개: `hierarchical_port_across_direction_polyline`(`RIGHT`, NORTH 포트, 들어오는 간선 2개), `hierarchical_port_across_direction_polyline_down`(`DOWN`, EAST 포트, 나가는 간선 2개), `hierarchical_port_across_direction_splines`(`RIGHT`, NORTH 포트, 간선 1개), `hierarchical_port_across_direction_splines_down`(`DOWN`, WEST 포트, 간선 1개). Java가 배치하는 대조군 4개: `hierarchical_port_across_direction_polyline_single_edge`, `hierarchical_port_across_direction_orthogonal`, `hierarchical_port_across_direction_splines_free_ports`, `hierarchical_port_along_direction_splines`.
+  - `layered_java_parity_fixtures_test.rs` (46건): 대조군 4건을 Java 출력과 비교하고, 예외 4건의 오류 문구를 확인한다. `hierarchical_port_across_direction_fails_where_java_fails`는 Java 예외 문구가 가리키는 값(`Integer` 포트 위치, `Double` y 좌표)과 Rust 오류가 같은 지점인지 확인한다.
+  - `binary_layout_covers_layered_java_parity_fixtures`: 예외 8건, 바이너리 경로 결과가 `layout_json`과 같다.
+  - `plugins/org.eclipse.elk.js/test/testLayeredJavaParity.test.js` (52건): 대조군 4건은 `layout_json`·NAPI·WASM·elkjs를 Java 출력과 비교한다. 예외 4건은 elkjs도 실패함을 확인하고, WASM은 트랩 뒤 다음 레이아웃이 Java 출력과 같은지 확인한다.
+  - 수정 전 소스(`ea7bf845`)에서는 예외 4건이 모두 레이아웃을 냈다.
+- **검증** (모두 최종 소스 기준):
+  - ELK Java `0.12.2` JVM 직접 대조: 아래 단계의 2,338개에서 같은 결과 2,040개(변화 없음, Java가 배치하는 그래프 중 새로 실패하는 것 없음), 둘 다 실패 230 → 274개, 차이 68 → 24개(3번 37 → 0, 1번 20 → 13, 2번 4, 루트 포트 7), 멈춤 0건. 실패하는 44개는 Java 실패 지점과 Rust 오류가 같은 지점이다(`addAdjacencyOf` 38개, `anchorY` 6개).
+  - 이 유형만 넓힌 추가 대조 800개(`POLYLINE`·`SPLINES` × 네 방향 × 네 변 × `FIXED_SIDE`·`FIXED_ORDER`·`FIXED_RATIO`·`FIXED_POS` × 간선 모양 5종 640개, `FIXED_RATIO`에 복합 노드 크기를 준 160개): 같은 결과 440개, 둘 다 실패 280개(모두 이 유형이고 Java 실패 지점과 Rust 오류가 같은 지점: `addAdjacencyOf` 240개, `anchorY` 40개), 차이 80개. 차이 80개는 아래 "남은 차이"의 `FIXED_RATIO` + 크기 없는 복합 노드이고 이번 변경과 무관하다.
+  - `cargo build --workspace` 오류/경고 0건, `cargo clippy --workspace --all-targets -- -D warnings` 경고 0건, `cargo check -p org-eclipse-elk-wasm --target wasm32-unknown-unknown` (기본 및 `+simd128`) 경고 0건, `bump_version.py --check` = `0.12.5`
+  - `cargo test --workspace` **1,331 passed / 0 failed / 2 ignored** (직전 단계 대비 +5)
+  - 작업 트리로 빌드한 로컬 NAPI(`darwin-arm64`)·WASM(`+simd128`, web·nodejs)에서 Vitest **143/143 (20 files)** (직전 단계 대비 +8)
+  - **Model parity (`MODEL_PARITY_STRICT=true`, ELK `v0.12.2` Java export 재사용)**: **1,989/1,989 일치** (`total=1998`, `compared=1989`, `drift=0`, `skipped=9`, `errors=0`)
+  - **Strict full phase-step trace (`verify_phase_corpus.py`, ELK `v0.12.2` + 3 패치 Java 기준 trace 재사용)**: **1,997 정상 + 1 예상 예외 · 196,407단계 전체 일치** (`expected_inputs=1998`, `successful_layouts=1997`, `expected_errors=1`, `failed_models=0`, `status=pass`)
+  - 3-way JS parity (`--require-java`, `elkjs 0.12.2` + Java `0.12.2`, 로컬 빌드 백엔드): NAPI·Web WASM·Node CJS WASM 각 **550/550 Java 일치** (`failures=0`)
+  - 성능 A/B (`rust_native`, 합성 26개, 10/3, 9라운드 교대, `ea7bf845` 대 작업 트리, 같은 머신, `mimalloc-alloc`): 측정하는 동안 이 작업과 무관한 다른 프로세스가 CPU 2~3코어를 계속 써서, 부하에 덜 민감한 라운드 최솟값으로 비교했다. 최솟값 평균 `4.5740 → 4.5717 ms` (-0.05%), +5% 초과 0건, `layered_xlarge` `45.875 → 45.878 ms` (+0.01%). 중앙값 평균은 `4.7780 → 4.6313 ms` (-3.07%)이고 시나리오별로 -15% ~ +7% 흔들려 판정에 쓰지 않았다. 변경은 정상 경로에 계산을 더하지 않는다. 측정 머신: MacBook Pro (`Mac15,6`), Apple M3 Pro (11코어: 5P+6E), 36 GB RAM, macOS `27.2.1` (`26B131`), Rust `1.97.1`. Mac mini M1 수치와 직접 비교하지 않는다.
+  - Model parity·strict trace·JS 게이트 뒤에 바꾼 것은 `binary_api.rs`의 테스트 코드(`#[cfg(test)]`)뿐이고, 그 뒤 build·Clippy·`cargo test --workspace`를 다시 실행했다.
+  - 실행하지 않은 항목: 정적 메타데이터·배선 parity, 1,998모델 릴리스 메모리 회귀, recursive 60 ms 예산, 다른 플랫폼 NAPI 빌드.
+- **코드리뷰** (`high` 단계 독립 리뷰, 지적 7건):
+  - 이번 변경의 회귀는 없었다. 리뷰가 Java와 따로 대조한 약 4,000개 그래프에서, 새 실패 두 지점은 Java가 배치하는 그래프에서 실패하지 않았고 Java가 그 두 지점에서 실패하는 그래프에 Rust가 레이아웃을 낸 경우도 없었다. JSON 경로와 바이너리 경로의 결과는 약 2,100개에서 같았다.
+  - 반영 2건(nit): `HISTORY.md`와 `.rules`가 이 유형을 아직 "Rust는 배치"로 적고 있던 것(이 항목과 스냅샷으로 갱신), `binary_layout_covers_layered_java_parity_fixtures`가 사례 수를 직접 적어 두던 것(`references.json`의 결과와 사례 이름에서 계산하도록 변경).
+  - 이번 변경과 무관한 기존 차이 5건은 수정하지 않고 아래에 기록했다.
+- **리뷰에서 찾은 기존 차이 (미수정, corpus에 없음)** — 모두 `elk.algorithm: layered`이고, 아래 그래프를 Java JVM·elkjs·Rust로 다시 확인했다(elkjs는 Java와 같다). `0.12.2`·`0.12.3`에도 있다:
+  1. **post-compaction `LEFT`/`RIGHT` + 간선 가운데 라벨**: `elk.layered.compaction.postCompaction.strategy: LEFT`; 자식 `n1`(48×41, 포트 `p0` 5×5), `n2`(42×37); 간선 `p0 -> n2`(라벨 10×8). 라벨 x가 Java 85, Rust 80이다(compaction 없이는 둘 다 85). 리뷰는 `L/intermediate/label_dummy_remover.rs`의 `adjust_horizontal_dummy_position_for_post_compaction`이 Java에 없는 Rust 전용 보정이라고 보았고, scratch 빌드에서 이를 끄면 대조 400개 중 차이가 22개에서 12개로 줄고 새 차이는 없었다고 보고했다.
+  2. **`SPLINES` + post-compaction에서 여러 간선이 함께 쓰는 spline 세그먼트**: `elk.edgeRouting: SPLINES`, `postCompaction.strategy: LEFT_RIGHT_CONSTRAINT_LOCKING`; 자식 `n1`(59×49, 포트 `p1`), `n2`(64×21), `n4`(42×20, 포트 `p7`), 포트 5×5; 간선 `p7 -> n2`, `p7 -> n1`, `p1 -> n4`. `p7`에서 나가는 두 간선의 제어점 x가 Java 89, Rust 79다. 리뷰는 `L/intermediate/horizontal_graph_compactor.rs` `apply_segment_positions`의 `adjusted_spline_segments` 검사를 원인으로 보았다(Java는 목록 항목마다 한 번씩 옮긴다). scratch 빌드에서 검사를 빼면 대조 400개 중 차이가 14개에서 2개로 줄었다고 보고했다.
+  3. **`INCLUDE_CHILDREN`에서 복합 노드 자체가 간선 끝점인 작은 그래프 둘**: (a) 자식 `n1`{`n2` 41×49}; 간선 `n2 -> n1`, `n1 -> n1`. Java는 `n1.y` 22이고 self-loop가 위로 돌며, Rust는 `n1.y` 12이고 아래로 돈다. (b) 자식 `n1`{`n3` 33×35}, `n4`(42×30, 포트 `p3`); 간선 `p3 -> n3`, `n1 -> n3`. `n4.y`가 Java 32.33, Rust 20.67이다. 원인은 찾지 못했다.
+  4. **`INCLUDE_CHILDREN`에서 `elk.noLayout`인 복합 노드 안의 간선**: 자식 `a`(30×30), `c`(`elk.noLayout: true`){`x`, `y` 30×30; 간선 `x -> y`}. Java와 elkjs는 `UnsupportedGraphException`(끝점을 찾지 못함)이고 Rust는 레이아웃을 낸다.
+  5. **변을 정하지 않은 포트 사이의 self-loop + 변 고정 복합 노드**: `INCLUDE_CHILDREN`, `elk.direction: DOWN`; 자식 `n1`(`portConstraints: FIXED_SIDE`, 변과 위치가 없는 포트 `p2`, `p3`){`n2` 30×30}; 간선 `p2 -> p3`. Java와 elkjs는 `IllegalArgumentException`이고 Rust는 그 간선을 `sections` 없이 둔 레이아웃을 낸다.
+- **남은 차이 (미수정, corpus에 없음)** — `TESTING.md` § 4.5에 요약했다. 재현 그래프는 아래 단계의 "남은 차이"에 있다:
+  1. **들어오는 간선과 나가는 간선이 함께 있는 FREE 포트** (대조 세트 13개): Java가 `BinaryIndexedTree`의 `ArrayIndexOutOfBoundsException`으로 실패하는 그래프는 elkjs와 Rust가 같은 레이아웃을 낸다. Java와 elkjs가 배치하는 변형에서는 Rust의 계층 안 노드 순서가 다르다. Java가 greedy switch 계수에서 실패하는 그래프는 이번 변경으로 Rust도 실패한다.
+  2. **포트가 간선 진행 방향과 반대쪽 변에 있는 `FIXED_SIDE` 노드** (4개): 그대로다.
+  3. **루트 그래프의 external port** (7개, `CUSTOM_FEATURES.md`의 Rust 전용 기능, 의도된 차이): 그대로다.
+  4. **`FIXED_RATIO` 포트 + 크기 없는 복합 노드** (이번 추가 대조에서 확인, 80개): 루트의 자식 `P`(`width`·`height` 없음, `elk.direction: RIGHT`, `elk.portConstraints: FIXED_RATIO`, 포트 `p` 8×8 `x: 12, y: 7` `elk.port.side: EAST`, 자식 `a` 40×30); 간선 `a -> p`. 포트 비율은 위치를 노드 크기로 나눈 값이라 크기가 0이면 정해지지 않는다. Java는 포트·간선 끝점·`P`의 너비에 `Infinity`/`NaN`을 내고(elkjs는 `null`) Rust는 유한한 좌표를 낸다. 방향과 나란한 변의 포트에서만 보이고, `P`에 크기를 주면 세 엔진이 같다(160개 확인). 입력이 정의되지 않은 경우라 수정하지 않았다.
+
 ### corpus 밖 계층 레이아웃 차이 7건과 추가로 찾은 6건 수정
 
 - **배경**: 바로 아래 단계에서 "미수정 기존 차이"로 남긴 7건을 모두 수정했다. 수정하면서 Java JVM 직접 대조 범위를 넓혔고, 거기서 찾은 같은 영역의 기존 차이 3건(아래 8~10)과, 코드리뷰·재검증에서 찾은 기존 결함 3건(아래 11~13)도 함께 수정했다. 13건 모두 `0.12.5`에도 있고 corpus에는 닿는 모델이 없다. 13번(레이아웃 멈춤)은 `0.12.2`에도 있다. 브랜치(`fix/hierarchy-port-flat-edge-base-value-parity`)와 패키지 버전(`0.12.5`)은 그대로다.
@@ -90,7 +141,7 @@
 - **남은 차이 (미수정, corpus에 없음)** — 모두 `elk.algorithm: layered`이고 Java JVM에서 확인했다. `TESTING.md` § 4.5에 요약했다:
   1. **들어오는 간선과 나가는 간선이 함께 있는 FREE 포트**: 자식 `n0`(포트 `n0p1`), `n1`, `n3`(포트 `n3p0`), `n5`(60×40, 포트 5×5); 간선 `n5 -> n1`, `n5 -> n0p1`, `n0p1 -> n3p0`. 포트 변이 고정되지 않은 그래프에는 `InvertedPortProcessor`가 없어 포트가 입력 쪽 변에 놓이고 나가는 간선도 거기서 출발한다. Java는 `CrossingsCounter.countCrossingsOnPorts:380`이 앞 계층 쌍의 포트 위치를 읽어 `ArrayIndexOutOfBoundsException`(`BinaryIndexedTree.add:53`)으로 끝난다(그래프에 따라 greedy switch 카운터의 `NullPointerException`). elkjs와 Rust는 같은 레이아웃을 낸다. 여기에 `n6`, `n0 -> n6`, `n5 -> n6`, `crossingMinimization.greedySwitch.type: OFF`, `n1`에 쓰지 않는 포트 2개를 더하면 Java·elkjs는 배치하고 Rust는 계층 안 노드 순서가 다르다(`n0.y` Java 72, Rust 108.67). 이 변형은 `0.12.2`에서는 Java와 같았고 `0.12.3`부터 다르다. Java의 실패가 내부 배열의 이전 상태에 달려 있고 elkjs가 일부를 배치하므로 Java 실패를 재현하지 않았고, 노드 순서 차이는 원인을 찾지 못했다.
   2. **포트가 간선 진행 방향과 반대쪽 변에 있는 `FIXED_SIDE` 노드**: `elk.direction: LEFT`; 자식 `s1`, `s2`, `t0`, `t2`, `c`(`portConstraints: FIXED_SIDE`, 포트 `e0` EAST, `e1` EAST, `w2` WEST, `w0` WEST); 간선 `s1 -> w0`, `s2 -> c`, `s1 -> w2`, `e0 -> t2`, `e1 -> t0`. Java와 elkjs는 같고 Rust는 계층 안 노드 순서(와 `c`의 포트 순서)가 다르다. 처음 달라지는 단계는 `LayerSweepCrossingMinimizer`다. `0.12.2`·`0.12.3`도 같다. self-loop·`NETWORK_SIMPLEX`와 무관하다.
-  3. **레이아웃 방향을 가로지르는 변의 계층 포트 + `POLYLINE`/`SPLINES` 라우팅**: 루트의 자식 `P`(`elk.direction: RIGHT`, `portConstraints: FIXED_SIDE`, `elk.edgeRouting: POLYLINE`, NORTH 포트 `p`, 자식 `a`, `b`); 간선 `a -> p`, `b -> p`. Java는 greedy switch의 `BetweenLayerEdgeTwoNodeCrossingsCounter$AdjacencyList.addAdjacencyOf:283`에서 `NullPointerException`(포트 위치 맵에 없는 포트), `SPLINES`는 간선이 하나여도 `SplineSegment.anchorY:247`에서 `NullPointerException`(`SPLINE_NS_PORT_Y_COORD` 없음)으로 끝나고 elkjs는 `TypeError`다. Rust는 두 곳에서 없는 값을 건너뛰어(`add_adjacency_of`, `anchor_y`) 포트로 가는 경로가 있는 레이아웃을 낸다. `DOWN`에서 EAST/WEST 포트도 같다. 144개 조합 중 20개가 여기에 해당하고 나머지 124개는 Java와 같다. 쓸 수 있는 레이아웃을 실패로 바꾸는 변경이라 사용자 결정 없이 Java 실패를 재현하지 않았다.
+  3. **레이아웃 방향을 가로지르는 변의 계층 포트 + `POLYLINE`/`SPLINES` 라우팅** (위 단계에서 Java처럼 실패하도록 수정했다): 루트의 자식 `P`(`elk.direction: RIGHT`, `portConstraints: FIXED_SIDE`, `elk.edgeRouting: POLYLINE`, NORTH 포트 `p`, 자식 `a`, `b`); 간선 `a -> p`, `b -> p`. Java는 greedy switch의 `BetweenLayerEdgeTwoNodeCrossingsCounter$AdjacencyList.addAdjacencyOf:283`에서 `NullPointerException`(포트 위치 맵에 없는 포트), `SPLINES`는 간선이 하나여도 `SplineSegment.anchorY:247`에서 `NullPointerException`(`SPLINE_NS_PORT_Y_COORD` 없음)으로 끝나고 elkjs는 `TypeError`다. Rust는 두 곳에서 없는 값을 건너뛰어(`add_adjacency_of`, `anchor_y`) 포트로 가는 경로가 있는 레이아웃을 낸다. `DOWN`에서 EAST/WEST 포트도 같다. 144개 조합 중 20개가 여기에 해당하고 나머지 124개는 Java와 같다. 쓸 수 있는 레이아웃을 실패로 바꾸는 변경이라 사용자 결정 없이 Java 실패를 재현하지 않았다.
   4. **루트 그래프의 external port** (`CUSTOM_FEATURES.md`의 Rust 전용 기능, 의도된 차이): 루트 포트가 자식과 이어지면 Java는 `NullPointerException`(elkjs `TypeError`), Rust는 배치한다. 루트의 `portConstraints`가 `FIXED_SIDE` 이상이면 Java는 루트 포트를 입력 위치에 두고 Rust는 external port로 배치한다.
 - **참고**:
   - 공개 수정판에는 패키지 버전 상향이 필요하다(`VERSIONING.md` § 1). 이번 작업에서도 올리지 않았다.

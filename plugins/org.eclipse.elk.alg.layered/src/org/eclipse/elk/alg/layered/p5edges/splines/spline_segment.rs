@@ -28,6 +28,12 @@ pub enum SideToProcess {
     Right,
 }
 
+/// The error for a port on the north or south side that a spline segment ends at. ELK Java
+/// ends with a `NullPointerException` in `SplineSegment.anchorY` for such a graph.
+pub(crate) const NORTH_SOUTH_PORT_WITHOUT_Y_MESSAGE: &str =
+    "org.eclipse.elk.core.UnsupportedGraphException: The spline edge router has no y coordinate \
+     for a port on the north or south side of its node.";
+
 pub type SplineSegmentRef = Arc<Mutex<SplineSegment>>;
 pub type DependencyRef = Arc<Mutex<Dependency>>;
 
@@ -271,14 +277,11 @@ impl SplineSegment {
         let port_guard = port.lock();
         let side = port_guard.side();
         if SIDES_NORTH_SOUTH.contains(&side) {
+            // Java unboxes the property without a check and ends with a NullPointerException
+            // if it is not set. NorthSouthPortPostprocessor sets it only after edge routing.
             port_guard
                 .get_property(InternalProperties::SPLINE_NS_PORT_Y_COORD)
-                .unwrap_or_else(|| {
-                    port_guard
-                        .absolute_anchor()
-                        .map(|anchor| anchor.y)
-                        .unwrap_or(0.0)
-                })
+                .unwrap_or_else(|| panic!("{}", NORTH_SOUTH_PORT_WITHOUT_Y_MESSAGE))
         } else {
             port_guard
                 .absolute_anchor()

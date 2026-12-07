@@ -61,6 +61,13 @@ const elkjsDiffersFromJava = new Set([
   'root_port_edge_include_children',
 ]);
 
+// A hierarchical port with a fixed side across the layout direction: ELK Java fails in the
+// greedy switch crossing counter (two edges, POLYLINE) or in the spline router (SPLINES).
+const greedySwitchPortError =
+  'org.eclipse.elk.core.UnsupportedGraphException: The greedy switch crossing counter has no position for the port';
+const splinePortError =
+  'org.eclipse.elk.core.UnsupportedGraphException: The spline edge router has no y coordinate for a port';
+
 // What the backends must report for the graphs that ELK Java does not lay out.
 const errorCases = {
   post_compaction_port_self_loop:
@@ -71,6 +78,10 @@ const errorCases = {
     'org.eclipse.elk.core.UnsupportedGraphException: A graph has a layer without nodes',
   network_simplex_flexible_node_port_position:
     'org.eclipse.elk.core.UnsupportedGraphException: The network simplex node placement has no position for a port',
+  hierarchical_port_across_direction_polyline: greedySwitchPortError,
+  hierarchical_port_across_direction_polyline_down: greedySwitchPortError,
+  hierarchical_port_across_direction_splines: splinePortError,
+  hierarchical_port_across_direction_splines_down: splinePortError,
 };
 
 const clone = (graph) => JSON.parse(JSON.stringify(graph));
@@ -130,7 +141,7 @@ describe('layered Java reference cases (ELK 0.12.2 parity)', () => {
       .map((fileName) => fileName.replace('.input.json', ''))
       .sort();
     expect(inputs).toEqual(Object.keys(javaResults).sort());
-    expect(layoutCases).toHaveLength(37);
+    expect(layoutCases).toHaveLength(41);
     expect(Object.keys(errorCases).sort()).toEqual(
       Object.keys(javaResults).filter((name) => javaResults[name] !== 'layout').sort(),
     );

@@ -1983,7 +1983,7 @@ mod tests {
         )
         .unwrap();
         let results = references["results"].as_object().unwrap();
-        assert!(results.len() >= 41, "fixtures are missing");
+        assert!(!results.is_empty(), "fixtures are missing");
 
         // Whether an edge of the graph has `sections` in the input. The JS encoder
         // (`binary-codec.js`) does not encode such a graph and uses `layout_json` instead:
@@ -2075,9 +2075,24 @@ mod tests {
             }
             layouts += 1;
         }
-        assert_eq!(errors, 4);
-        assert_eq!(fallbacks, 1);
-        assert_eq!(json_only, 8);
+        // Every case took the path of its kind, as `references.json` and its name say.
+        let count = |is_kind: &dyn Fn(&str, &Value) -> bool| {
+            results
+                .iter()
+                .filter(|(name, java_result)| is_kind(name, java_result))
+                .count()
+        };
+        assert_eq!(errors, count(&|_, java_result| java_result != "layout"));
+        assert_eq!(
+            fallbacks,
+            count(&|name, java_result| java_result == "layout"
+                && name.starts_with("inside_self_loop_"))
+        );
+        assert_eq!(
+            json_only,
+            count(&|name, _| name.starts_with("edge_section_end_point_"))
+        );
+        assert!(layouts > 0);
         assert_eq!(layouts + fallbacks + json_only + errors, results.len());
     }
 
