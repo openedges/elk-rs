@@ -1,0 +1,120 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered"
+  },
+  "children": [
+    {
+      "id": "n0",
+      "width": 67,
+      "height": 25,
+      "ports": [
+        {
+          "id": "n0p0",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.port.side": "SOUTH"
+          }
+        }
+      ],
+      "layoutOptions": {
+        "elk.portConstraints": "FIXED_SIDE"
+      }
+    },
+    {
+      "id": "n1",
+      "width": 41,
+      "height": 45,
+      "ports": [
+        {
+          "id": "n1p0",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.port.side": "NORTH"
+          }
+        },
+        {
+          "id": "n1p1",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.port.side": "WEST"
+          }
+        }
+      ],
+      "layoutOptions": {
+        "elk.portConstraints": "FIXED_SIDE"
+      }
+    },
+    {
+      "id": "n2",
+      "width": 69,
+      "height": 42,
+      "ports": [
+        {
+          "id": "n2p2",
+          "width": 5,
+          "height": 5
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "n0p0"
+      ],
+      "targets": [
+        "n1p1"
+      ],
+      "labels": [
+        {
+          "id": "e0l",
+          "text": "x",
+          "width": 22,
+          "height": 9
+        }
+      ]
+    },
+    {
+      "id": "e2",
+      "sources": [
+        "n0p0"
+      ],
+      "targets": [
+        "n2p2"
+      ],
+      "labels": [
+        {
+          "id": "e2l",
+          "text": "x",
+          "width": 30,
+          "height": 12
+        }
+      ]
+    },
+    {
+      "id": "e3",
+      "sources": [
+        "n2p2"
+      ],
+      "targets": [
+        "n1p1"
+      ],
+      "labels": [
+        {
+          "id": "e3l",
+          "text": "x",
+          "width": 12,
+          "height": 10,
+          "layoutOptions": {
+            "elk.edgeLabels.placement": "HEAD"
+          }
+        }
+      ]
+    }
+  ]
+}

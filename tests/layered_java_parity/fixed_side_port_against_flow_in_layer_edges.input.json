@@ -1,0 +1,107 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered"
+  },
+  "children": [
+    {
+      "id": "hub",
+      "width": 80,
+      "height": 400,
+      "ports": [
+        {
+          "id": "p26",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.port.side": "EAST"
+          }
+        },
+        {
+          "id": "p29",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.port.side": "WEST"
+          }
+        },
+        {
+          "id": "p30",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.port.side": "WEST"
+          }
+        },
+        {
+          "id": "p32",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.port.side": "WEST"
+          }
+        }
+      ],
+      "layoutOptions": {
+        "elk.portConstraints": "FIXED_SIDE"
+      }
+    },
+    {
+      "id": "n0",
+      "width": 30,
+      "height": 20
+    },
+    {
+      "id": "n2",
+      "width": 30,
+      "height": 20
+    }
+  ],
+  "edges": [
+    {
+      "id": "e16",
+      "sources": [
+        "hub"
+      ],
+      "targets": [
+        "n2"
+      ]
+    },
+    {
+      "id": "e18",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "hub"
+      ]
+    },
+    {
+      "id": "e20",
+      "sources": [
+        "n2"
+      ],
+      "targets": [
+        "p32"
+      ]
+    },
+    {
+      "id": "e24",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "p26"
+      ]
+    },
+    {
+      "id": "e26",
+      "sources": [
+        "p29"
+      ],
+      "targets": [
+        "n2"
+      ]
+    }
+  ]
+}

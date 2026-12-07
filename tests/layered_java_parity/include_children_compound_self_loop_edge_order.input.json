@@ -1,0 +1,39 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.hierarchyHandling": "INCLUDE_CHILDREN"
+  },
+  "children": [
+    {
+      "id": "n1",
+      "children": [
+        {
+          "id": "n2",
+          "width": 41,
+          "height": 49
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "sources": [
+        "n2"
+      ],
+      "targets": [
+        "n1"
+      ]
+    },
+    {
+      "id": "e2",
+      "sources": [
+        "n1"
+      ],
+      "targets": [
+        "n1"
+      ]
+    }
+  ]
+}

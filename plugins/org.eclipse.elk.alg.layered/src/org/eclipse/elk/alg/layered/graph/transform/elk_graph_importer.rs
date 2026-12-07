@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -153,10 +154,60 @@ impl<'a> ElkGraphImporter<'a> {
     }
 
     fn import_hierarchical_graph(&mut self, elkgraph: &ElkNodeRef, lgraph: &LGraphRef) {
+        // Java importHierarchicalGraph: first the nodes of every level of the layout run, then
+        // the edges of every level.
+        self.import_hierarchical_nodes(elkgraph, lgraph);
+        self.import_hierarchical_edges(elkgraph, lgraph);
+    }
+
+    /// Transforms the nodes of every level of the layout run (the first loop of Java
+    /// importHierarchicalGraph): the children of `elkgraph` and, level by level, the children
+    /// of every child that gets a nested graph.
+    fn import_hierarchical_nodes(&mut self, elkgraph: &ElkNodeRef, lgraph: &LGraphRef) {
         let parent_graph_direction = LGraphUtil::get_direction(lgraph);
-        let parent_needs_model_order = self.needs_model_order_based_on_parent(elkgraph);
+        // Java counts the nodes of all levels with one model order index, in the order of
+        // its queue, and sets the two graph properties at the end on the top-level graph
+        // only.
         let mut model_order_index = 0i32;
         let mut cb_group_model_orders: FxHashSet<i32> = FxHashSet::default();
+
+        // A graph node whose children are to be transformed, and the graph they are added to.
+        let mut elk_graph_queue: VecDeque<(ElkNodeRef, LGraphRef)> = VecDeque::new();
+        elk_graph_queue.push_back((elkgraph.clone(), lgraph.clone()));
+        while let Some((elk_parent, parent_lgraph)) = elk_graph_queue.pop_front() {
+            self.import_hierarchical_children(
+                &elk_parent,
+                &parent_lgraph,
+                parent_graph_direction,
+                &mut model_order_index,
+                &mut cb_group_model_orders,
+                &mut elk_graph_queue,
+            );
+        }
+
+        let mut graph_guard = lgraph.lock();
+        graph_guard.set_property(
+            InternalProperties::MAX_MODEL_ORDER_NODES,
+            Some(model_order_index),
+        );
+        graph_guard.set_property(
+            InternalProperties::CB_NUM_MODEL_ORDER_GROUPS,
+            Some(cb_group_model_orders.len() as i32),
+        );
+    }
+
+    /// Transforms the children of `elkgraph` into `lgraph` and queues every child that gets a
+    /// nested graph.
+    fn import_hierarchical_children(
+        &mut self,
+        elkgraph: &ElkNodeRef,
+        lgraph: &LGraphRef,
+        parent_graph_direction: Direction,
+        model_order_index: &mut i32,
+        cb_group_model_orders: &mut FxHashSet<i32>,
+        elk_graph_queue: &mut VecDeque<(ElkNodeRef, LGraphRef)>,
+    ) {
+        let parent_needs_model_order = self.needs_model_order_based_on_parent(elkgraph);
 
         let children: Vec<ElkNodeRef> = {
             let mut graph_mut = elkgraph.borrow_mut();
@@ -165,17 +216,15 @@ impl<'a> ElkGraphImporter<'a> {
         self.node_map.reserve(children.len());
 
         for child in children {
-            if self.should_skip_node(&child) {
-                continue;
-            }
-
+            // Java assigns the model order before it checks whether the node is laid out, so
+            // an excluded node takes an index as well.
             let child_needs_model_order = parent_needs_model_order
                 && !self
                     .graph_property(&child, LayeredOptions::CONSIDER_MODEL_ORDER_NO_MODEL_ORDER)
                     .unwrap_or(false);
             if child_needs_model_order {
-                self.set_element_model_order_for_node(&child, model_order_index);
-                model_order_index += 1;
+                self.set_element_model_order_for_node(&child, *model_order_index);
+                *model_order_index += 1;
                 if self.has_graph_property(&child, LayeredOptions::GROUP_MODEL_ORDER_CYCLE_BREAKING_ID) {
                     if let Some(group_id) = self
                         .graph_property(&child, LayeredOptions::GROUP_MODEL_ORDER_CYCLE_BREAKING_ID)
@@ -185,6 +234,10 @@ impl<'a> ElkGraphImporter<'a> {
                 }
             }
 
+            if self.should_skip_node(&child) {
+                continue;
+            }
+
             let has_children = {
                 let mut child_ref = child.borrow_mut();
                 !child_ref.children().is_empty()
@@ -192,45 +245,28 @@ impl<'a> ElkGraphImporter<'a> {
             let has_inside_self_loops = self.has_inside_self_loop_edge(&child);
 
             let mut nested_graph: Option<LGraphRef> = None;
-            if has_children || has_inside_self_loops {
-                let child_hierarchy_handling = self
-                    .graph_property(&child, LayeredOptions::HIERARCHY_HANDLING)
-                    .unwrap_or(HierarchyHandling::Inherit);
-                // Java resolves child INHERIT against the parent's INCLUDE_CHILDREN mode.
-                // This importer already recurses only under INCLUDE_CHILDREN, so treat INHERIT
-                // as enabled here to mirror Java nested-graph creation.
-                let has_hierarchy_handling_enabled = matches!(
-                    child_hierarchy_handling,
-                    HierarchyHandling::IncludeChildren | HierarchyHandling::Inherit
-                );
-                let uses_elk_layered = has_hierarchy_handling_enabled
-                    && self
-                        .graph_property(&child, CoreOptions::ALGORITHM)
-                        .map(|algorithm_id: String| {
-                            LayeredOptions::ALGORITHM_ID.ends_with(algorithm_id.trim())
-                        })
-                        .unwrap_or(true);
-                if uses_elk_layered {
-                    let created_nested = self.create_lgraph(&child);
-                    {
-                        let mut nested_guard = created_nested.lock();
-                        nested_guard
-                            .set_property(LayeredOptions::DIRECTION, Some(parent_graph_direction));
-                    }
-                    // Apply a spacing configuration, for details see `import_graph`.
-                    Self::apply_spacing_base_value(&created_nested);
-                    if self.should_calculate_minimum_graph_size(&child) {
-                        let child_ports: Vec<ElkPortRef> = {
-                            let mut child_mut = child.borrow_mut();
-                            child_mut.ports().iter().cloned().collect()
-                        };
-                        for port in &child_ports {
-                            self.ensure_defined_port_side(&created_nested, port);
-                        }
-                        self.calculate_minimum_graph_size(&child, &created_nested);
-                    }
-                    nested_graph = Some(created_nested);
+            if (has_children || has_inside_self_loops)
+                && self.is_part_of_hierarchical_layout_run(&child)
+            {
+                let created_nested = self.create_lgraph(&child);
+                {
+                    let mut nested_guard = created_nested.lock();
+                    nested_guard
+                        .set_property(LayeredOptions::DIRECTION, Some(parent_graph_direction));
                 }
+                // Apply a spacing configuration, for details see `import_graph`.
+                Self::apply_spacing_base_value(&created_nested);
+                if self.should_calculate_minimum_graph_size(&child) {
+                    let child_ports: Vec<ElkPortRef> = {
+                        let mut child_mut = child.borrow_mut();
+                        child_mut.ports().iter().cloned().collect()
+                    };
+                    for port in &child_ports {
+                        self.ensure_defined_port_side(&created_nested, port);
+                    }
+                    self.calculate_minimum_graph_size(&child, &created_nested);
+                }
+                nested_graph = Some(created_nested);
             }
 
             let Some(lnode) = self.transform_node(
@@ -253,23 +289,68 @@ impl<'a> ElkGraphImporter<'a> {
                     node_guard.set_property(InternalProperties::COMPOUND_NODE, Some(true));
                 }
                 self.ensure_no_model_order_strategies(&child, &lnode, &nested_graph);
-                self.import_hierarchical_graph(&child, &nested_graph);
+                elk_graph_queue.push_back((child, nested_graph));
             }
         }
+    }
 
-        {
-            let mut graph_guard = lgraph.lock();
-            graph_guard.set_property(
-                InternalProperties::MAX_MODEL_ORDER_NODES,
-                Some(model_order_index),
+    /// Whether a child of a graph with `INCLUDE_CHILDREN` is laid out in the same layout run:
+    /// it uses ELK Layered and has hierarchy handling enabled.
+    fn is_part_of_hierarchical_layout_run(&self, child: &ElkNodeRef) -> bool {
+        let child_hierarchy_handling = self
+            .graph_property(child, LayeredOptions::HIERARCHY_HANDLING)
+            .unwrap_or(HierarchyHandling::Inherit);
+        // Java resolves child INHERIT against the parent's INCLUDE_CHILDREN mode before the
+        // import. The hierarchical import only runs under INCLUDE_CHILDREN, so INHERIT counts
+        // as enabled here.
+        let has_hierarchy_handling_enabled = matches!(
+            child_hierarchy_handling,
+            HierarchyHandling::IncludeChildren | HierarchyHandling::Inherit
+        );
+        has_hierarchy_handling_enabled
+            && self
+                .graph_property(child, CoreOptions::ALGORITHM)
+                .map(|algorithm_id: String| {
+                    LayeredOptions::ALGORITHM_ID.ends_with(algorithm_id.trim())
+                })
+                .unwrap_or(true)
+    }
+
+    /// Transforms the edges of `elkgraph` and of every level below it that is part of the
+    /// same layout run (the second loop of Java importHierarchicalGraph).
+    ///
+    /// The levels are visited breadth first: the edges that `elkgraph` contains come first,
+    /// then those of its children, and so on. The order is visible in the layout, because an
+    /// edge without a port gets a new port on its node. A child counts even if it is excluded
+    /// from layout or has no graph of its own: an edge that it contains and whose end points
+    /// are not excluded is transformed, and fails if an end point was not transformed.
+    fn import_hierarchical_edges(&mut self, elkgraph: &ElkNodeRef, lgraph: &LGraphRef) {
+        // Java reads the model order condition of the top-level graph for every edge and
+        // counts the edges of all levels with one index.
+        let needs_model_order = self.needs_model_order_based_on_parent(elkgraph);
+        let mut edge_model_order_index = 0i32;
+
+        let mut elk_graph_queue: VecDeque<ElkNodeRef> = VecDeque::new();
+        elk_graph_queue.push_back(elkgraph.clone());
+        while let Some(elk_graph_node) = elk_graph_queue.pop_front() {
+            self.import_contained_edges(
+                &elk_graph_node,
+                lgraph,
+                needs_model_order,
+                &mut edge_model_order_index,
+                true,
             );
-            graph_guard.set_property(
-                InternalProperties::CB_NUM_MODEL_ORDER_GROUPS,
-                Some(cb_group_model_orders.len() as i32),
-            );
+
+            let children: Vec<ElkNodeRef> = {
+                let mut graph_mut = elk_graph_node.borrow_mut();
+                graph_mut.children().iter().cloned().collect()
+            };
+            for child in children {
+                if self.is_part_of_hierarchical_layout_run(&child) {
+                    elk_graph_queue.push_back(child);
+                }
+            }
         }
-
-        self.import_flat_graph_edges(elkgraph, lgraph, parent_needs_model_order, true);
     }
 
     fn ensure_no_model_order_strategies(
@@ -413,7 +494,7 @@ impl<'a> ElkGraphImporter<'a> {
     fn import_flat_graph(&mut self, elkgraph: &ElkNodeRef, lgraph: &LGraphRef) {
         let parent_needs_model_order = self.needs_model_order_based_on_parent(elkgraph);
         self.import_flat_graph_nodes(elkgraph, lgraph, parent_needs_model_order);
-        self.import_flat_graph_edges(elkgraph, lgraph, parent_needs_model_order, false);
+        self.import_flat_graph_edges(elkgraph, lgraph, parent_needs_model_order);
     }
 
     fn import_flat_graph_nodes(
@@ -476,6 +557,26 @@ impl<'a> ElkGraphImporter<'a> {
         elkgraph: &ElkNodeRef,
         lgraph: &LGraphRef,
         needs_model_order: bool,
+    ) {
+        let mut edge_model_order_index = 0i32;
+        self.import_contained_edges(
+            elkgraph,
+            lgraph,
+            needs_model_order,
+            &mut edge_model_order_index,
+            false,
+        );
+    }
+
+    /// Transforms the edges that `elkgraph` contains. `lgraph` is the graph of the layout
+    /// run: an edge goes to the nested graph of the node that it belongs to, if there is one,
+    /// and to `lgraph` otherwise.
+    fn import_contained_edges(
+        &mut self,
+        elkgraph: &ElkNodeRef,
+        lgraph: &LGraphRef,
+        needs_model_order: bool,
+        edge_model_order_index: &mut i32,
         is_hierarchical: bool,
     ) {
         let edges: Vec<ElkEdgeRef> = {
@@ -483,11 +584,18 @@ impl<'a> ElkGraphImporter<'a> {
             graph_mut.contained_edges().iter().cloned().collect()
         };
 
-        let mut edge_model_order_index = 0i32;
         for edge in edges {
+            if is_hierarchical {
+                // Java importHierarchicalGraph: "We don't support hyperedges".
+                check_edge_validity(&edge);
+            }
             if needs_model_order {
-                self.set_element_model_order_for_edge(&edge, edge_model_order_index);
-                edge_model_order_index += 1;
+                self.set_element_model_order_for_edge(&edge, *edge_model_order_index);
+                *edge_model_order_index += 1;
+            }
+            if !is_hierarchical {
+                // Java importFlatGraph reads the end points with ElkGraphUtil.getSourceNode.
+                check_simple_edge(&edge);
             }
             let trace_edge_selection = ElkTrace::global().import_edge_selection;
             let edge_id_for_trace = if trace_edge_selection {
@@ -632,10 +740,17 @@ impl<'a> ElkGraphImporter<'a> {
                     elkgraph.clone()
                 };
 
+            // Java importHierarchicalGraph passes the nested graph of the parent node to
+            // transformEdge even if the node has none (it is laid out apart from its parent).
+            // transformEdge then fails: with an UnsupportedGraphException if an end point was
+            // not transformed, else with a NullPointerException.
+            let mut parent_has_no_graph = false;
             let parent_lgraph = if let Some(parent_lnode) = self.node_for(&parent_elk_graph) {
-                parent_lnode
-                    .lock().nested_graph()
-                    .unwrap_or_else(|| lgraph.clone())
+                let nested_graph = parent_lnode.lock().nested_graph();
+                nested_graph.unwrap_or_else(|| {
+                    parent_has_no_graph = is_hierarchical;
+                    lgraph.clone()
+                })
             } else {
                 lgraph.clone()
             };
@@ -652,6 +767,14 @@ impl<'a> ElkGraphImporter<'a> {
             }
 
             self.transform_edge(&edge, &parent_elk_graph, &parent_lgraph);
+            if parent_has_no_graph {
+                panic!(
+                    "org.eclipse.elk.core.UnsupportedGraphException: An edge belongs inside a \
+                     node that has no graph of its own in this layout run, because the node is \
+                     laid out apart from its parent. ELK Java fails for the same graph with a \
+                     NullPointerException."
+                );
+            }
         }
 
         if !is_hierarchical {
@@ -666,6 +789,8 @@ impl<'a> ElkGraphImporter<'a> {
                 };
 
                 for edge in parent_edges {
+                    // Java: ElkGraphUtil.getSourceNode(elkedge).
+                    check_simple_edge(&edge);
                     let (source_node, is_self_loop, inside_self_loop_yo) = {
                         let mut edge_mut = edge.borrow_mut();
                         let source_node = edge_mut
@@ -1162,6 +1287,7 @@ impl<'a> ElkGraphImporter<'a> {
     /// Transforms the edge. `elkparent` is the node of the original graph that is transformed
     /// into `lgraph` (Java `transformEdge(elkedge, elkparent, lgraph)`).
     fn transform_edge(&mut self, elkedge: &ElkEdgeRef, elkparent: &ElkNodeRef, lgraph: &LGraphRef) {
+        check_edge_validity(elkedge);
         let (sources, targets, properties, labels, edge_id, edge_section) = {
             let mut edge_mut = elkedge.borrow_mut();
             let sources: Vec<ElkConnectableShapeRef> =
@@ -2269,6 +2395,31 @@ enum EdgeEnd {
 }
 
 /// Whether the port constraints of the node fix the sides of its ports.
+/// Java `checkEdgeValidity`: an edge has exactly one source and one target.
+fn check_edge_validity(elkedge: &ElkEdgeRef) {
+    let (source_count, target_count) = {
+        let edge_ref = elkedge.borrow();
+        (edge_ref.sources_ro().len(), edge_ref.targets_ro().len())
+    };
+    if source_count == 0 {
+        panic!("org.eclipse.elk.core.UnsupportedGraphException: Edges must have a source.");
+    } else if target_count == 0 {
+        panic!("org.eclipse.elk.core.UnsupportedGraphException: Edges must have a target.");
+    } else if source_count > 1 || target_count > 1 {
+        panic!("org.eclipse.elk.core.UnsupportedGraphException: Hyperedges are not supported.");
+    }
+}
+
+/// The argument check of Java `ElkGraphUtil.getSourceNode` and `getTargetNode`, which
+/// `importFlatGraph` calls for every edge before it looks at anything else of the edge.
+/// Java ends with an `IllegalArgumentException` that has this message.
+fn check_simple_edge(elkedge: &ElkEdgeRef) {
+    let edge_ref = elkedge.borrow();
+    if edge_ref.sources_ro().len() != 1 || edge_ref.targets_ro().len() != 1 {
+        panic!("Passed edge is not 'simple'.");
+    }
+}
+
 fn has_fixed_port_sides(node: &LNodeRef) -> bool {
     node.lock()
         .get_property(LayeredOptions::PORT_CONSTRAINTS)

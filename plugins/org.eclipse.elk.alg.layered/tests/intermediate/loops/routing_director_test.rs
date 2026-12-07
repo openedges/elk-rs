@@ -5,7 +5,9 @@ use org_eclipse_elk_alg_layered::org::eclipse::elk::alg::layered::graph::{
     LEdge, LEdgeRef, LGraph, LNode, LNodeRef, LPort, LPortRef,
 };
 use org_eclipse_elk_alg_layered::org::eclipse::elk::alg::layered::intermediate::loops::routing::RoutingDirector;
-use org_eclipse_elk_alg_layered::org::eclipse::elk::alg::layered::intermediate::loops::SelfLoopHolder;
+use org_eclipse_elk_alg_layered::org::eclipse::elk::alg::layered::intermediate::loops::{
+    SelfLoopHolder, SelfLoopType,
+};
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_side::PortSide;
 
 fn add_port(node: &LNodeRef, side: PortSide) -> LPortRef {
@@ -74,4 +76,38 @@ fn test_opposing_two_side_loop_uses_deterministic_side_order() {
             assert_eq!(loop_guard.occupied_port_sides(), &expected_sides);
         }
     }
+}
+
+#[test]
+fn test_self_loop_type_of_port_sides() {
+    let sides = |sides: &[PortSide]| sides.iter().copied().collect::<HashSet<_>>();
+    assert_eq!(
+        SelfLoopType::from_port_sides(&sides(&[PortSide::North])),
+        Some(SelfLoopType::OneSide)
+    );
+    assert_eq!(
+        SelfLoopType::from_port_sides(&sides(&[PortSide::North, PortSide::South])),
+        Some(SelfLoopType::TwoSidesOpposing)
+    );
+    assert_eq!(
+        SelfLoopType::from_port_sides(&sides(&[PortSide::North, PortSide::East])),
+        Some(SelfLoopType::TwoSidesCorner)
+    );
+}
+
+#[test]
+#[should_panic(expected = "Port sides must not contain UNDEFINED")]
+fn test_self_loop_between_ports_without_side_fails_like_java() {
+    // Java SelfHyperLoop.computePortsPerSide keeps a port without a side, and
+    // SelfLoopType.fromPortSides throws an IllegalArgumentException.
+    let graph = LGraph::new();
+    let node = LNode::new(&graph);
+    graph.lock().layerless_nodes_mut().push(node.clone());
+    let first = add_port(&node, PortSide::Undefined);
+    let second = add_port(&node, PortSide::Undefined);
+    let _ = add_edge(&first, &second);
+
+    let sl_holder = SelfLoopHolder::install(&node);
+    let sl_loop = sl_holder.lock().sl_hyper_loops()[0].clone();
+    sl_loop.lock().compute_ports_per_side();
 }

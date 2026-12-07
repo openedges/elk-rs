@@ -87,6 +87,10 @@ mod tests {
 
     #[test]
     fn direct_margin_matches_adapter_node_margin_calculator() {
+        // The adapter path clones spacing properties: their types must be registered. Without
+        // this the test passes only if another test of the binary ran first.
+        crate::org::eclipse::elk::alg::layered::plain_java_initialization::initialize_plain_java_layout();
+
         let make_graph = || {
             let graph_ref = LGraph::new();
             let layer = Layer::new(&graph_ref);

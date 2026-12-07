@@ -682,6 +682,29 @@ the same processor):
   `UnsupportedGraphException` at the same two places. With `ORTHOGONAL`
   routing, with free port constraints, or with the port on a side along the
   layout direction, all three lay the graph out.
+- **Self loop with a port without a side** (for example between two ports
+  without a side on a compound node that has fixed port sides and no size, so
+  that no side can be computed from the port position): Java
+  `IllegalArgumentException` in `SelfLoopType.fromPortSides`, elk-rs
+  `UnsupportedConfigurationException` with the same message. On a node with
+  `FIXED_ORDER` or `FIXED_POS`, Java fails one processor earlier
+  (`IllegalStateException: Port side is undefined` in `PortListSorter`).
+- **Node that is not in a layer when the sweep direction of the crossing
+  minimization is chosen** (seen for the dummy node of a hierarchical port on
+  a side across the layout direction, three levels deep): Java
+  `NullPointerException` in `LayerSweepTypeDecider.nodeInfoFor`, elk-rs
+  `UnsupportedGraphException`.
+
+- **Edge with two or more sources or targets** in a graph without
+  `INCLUDE_CHILDREN`: Java `IllegalArgumentException` in
+  `ElkGraphUtil.getSourceNode`, elk-rs `UnsupportedConfigurationException`
+  with the same message (`Passed edge is not 'simple'.`).
+
+Both engines report `UnsupportedGraphException` for an **edge between two
+children of a compound node with `elk.noLayout`** under `INCLUDE_CHILDREN`
+(the edge and its end points are not excluded, their compound node is), and
+for an **edge with two or more sources or targets** under `INCLUDE_CHILDREN`
+(`Hyperedges are not supported.`).
 
 Remaining differences:
 
@@ -697,37 +720,59 @@ Remaining differences:
   return the same layout. Where Java and elkjs lay the graph out (seen with
   `crossingMinimization.greedySwitch.type: OFF`), elk-rs can order the nodes
   of a layer differently.
-- **Open: node with fixed port sides whose ports are on the sides against the
-  edge flow** (seen with `elk.direction: LEFT`, inputs on WEST and outputs on
-  EAST of a `FIXED_SIDE` node). Java and elkjs agree; elk-rs orders the nodes of
-  a layer differently. The first differing step is
-  `LayerSweepCrossingMinimizer`. `0.12.2` has the same difference.
 - **Open: `FIXED_RATIO` port of a compound node without a size.** The ratio
   of the port is its position divided by the node size, which is `0` when the
   input gives the compound node no `width` and `height`. For a port on a side
   along the layout direction, Java returns `Infinity` and `NaN` coordinates
   (`null` in elkjs) and elk-rs returns finite ones. With a size on the
   compound node, the three agree.
-- **Open: centre edge label with `postCompaction.strategy` `LEFT` or `RIGHT`.**
-  The label is closer to the source node than in Java when that node has a
-  margin (a port that sticks out, a self loop). Seen in the code review of
-  2026-12-07; `label_dummy_remover.rs` has a position adjustment for
-  post-compaction that Java does not have.
-- **Open: `SPLINES` with post-compaction, spline segment shared by several
-  edges.** The vertical part of the spline is one compaction delta away from
-  where Java puts it (`horizontal_graph_compactor.rs`
-  `apply_segment_positions`).
-- **Open: `INCLUDE_CHILDREN`, compound node that is itself an edge end
-  point**, in two small graphs (a self loop of the compound node beside an
-  edge from its child; an edge from the compound node to its child beside an
-  edge from outside). Node positions differ from Java and elkjs. The cause is
-  not known.
-- **Open: `INCLUDE_CHILDREN`, edge between two children of a compound node
-  with `elk.noLayout`.** Java and elkjs fail with `UnsupportedGraphException`;
-  elk-rs ignores the edge and returns a layout.
-- **Open: self loop between two ports without a side on a compound node with
-  fixed port sides.** Java and elkjs fail with `IllegalArgumentException`;
-  elk-rs returns a layout with the edge left unrouted.
+- **By design where Java and elkjs differ: order of the ports with
+  `considerModelOrder.strategy`.** The comparator answers "less" for both
+  orders of two ports it cannot tell apart (two parallel edges between two
+  nodes, for example). Java's TimSort swaps such a pair and the sort of elkjs
+  keeps it. elk-rs follows Java.
+- **Open: label of a self loop at a `FIXED_POS` port that lies inside the
+  node border** (port without a position on a node without a size). The label
+  and the node margin differ by half the port size. The first differing step
+  is `SelfLoopRouter`.
+- **Serialization only: post-compaction that yields no finite x coordinates.**
+  For a few graphs with `compaction.postCompaction.strategy` both engines
+  compute `Infinity` or `NaN` x coordinates in `HorizontalGraphCompactor` (the
+  phase traces agree). Java writes `NaN`/`Infinity`, elkjs `null`, and elk-rs
+  `0`, because its JSON output replaces a number that is not finite.
+- **Serialization only: value within `1e-6` of an integer.** The JSON output
+  of elk-rs writes such a value as the integer (`write_json_f64`): where Java
+  writes `91.99999999999999`, elk-rs writes `92`. The coordinates inside the
+  layout are the same. About one layout in ten of the comparison sets has such
+  a value. The comparison scripts and the fixture tests compare with a
+  tolerance of `1e-6`.
+- **Open: coordinate of `BKNodePlacer` that differs by one or two ulp.** For a
+  few graphs outside the corpus, the default node placement gives one
+  coordinate that differs from Java in the last digit (for example
+  `-215.16666666666669` and `-215.16666666666666`); an exact comparison of the
+  phase traces differs first at `BKNodePlacer`. The final coordinates are
+  within the tolerance of `1e-6` (2 of 806 sampled layouts differ this way).
+  In one of about 22,000 generated graphs the difference is visible: where two
+  edges bend at the same point, Java reports a junction point for each edge
+  and elk-rs reports one. The reproduction graph is in `HISTORY.md`.
+- **Open: edge with two or more sources or targets with `elk.algorithm:
+  fixed`.** Java fails in `FixedLayoutProvider` (`Passed edge is not
+  'simple'.`), elk-rs lays the graph out. `layered` fails like Java, `box`
+  lays the graph out in both; the other algorithms were not compared.
+- **Only elkjs differs: group id outside -128 to 127 from the global
+  `layoutOptions`.** With `crossingMinimization.forceNodeModelOrder`, two
+  nodes with the same `crossingMinimizationId` outside that range are two
+  groups in Java and in elk-rs (Java compares `Integer` objects). elkjs agrees
+  for an id on each node. For an id from the global `layoutOptions` argument,
+  elkjs puts one `Integer` object on all nodes and sees one group; elk-rs
+  merges the option into every element and sees two groups.
+- **By design: `cycleBreaking.strategy` `SCC_CONNECTIVITY` or `SCC_NODE_TYPE`
+  on a connected graph with more than 128 nodes.** Java and elkjs do not
+  finish (a chain of 129 nodes was stopped after 30 seconds in Java; a chain
+  of 128 nodes is laid out at once). `Tarjan.stronglyConnected` compares the id and the low
+  link of a node as two `Integer` objects, which are not the same object
+  above 127. elk-rs compares the values and lays the graph out. With 128
+  nodes or fewer in every connected component, both agree.
 - **By design: external ports of the root graph** (`CUSTOM_FEATURES.md`). For
   a root graph whose port is connected to a child, Java fails with a
   `NullPointerException` (elkjs with a `TypeError`) and elk-rs lays the graph

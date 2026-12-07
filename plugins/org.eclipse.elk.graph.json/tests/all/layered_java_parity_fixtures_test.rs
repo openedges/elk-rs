@@ -27,6 +27,42 @@
 //!     a self loop on a side along the layout direction (Java fails).
 //! 14. A hierarchical port with a fixed side across the layout direction and `POLYLINE` or
 //!     `SPLINES` edge routing (Java fails), and the graphs next to it that Java lays out.
+//! 15. The centre label of an edge with post-compaction `LEFT`.
+//! 16. A spline segment that several edges share, with post-compaction.
+//! 17. The order in which the edges of a graph with `INCLUDE_CHILDREN` are imported: the
+//!     edges of a level come before the edges of the levels below it.
+//! 18. An edge between two children of a compound node that is excluded from layout, with
+//!     `INCLUDE_CHILDREN` (Java fails), and the graphs next to it that Java lays out.
+//! 19. A self loop between two ports without a side on a node with fixed port sides (Java
+//!     fails), and the graphs next to it that Java lays out.
+//! 20. The long edge dummy of a port on the side against the layout direction: it merges
+//!     with the long edge dummy of an edge with a label, and its head labels keep their edge.
+//! 21. Post-compaction of a graph with a vertical segment of negative height, which Java lays
+//!     out (the check of case 1 must not reject it).
+//! 22. The order of the ports of a node with `considerModelOrder.strategy`: Java sorts them
+//!     with `Collections.sort` and a comparator that answers "less" for both orders of two
+//!     ports it cannot tell apart.
+//! 23. The dummy node of a hierarchical port that is not in a layer when the sweep direction
+//!     of the crossing minimization is chosen (Java fails).
+//! 24. Crossing minimization with `considerModelOrder.strategy` after the first try, which
+//!     keeps the initial order: Java declares the flag of the second try with the id of the
+//!     flag of the first try, so the second try starts from a random order like the later ones.
+//! 25. The first layer of a randomized sweep with `crossingMinimization.forceNodeModelOrder`:
+//!     nodes with a model order keep their order.
+//! 26. Ports on the north and south side of a node with fixed port sides and
+//!     `considerModelOrder.strategy`: `NorthSouthPortPreprocessor` leaves the port list as it
+//!     is and builds its own order for the dummy nodes of the ports.
+//! 27. A node with fixed port sides and ports on the side against the edge flow, which get
+//!     in-layer edges: the barycenter calculation visits the ports of a node in their
+//!     current order, which the port distributor changes during the sweeps.
+//! 28. `nodePlacement.strategy: NETWORK_SIMPLEX` and a port position that is not an integer:
+//!     Java rounds with `Math.round`, which rounds `-4.5` to `-4`.
+//! 29. `crossingMinimization.forceNodeModelOrder` and two nodes with the same
+//!     `considerModelOrder.groupModelOrder.crossingMinimizationId`: Java compares the two
+//!     `Integer` objects, which are the same object only for an id from -128 to 127.
+//! 30. An edge with two sources or two targets (Java fails: the flat import with the
+//!     message of `ElkGraphUtil.getSourceNode`, the import with `INCLUDE_CHILDREN` with
+//!     `Hyperedges are not supported.`).
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -93,10 +129,33 @@ const LAYOUT_CASES: &[&str] = &[
     "hierarchical_port_across_direction_orthogonal",
     "hierarchical_port_across_direction_splines_free_ports",
     "hierarchical_port_along_direction_splines",
+    "post_compaction_left_center_label",
+    "post_compaction_splines_shared_segment",
+    "include_children_compound_self_loop_edge_order",
+    "include_children_compound_end_point_edge_order",
+    "include_children_no_layout_compound_without_edge",
+    "include_children_no_layout_compound_edge_without_layout",
+    "self_loop_ports_with_side_fixed_side",
+    "self_loop_ports_without_side_free",
+    "inverted_port_long_edge_dummy_merge",
+    "inverted_port_head_labels_east",
+    "post_compaction_negative_height_segment",
+    "model_order_parallel_edges",
+    "include_children_model_order_merge_edges",
+    "model_order_crossings_after_first_try",
+    "force_node_model_order_first_layer",
+    "model_order_south_ports_without_edges",
+    "model_order_north_south_ports_with_edges",
+    "fixed_side_port_against_flow_in_layer_edges",
+    "model_order_fixed_side_port_against_flow",
+    "network_simplex_fixed_pos_port_negative_half",
+    "force_node_model_order_group_id_outside_integer_cache",
+    "force_node_model_order_group_id_inside_integer_cache",
 ];
 
 /// The cases that ELK Java does not lay out, with a part of the error that the layout must
-/// report. The first two errors have the message of the Java exception.
+/// report. The first two errors and `UNDEFINED_PORT_SIDE_ERROR` have the message of the Java
+/// exception.
 const ERROR_CASES: &[(&str, &str)] = &[
     (
         "post_compaction_port_self_loop",
@@ -131,7 +190,36 @@ const ERROR_CASES: &[(&str, &str)] = &[
         "hierarchical_port_across_direction_splines_down",
         SPLINE_PORT_ERROR,
     ),
+    (
+        "include_children_no_layout_compound_edge",
+        "org.eclipse.elk.core.UnsupportedGraphException: The source of edge e could not be found",
+    ),
+    (
+        "self_loop_ports_without_side_fixed_side",
+        UNDEFINED_PORT_SIDE_ERROR,
+    ),
+    (
+        "self_loop_ports_without_side_fixed_side_right",
+        UNDEFINED_PORT_SIDE_ERROR,
+    ),
+    (
+        "hierarchical_port_dummy_without_layer",
+        "org.eclipse.elk.core.UnsupportedGraphException: A node that is not in a layer of its \
+         graph is reached when the sweep direction of the crossing minimization is chosen.",
+    ),
+    ("hyperedge_two_sources", NOT_SIMPLE_EDGE_ERROR),
+    ("hyperedge_two_targets", NOT_SIMPLE_EDGE_ERROR),
+    (
+        "include_children_hyperedge_two_sources",
+        "org.eclipse.elk.core.UnsupportedGraphException: Hyperedges are not supported.",
+    ),
 ];
+
+/// The message of the Java `IllegalArgumentException` in `ElkGraphUtil.getSourceNode`.
+const NOT_SIMPLE_EDGE_ERROR: &str = "Passed edge is not 'simple'.";
+
+/// The message of the Java `IllegalArgumentException` in `SelfLoopType.fromPortSides`.
+const UNDEFINED_PORT_SIDE_ERROR: &str = "Port sides must not contain UNDEFINED";
 
 /// The error where ELK Java fails in `AdjacencyList.addAdjacencyOf` of the greedy switch
 /// crossing counter.
@@ -363,6 +451,28 @@ java_layout_cases!(
     hierarchical_port_across_direction_orthogonal,
     hierarchical_port_across_direction_splines_free_ports,
     hierarchical_port_along_direction_splines,
+    post_compaction_left_center_label,
+    post_compaction_splines_shared_segment,
+    include_children_compound_self_loop_edge_order,
+    include_children_compound_end_point_edge_order,
+    include_children_no_layout_compound_without_edge,
+    include_children_no_layout_compound_edge_without_layout,
+    self_loop_ports_with_side_fixed_side,
+    self_loop_ports_without_side_free,
+    inverted_port_long_edge_dummy_merge,
+    inverted_port_head_labels_east,
+    post_compaction_negative_height_segment,
+    model_order_parallel_edges,
+    include_children_model_order_merge_edges,
+    model_order_crossings_after_first_try,
+    force_node_model_order_first_layer,
+    model_order_south_ports_without_edges,
+    model_order_north_south_ports_with_edges,
+    fixed_side_port_against_flow_in_layer_edges,
+    model_order_fixed_side_port_against_flow,
+    network_simplex_fixed_pos_port_negative_half,
+    force_node_model_order_group_id_outside_integer_cache,
+    force_node_model_order_group_id_inside_integer_cache,
 );
 
 #[test]
@@ -384,8 +494,32 @@ fn graphs_that_java_does_not_lay_out_are_rejected() {
         let java = results["results"][name]
             .as_str()
             .unwrap_or_else(|| panic!("{name}: missing in references.json"));
-        assert!(java.starts_with("java.lang."), "{name}: {java}");
+        assert!(
+            java.starts_with("java.lang.") || java.starts_with("org.eclipse.elk.core."),
+            "{name}: {java}"
+        );
     }
+}
+
+#[test]
+fn edge_in_a_compound_node_without_layout_fails_like_java() {
+    // The compound node is excluded from layout, the edge between its children is not. Java
+    // transforms the edge and does not find its end points.
+    let name = "include_children_no_layout_compound_edge";
+    let results = java_results();
+    let java = results["results"][name].as_str().unwrap();
+    assert!(
+        java.starts_with(
+            "org.eclipse.elk.core.UnsupportedGraphException: The source or the target of edge"
+        ),
+        "{java}"
+    );
+    let error = try_layout_via_api(&read_fixture(&format!("{name}.input.json")))
+        .expect_err("expected an error");
+    assert!(
+        error.starts_with("org.eclipse.elk.core.UnsupportedGraphException: "),
+        "{error}"
+    );
 }
 
 #[test]
@@ -430,13 +564,35 @@ fn hierarchical_port_across_direction_fails_where_java_fails() {
 #[test]
 fn errors_of_internal_java_failures_keep_the_java_message() {
     let results = java_results();
-    for name in [
-        "post_compaction_port_self_loop",
-        "network_simplex_flexible_node_port_self_loop",
+    for (name, java_exception) in [
+        (
+            "post_compaction_port_self_loop",
+            "java.lang.IllegalStateException: ",
+        ),
+        (
+            "network_simplex_flexible_node_port_self_loop",
+            "java.lang.IllegalStateException: ",
+        ),
+        (
+            "self_loop_ports_without_side_fixed_side",
+            "java.lang.IllegalArgumentException: ",
+        ),
+        (
+            "self_loop_ports_without_side_fixed_side_right",
+            "java.lang.IllegalArgumentException: ",
+        ),
+        (
+            "hyperedge_two_sources",
+            "java.lang.IllegalArgumentException: ",
+        ),
+        (
+            "hyperedge_two_targets",
+            "java.lang.IllegalArgumentException: ",
+        ),
     ] {
         let java = results["results"][name].as_str().unwrap();
         let message = java
-            .strip_prefix("java.lang.IllegalStateException: ")
+            .strip_prefix(java_exception)
             .unwrap_or_else(|| panic!("{name}: {java}"));
         let error = try_layout_via_api(&read_fixture(&format!("{name}.input.json")))
             .expect_err("expected an error");

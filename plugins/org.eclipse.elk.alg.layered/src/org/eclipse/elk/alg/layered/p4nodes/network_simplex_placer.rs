@@ -235,14 +235,14 @@ impl NetworkSimplexPlacer {
                         if anchor_must_be_integer {
                             let y = port_guard.anchor_ref().y;
                             if y != y.floor() {
-                                let offset = y - y.round();
+                                let offset = y - java_math_round(y);
                                 port_guard.anchor().y -= offset;
                             }
                         }
 
                         let y = port_guard.shape().position_ref().y + port_guard.anchor_ref().y;
                         if y != y.floor() {
-                            let offset = y - y.round();
+                            let offset = y - java_math_round(y);
                             port_guard.shape().position().y -= offset;
                         }
                     }
@@ -545,8 +545,9 @@ impl NetworkSimplexPlacer {
             "Port positions must be integral"
         );
 
-        let tgt_delta = (src_offset - tgt_offset).max(0.0).round() as i32;
-        let src_delta = (tgt_offset - src_offset).max(0.0).round() as i32;
+        // Java: `(int) Math.max(0, srcOffset - tgtOffset)`, a cast that drops the fraction.
+        let tgt_delta = (src_offset - tgt_offset).max(0.0) as i32;
+        let src_delta = (tgt_offset - src_offset).max(0.0) as i32;
 
         let weight = self.get_edge_weight(edge);
         let origin: Arc<dyn std::any::Any + Send + Sync> = Arc::new(edge.clone());
@@ -1507,6 +1508,17 @@ fn get_node_flexibility(graph: &LGraph, node: &LNodeRef) -> NodeFlexibility {
     LayeredOptions::NODE_PLACEMENT_NETWORK_SIMPLEX_NODE_FLEXIBILITY_DEFAULT
         .get_default()
         .unwrap_or(NodeFlexibility::None)
+}
+
+/// Java `Math.round(double)`: the closest integer, and the higher one for a value that is
+/// halfway between two integers (`-4.5` gives `-4`, where `f64::round` gives `-5`).
+fn java_math_round(value: f64) -> f64 {
+    let floor = value.floor();
+    if value - floor >= 0.5 {
+        floor + 1.0
+    } else {
+        floor
+    }
 }
 
 fn is_flexible_node(graph: &LGraph, node: &LNodeRef) -> bool {

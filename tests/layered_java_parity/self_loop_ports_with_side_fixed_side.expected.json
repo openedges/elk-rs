@@ -1,0 +1,100 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.hierarchyHandling": "INCLUDE_CHILDREN",
+    "elk.direction": "DOWN"
+  },
+  "children": [
+    {
+      "id": "n1",
+      "layoutOptions": {
+        "elk.portConstraints": "FIXED_SIDE"
+      },
+      "ports": [
+        {
+          "id": "p2",
+          "width": 5.0,
+          "height": 5.0,
+          "layoutOptions": {
+            "elk.port.side": "WEST"
+          },
+          "x": -5.0,
+          "y": 24.5
+        },
+        {
+          "id": "p3",
+          "width": 5.0,
+          "height": 5.0,
+          "layoutOptions": {
+            "elk.port.side": "EAST"
+          },
+          "x": 54.0,
+          "y": 24.5
+        }
+      ],
+      "children": [
+        {
+          "id": "n2",
+          "width": 30.0,
+          "height": 30.0,
+          "x": 12.0,
+          "y": 12.0
+        }
+      ],
+      "edges": [
+        {
+          "id": "e",
+          "sources": [
+            "p2"
+          ],
+          "targets": [
+            "p3"
+          ],
+          "sections": [
+            {
+              "id": "e_s0",
+              "startPoint": {
+                "x": 22.0,
+                "y": 39.0
+              },
+              "endPoint": {
+                "x": 86.0,
+                "y": 39.0
+              },
+              "bendPoints": [
+                {
+                  "x": 12.0,
+                  "y": 39.0
+                },
+                {
+                  "x": 12.0,
+                  "y": 76.0
+                },
+                {
+                  "x": 96.0,
+                  "y": 76.0
+                },
+                {
+                  "x": 96.0,
+                  "y": 39.0
+                }
+              ],
+              "incomingShape": "p2",
+              "outgoingShape": "p3"
+            }
+          ],
+          "container": "root"
+        }
+      ],
+      "x": 27.0,
+      "y": 12.0,
+      "width": 54.0,
+      "height": 54.0
+    }
+  ],
+  "x": 0.0,
+  "y": 0.0,
+  "width": 108.0,
+  "height": 88.0
+}

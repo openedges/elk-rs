@@ -5,6 +5,173 @@
 
 ## 0.12.5 이후 계층 레이아웃 패리티 수정 (2026-12-06 ~ 2026-12-07, 미릴리스)
 
+### 리뷰에서 찾은 기존 차이 5건 수정, 이어진 리뷰 지적 반영
+
+- **배경**: 바로 아래 단계의 코드리뷰가 찾아 "미수정"으로 기록한 기존 차이 5건을 사용자 요청에 따라 수정했다(아래 1~5번). 수정을 확인하려고 post-compaction 그래프 400개를 Java와 대조하다가 찾은 같은 종류의 포팅 누락 1건(6번)도 함께 수정했다. 이 변경의 1차 코드리뷰가 지적한 것 가운데 이 브랜치가 만든 회귀 2건(7번, 8번이 드러낸 차이)과 같은 영역의 기존 차이를 이어서 수정했다(7~10번). 2차 코드리뷰가 지적한 `considerModelOrder.strategy`의 기존 차이와 나머지 3건도 수정했고(11~14번), 그 대조에서 남은 차이를 줄여 찾은 같은 옵션의 차이 1건도 수정했다(15번). 3차 코드리뷰는 이번 변경의 회귀를 찾지 못했고 기존 차이 4건을 지적했다. 그중 하나가 아래 단계들이 "남은 차이"로 적어 온 "간선 진행 방향 반대쪽 변의 포트" 유형이어서 원인을 찾아 수정했고(16번), 나머지 3건도 수정했다(17~19번). 1~6번과 8~19번은 `0.12.5`에도 있고(1~5번은 `0.12.2`·`0.12.3`에도 있다), 7번은 이 브랜치의 `ea7bf845`에서 생겼다. corpus에는 닿는 모델이 없다. 브랜치(`fix/hierarchy-port-flat-edge-base-value-parity`)와 패키지 버전(`0.12.5`)은 그대로다.
+- **원인 및 수정** (`L/` = `plugins/org.eclipse.elk.alg.layered/src/org/eclipse/elk/alg/layered/`):
+  1. **post-compaction + 간선 가운데 라벨** — `L/intermediate/label_dummy_remover.rs`:
+     - Java `LabelDummyRemover`는 label dummy의 위치를 그대로 라벨 위치의 기준으로 쓴다.
+     - Rust는 post-compaction이 켜져 있으면 `adjust_horizontal_dummy_position_for_post_compaction`으로 dummy의 x를 이웃 노드 기준으로 다시 계산했다(커밋 `45d8670f`에서 넣은 Rust 전용 보정). source 노드에 margin이 있으면(밖으로 나온 포트, self-loop) 라벨이 Java보다 source 쪽에 놓였다(재현 그래프에서 x가 Java 85, Rust 80).
+     - 이 함수와 보조 함수 `adjacent_source_and_target_nodes`를 지웠다. `place_labels_and_restore_edge`는 Java처럼 dummy 위치만 읽는다.
+  2. **`SPLINES` + post-compaction에서 여러 간선이 함께 쓰는 spline 세그먼트** — `L/intermediate/horizontal_graph_compactor.rs` `apply_segment_positions`:
+     - Java `LGraphToCGraphTransformer.applyLayout`은 수직 세그먼트의 `affectedBends`, `affectedBoundingBoxes`, `junctionPoints` 목록의 항목마다 `deltaX`를 더한다. `collectVerticalSegmentsSplines`는 간선마다 `VerticalSegment`를 만들고 `joinWith`가 목록을 이어 붙이므로, 한 포트에서 나가는 간선들이 함께 쓰는 spline 세그먼트는 합쳐진 세그먼트 안에 간선 수만큼 들어 있다. Java는 그 횟수만큼 옮긴다.
+     - Rust는 같은 bend와 같은 spline 세그먼트를 한 번만 옮기도록 걸렀다(커밋 `b5147345`). 제어점이 compaction 이동량만큼 달랐다(재현 그래프에서 x가 Java 89, Rust 79).
+     - 두 검사를 지웠다. 목록을 만드는 쪽(`new_vertical_segment`, `join_segments`)은 Java와 같으므로 항목마다 옮기는 것이 Java와 같은 동작이다.
+  3. **`INCLUDE_CHILDREN`에서 간선을 변환하는 순서** — `L/graph/transform/elk_graph_importer.rs`:
+     - Java `importHierarchicalGraph`는 한 번의 레이아웃에 들어가는 모든 계층의 노드를 먼저 변환하고, 그 다음에 간선을 변환한다. 간선은 큐(`elkGraphQueue`)로 위 계층부터 너비 우선으로 돈다: 최상위 그래프가 가진 간선, 그 자식들이 가진 간선, 그 아래 순서다.
+     - Rust `import_hierarchical_graph`는 자식 그래프로 재귀할 때 그 자식이 가진 간선까지 변환했다. 그래서 아래 계층의 간선이 위 계층의 간선보다 먼저 변환됐다.
+     - 포트 없이 노드에 닿는 간선은 변환될 때 그 노드에 새 포트를 만든다. 변환 순서가 곧 포트 목록의 순서이고, 이후 단계의 결과가 달라진다. 복합 노드 자체가 간선의 끝점일 때, 그리고 여러 계층의 간선이 한 노드에서 만날 때 보인다. 아래 단계의 리뷰가 "원인 미확인"으로 남긴 두 그래프의 원인이 이것이다.
+     - `import_hierarchical_nodes`(노드, 너비 우선 큐)와 `import_hierarchical_edges`(간선, 너비 우선 큐)로 나눴다. 간선 한 개를 변환하는 부분은 flat import와 함께 쓰는 `import_contained_edges`다. 자식이 같은 레이아웃에 들어가는지는 두 순회가 `is_part_of_hierarchical_layout_run`(ELK Layered를 쓰고 `hierarchyHandling`이 켜져 있음)으로 같이 판단한다.
+     - 간선의 model order도 Java와 같아졌다. Java는 최상위 그래프의 조건으로 모든 간선의 model order 부여 여부를 정하고 모든 계층을 한 번호로 센다. Rust는 계층마다 그 계층의 조건으로 0부터 셌다.
+  4. **`INCLUDE_CHILDREN`에서 `elk.noLayout`인 복합 노드 안의 간선** — 같은 파일:
+     - Java의 간선 순회는 자식의 `NO_LAYOUT`을 보지 않고, ELK Layered를 쓰며 `hierarchyHandling`이 `INCLUDE_CHILDREN`인 자식을 모두 큐에 넣는다. 제외된 복합 노드의 자식들은 노드 순회에서 변환되지 않았으므로, 그 자식들 사이의 간선(간선도 끝점 노드도 제외되지 않음)은 `transformEdge`가 끝점을 찾지 못해 `UnsupportedGraphException`으로 끝난다.
+     - Rust는 제외된 노드를 건너뛰면서 그 노드가 가진 간선도 보지 않아 레이아웃을 냈다. 3번의 너비 우선 순회가 이 자식도 방문하므로 `transform_edge`의 기존 예외(`The source of edge ... could not be found in the current layout scope.`)로 끝난다.
+  5. **변을 정하지 않은 포트의 self-loop** — `L/intermediate/loops/self_hyper_loop.rs`:
+     - Java `SelfHyperLoop.computePortsPerSide`는 변이 `UNDEFINED`인 포트도 그대로 넣는다(`assert`는 실행 시 꺼져 있다). 이어서 `SelfLoopType.fromPortSides`가 `IllegalArgumentException("Port sides must not contain UNDEFINED")`로 끝난다.
+     - Rust `compute_ports_per_side`는 그런 포트를 건너뛰었고, `from_port_sides`는 `None`을 돌려줬다. 간선은 라우팅되지 않은 채(`sections` 없음) 레이아웃이 나왔다.
+     - 이제 건너뛰지 않고 같은 문구로 끝낸다. 공개 오류는 `org.eclipse.elk.core.UnsupportedConfigurationException: Port sides must not contain UNDEFINED`이다(Java 문구가 있는 내부 오류는 문구를 유지한다는 기존 규칙).
+     - 닿는 경우: 포트 변이 고정(`FIXED_SIDE` 이상)인데 노드에 크기가 없어(자식만 있는 복합 노드 등) 포트 위치에서 변을 계산할 수 없고, 그 포트들 사이에 self-loop가 있을 때다. 포트에 변이 있거나 포트 제약이 없으면 Java처럼 배치한다.
+  6. **간선 진행 방향 반대쪽 변에 있는 포트의 long edge dummy** — `L/intermediate/inverted_port_processor.rs`:
+     - Java `InvertedPortProcessor`는 만든 dummy에 `setLongEdgeSourceAndTarget`으로 `LONG_EDGE_SOURCE`와 `LONG_EDGE_TARGET`을 설정한다. 옮기는 head 라벨에는 원래 간선을 `END_LABEL_EDGE`로 기록한다(EAST 쪽은 값이 없을 때만, WEST 쪽은 항상).
+     - Rust에는 둘 다 없었다. `HyperedgeDummyMerger`는 라벨 dummy가 있는 long edge와 합칠지 정할 때 두 속성을 비교하므로, Java가 합치는 dummy 둘을 Rust는 합치지 않았다(재현 그래프에서 노드 y가 Java 79, Rust 84.5).
+     - `set_long_edge_source_and_target`을 추가했고 `move_head_labels`가 `END_LABEL_EDGE`를 기록한다.
+  7. **post-compaction의 활성 구간 집합 (이 브랜치 `ea7bf845`의 회귀)** — `L/intermediate/horizontal_graph_compactor.rs` `EdgeAwareScanlineHandler`:
+     - Java는 활성 구간을 hitbox 중심 x로 정렬한 `TreeSet`에 둔다. `lower`·`higher`·`remove`는 모두 그 비교 함수로 원소를 찾는다: 집합에 없는 노드로 물어도 이웃을 돌려주고, `remove`는 같은 중심의 구간을 지운다.
+     - Rust는 세 연산에서 노드를 포인터로 찾았다. 높이가 음수인 수직 세그먼트는 끝 이벤트가 시작 이벤트보다 먼저 온다. Java는 그 뒤 같은 중심의 다음 세그먼트가 끝날 때 남아 있던 구간을 지우고, Rust는 지우지 않았다.
+     - `ea7bf845`에서 "같은 중심의 구간이 있으면 Java처럼 실패"를 넣으면서, 남아 있던 구간 때문에 Java가 배치하는 그래프를 `Invalid hitboxes for scanline constraint calculation.`으로 거부하게 됐다(`0.12.5`는 배치했다).
+     - `lower`·`higher`·`delete`를 중심 x 비교로 바꿨다(`has_center_of`). 재현: `elk.separateConnectedComponents: false`, `elk.direction: UP`, `postCompaction.strategy: LEFT`; `n2`(54×51), `n3`(20×41, 포트 `p0`); 간선 `n2 -> n2`, `n3 -> p0`.
+  8. **`considerModelOrder.strategy`의 포트 정렬** — `L/intermediate/sort_by_input_model_processor.rs`, `plugins/org.eclipse.elk.core/src/org/eclipse/elk/core/util/java_tim_sort.rs`(신규):
+     - Java `SortByInputModelProcessor`는 노드의 포트를 `Collections.sort(node.getPorts(), new ModelOrderPortComparator(...))`로 정렬한다. JVM에서 이것은 `TimSort`다(32개 미만은 `countRunAndMakeAscending` + `binarySort`).
+     - `ModelOrderPortComparator`는 구별하지 못하는 두 포트에 대해 어느 순서로 물어도 "작다"고 답하고, 한 번 한 답을 기억한다. 그래서 결과가 정렬이 어떤 쌍을 어떤 인자 순서로 비교하는지에 달려 있다. `TimSort`는 뒤 원소를 앞 원소와 비교해 그런 두 포트를 맞바꾸고, Rust의 삽입 정렬(`insertion_sort_port`)은 앞 원소를 뒤 원소와 비교해 그대로 뒀다.
+     - OpenJDK 21의 `java.util.TimSort`를 그대로 옮긴 `java_tim_sort`를 추가하고 포트 정렬에 쓴다. 병합·gallop 경로(32개 이상)와, Java가 `IllegalArgumentException("Comparison method violates its general contract!")`을 던지는 지점도 옮겼다. 노드 정렬은 Java도 자체 삽입 정렬(`insertionSort`)이라 그대로다.
+     - 이 차이는 이전부터 있었다(같은 노드 사이의 평행 간선 2개 + `PREFER_NODES`). 3번 수정으로 계층 그래프의 간선 model order가 Java와 같아지면서, 이전에 Java와 같던 그래프(`INCLUDE_CHILDREN` + `mergeEdges` + `considerModelOrder.strategy`)가 이 정렬 차이 때문에 달라지는 것을 리뷰가 찾았다.
+     - elkjs는 GWT의 정렬(짧은 목록은 앞 원소를 뒤 원소와 비교하는 삽입 정렬)을 쓰므로 이 그래프들에서 Java와 다르다. elk-rs는 Java를 따른다.
+  9. **계층에 없는 노드에서의 sweep 방향 결정** — `L/p3order/layer_sweep_type_decider.rs`:
+     - Java `LayerSweepTypeDecider.nodeInfoFor`는 `n.getLayer().id`를 확인 없이 읽는다. 방향을 가로지르는 변의 계층 포트의 dummy처럼 계층에 없는 노드에 닿으면 `NullPointerException`으로 끝난다.
+     - Rust는 계층이 없으면 0번 계층으로 계산해 레이아웃을 냈다. 이제 `UnsupportedGraphException`으로 끝낸다(`NODE_WITHOUT_LAYER_MESSAGE`).
+  10. **계층 import의 노드 model order와 그래프 없는 노드 안의 간선** — `L/graph/transform/elk_graph_importer.rs`:
+     - Java는 노드도 큐로 너비 우선 변환하면서 모든 계층을 하나의 model order 번호로 세고(레이아웃에서 제외된 노드도 번호를 차지한다), `MAX_MODEL_ORDER_NODES`와 `CB_NUM_MODEL_ORDER_GROUPS`를 최상위 그래프에만 설정한다. Rust는 계층마다 0부터 세고 두 속성을 중첩 그래프마다 설정했다. `import_hierarchical_nodes`를 Java와 같은 큐 순회로 바꿨다(`import_hierarchical_children`). 이 차이로 레이아웃이 달라지는 그래프는 찾지 못했다(중첩 그래프에서 이 값들을 읽는 전략은 Java가 `ensureNoModelOrderStrategies`로 막는다).
+     - Java는 간선이 놓일 노드에 중첩 그래프가 없어도 그 값(`null`)을 `transformEdge`에 넘기고, 끝점을 찾지 못하면 `UnsupportedGraphException`, 찾으면 `NullPointerException`으로 끝난다. Rust는 다른 그래프에 간선을 넣었다. 이제 끝점 검사 뒤 `UnsupportedGraphException`으로 끝낸다. JSON 입력으로는 닿지 않는다(재귀 레이아웃 엔진이 그런 self-loop를 먼저 제외한다).
+  11. **`considerModelOrder.strategy`의 crossing minimization, 첫 시도 다음의 시도** — `L/p3order/graph_info_holder.rs`, `L/options/internal_properties.rs`:
+     - Java `LayerSweepCrossingMinimizer`는 `considerModelOrder.strategy`가 켜져 있으면 첫 시도를 입력 순서 그대로 forward sweep으로 시작하고(`FIRST_TRY_WITH_INITIAL_ORDER`), 두 번째 시도를 입력 순서 그대로 backward sweep으로 시작하게 되어 있다(`SECOND_TRY_WITH_INITIAL_ORDER`).
+     - 그런데 Java `InternalProperties`는 두 속성을 같은 id(`"firstTryWithInitialOrder"`)로 선언한다. Java 속성은 id로 같음을 판정하므로(`Property.equals`·`hashCode`) 두 이름이 그래프의 한 값을 읽고 쓴다. 첫 sweep 뒤의 `if (SECOND) SECOND = false;`가 그 값을 끄고, 이어지는 `if (FIRST) { ... SECOND = true; }`는 실행되지 않는다. 그래서 Java의 두 번째 시도는 세 번째 이후와 같이 첫 계층을 무작위로 섞고 무작위 방향으로 시작한다.
+     - Rust는 두 값을 `GraphInfoHolder`의 서로 다른 필드로 두어, Java 코드가 의도한 대로(실제 Java 동작과 다르게) 두 번째 시도를 입력 순서 그대로 시작했다. 입력 순서에 교차가 있는 그래프에서 이후 시도의 난수 순서와 결과가 Java와 달라졌다.
+     - 두 필드를 한 값(`try_with_initial_order`)으로 합치고 네 접근 함수가 그 값을 읽고 쓰게 했다. `SECOND_TRY_WITH_INITIAL_ORDER_PROPERTY`의 id도 Java와 같게 했다(Rust에서 이 속성 자체는 읽지 않는다).
+     - 재현: `elk.layered.considerModelOrder.strategy: NODES_AND_EDGES`; 자식 `hub`(60×60), `n0`·`n4`·`n7`·`n8`·`n9`(30×20); 간선 `n7 -> hub`, `hub -> n0`, `n7 -> n4`, `hub -> n4`, `hub -> n9`, `n8 -> hub`. Java는 `n7` y=12 · `n8` y=62, 수정 전 Rust는 `n7` y=92 · `n8` y=42였다. 이 옵션을 쓰는 무작위 그래프 120개 중 44개가 수정 전에 Java와 달랐다.
+  12. **`crossingMinimization.forceNodeModelOrder`의 첫 계층** — `L/p3order/model_order_barycenter_heuristic.rs`:
+     - Java `ModelOrderBarycenterHeuristic`는 `setFirstLayerOrder`를 `BarycenterHeuristic`에서 물려받고, 그 메서드는 이 클래스가 재정의한 `minimizeCrossings(List, ...)`를 부른다. 첫 계층에 무작위 barycenter를 준 뒤 이 클래스의 비교 함수와 삽입 정렬로 정렬하므로 model order가 있는 노드끼리는 순서가 바뀌지 않고, constraint resolver도 돌지 않는다.
+     - Rust는 `BarycenterHeuristic`의 구현을 그대로 불러 barycenter만으로 정렬했다. 무작위로 시작하는 시도에서 첫 계층의 실제 노드 순서가 섞였다.
+     - `set_first_layer_order`가 이 클래스의 정렬(`sort_layer`)을 쓰게 했다. `forceNodeModelOrder`가 꺼진 경우의 정렬도 Java `Collections.sort`와 같은 `java_tim_sort`로 바꿨다(Java와 Rust 모두 이 클래스는 `forceNodeModelOrder`일 때만 만들어지므로 지금은 닿지 않는 경로다).
+     - 위 120개 중 `forceNodeModelOrder`를 켠 60개에서, 11번만 반영하면 6개가 남고 이 수정까지 반영하면 모두 Java와 같다.
+  13. **`SortByInputModelProcessor`의 첫 계층** — `L/intermediate/sort_by_input_model_processor.rs`: Java는 정렬마다 비교 객체를 새로 만들고, 비교 객체는 만들어질 때 이전 계층을 복사한다. 첫 계층에서는 이전 계층이 그 계층 자신이라, 포트 비교와 두 번째 노드 비교는 첫 노드 정렬이 끝난 순서를 본다. Rust는 세 비교 모두 정렬 전 순서를 썼다. 첫 정렬 뒤에 순서를 다시 복사하게 했다. 이 차이로 결과가 달라지는 그래프는 만들지 못했다.
+  14. **작은 포팅 차이 2건** (재현 그래프 없음):
+     - `L/intermediate/horizontal_graph_compactor.rs`: Java는 post-compaction 뒤 수직 세그먼트·spline self-loop·self-loop 라벨에 이동량을 조건 없이 더한다. Rust는 이동량이 0에 가까우면(`compare_fuzzy::eq`) 건너뛰었다. 세 곳의 검사를 없앴다.
+     - `L/intermediate/self_loop_port_restorer.rs`: 숨겨진 self-loop 포트가 있는데 원래 포트 제약이 순서 고정 이상인 경우 Java는 `default: assert false;`로 아무것도 하지 않는다(Java는 assertion 없이 실행된다). Rust는 그 뒤에 self-loop 종류 계산과 포트 복원을 했다. 5번 수정으로 그 계산이 실패할 수 있게 되어 Java와 같이 아무것도 하지 않게 했다. 디버그 빌드에서만 panic하던 `debug_assert!`도 3차 리뷰 지적에 따라 없애, 빌드 종류에 따라 동작이 달라지지 않는다.
+  15. **`considerModelOrder.strategy`와 변 고정 노드의 NORTH·SOUTH 포트** — `L/intermediate/north_south_port_preprocessor.rs`:
+     - Java `NorthSouthPortPreprocessor`는 `considerModelOrder.strategy`가 `NONE`일 때만 포트 목록을 다시 정렬하고(`sortPortList`), `NONE`이 아니면 목록을 그대로 둔 채 dummy 노드를 만들 포트 순서만 따로 만든다(`modelOrderNorthSouthInputReversing`).
+     - Rust는 이 옵션을 노드의 그래프를 `try_lock`으로 잠가 읽었다. 프로세서가 도는 동안 그 그래프는 이미 잠겨 있어 읽기가 항상 실패했고, 값은 늘 `NONE`으로 처리됐다. 그래서 Java가 건너뛰는 정렬을 했고 model order용 순서는 한 번도 쓰이지 않았다. `process`가 받은 그래프에서 한 번 읽게 했다.
+     - 그 순서도 Java와 달랐다. Java 코드는 `Lists.reverse(incoming).addAll(outgoing); return incoming;`이다. `Lists.reverse`는 뒤집힌 뷰이고, 뷰의 끝에 더한 원소는 원래 목록의 맨 앞에 들어간다. 결과는 "들어오는 간선이 없는 포트를 역순으로, 그 뒤에 들어오는 간선이 있는 포트를 원래 순서로"다. Rust는 "들어오는 포트를 역순으로, 그 뒤에 나머지"로 만들었다(위 문제 때문에 실행된 적이 없는 코드였다). Java의 실제 결과에 맞췄다.
+     - 재현: `elk.layered.considerModelOrder.strategy: PREFER_EDGES`; 자식 `n0`(49×47, `portConstraints: FIXED_SIDE`, SOUTH 포트 `n0p0`·`n0p1` 5×5); 간선 없음. 두 포트의 x가 Java는 13·31, 수정 전 Rust는 31·13이다. 아래 단계들이 "원인 미확인"으로 남긴 "변 고정 노드의 간선 없는 포트 위치가 서로 바뀌는 경우"의 원인이 이것이다. NORTH·SOUTH 포트와 이 옵션을 함께 쓰는 무작위 그래프 160개 중 87개가 수정 전에 Java와 달랐고 수정 뒤에는 모두 같다.
+  16. **간선 진행 방향 반대쪽 변에 포트가 있는 변 고정 노드: barycenter 계산의 포트 순서** — `L/p3order/barycenter_heuristic.rs` `calculate_barycenter_snap`:
+     - Java `BarycenterHeuristic.calculateBarycenter`는 노드의 포트를 `node.getPorts()` 순서로 돈다. 이 목록은 스윕 도중 `AbstractBarycenterPortDistributor.sortPorts`가 다시 정렬한다(포트 순서가 고정이 아닌 노드). 포트에 같은 계층 안 간선이 있으면 반대쪽 노드의 barycenter를 먼저 계산하고, 노드마다 계산 끝에 난수 perturbation을 하나씩 더한다. 그래서 포트를 도는 순서가 "어느 노드가 어느 난수를 받는가"를 정한다.
+     - Rust는 crossing minimization을 시작할 때 만든 스냅샷의 포트 순서로 돌았다. 같은 계층 안 간선이 있는 포트가 둘 이상이고 그 순서가 스윕 중에 바뀐 노드에서 방문 순서가 Java와 달라졌고, 같은 barycenter 값에 다른 난수가 붙어 계층 안 노드 순서가 갈렸다. 포트를 현재 순서로 읽게 했다: 스윕이 순서를 스냅샷의 live port id에 쓰는 모드에서는 거기서, 아니면 노드의 포트 목록에서 읽는다(순서가 바뀔 수 없는 노드는 그대로 스냅샷 순서).
+     - 같은 계층 안 간선은 `InvertedPortProcessor`가 만든다(변 고정 노드에서 들어오는 간선이 출력 쪽 변의 포트에 닿거나, 나가는 간선이 입력 쪽 변의 포트에서 나갈 때). 아래 단계들이 "포트가 간선 진행 방향과 반대쪽 변에 있는 `FIXED_SIDE` 노드"로 적어 온 차이의 원인이 이것이다(`0.12.2`에도 있다). Java와 elkjs는 같고 Rust만 달랐다.
+     - 재현: 자식 `hub`(80×400, `portConstraints: FIXED_SIDE`, EAST 포트 `p26`, WEST 포트 `p29`·`p30`·`p32`, 모두 5×5), `n0`·`n2`(30×20); 간선 `hub -> n2`, `n0 -> hub`, `n2 -> p32`, `n0 -> p26`, `p29 -> n2`. Java는 `n2.y` 12, `n0.y` 266.33, 수정 전 Rust는 `n2.y` 422, `n0.y` 85.67이다. 3차 리뷰의 재현 그래프(`considerModelOrder.strategy`가 있는 세 노드 그래프)도 같은 원인이다.
+  17. **`NETWORK_SIMPLEX` node placement의 포트 위치 반올림** — `L/p4nodes/network_simplex_placer.rs`:
+     - Java는 정수가 아닌 포트 anchor·위치를 `y - Math.round(y)`만큼 옮긴다. `Math.round`는 정확히 절반인 값을 위로 올린다(`-4.5` → `-4`). Rust의 `f64::round`는 0에서 먼 쪽으로 보낸다(`-4.5` → `-5`). Java와 같은 반올림(`java_math_round`)으로 바꿨다.
+     - 같은 파일에서 Java는 간선의 두 끝 offset 차이를 `(int) Math.max(0, …)`로 잘라 쓰는데 Rust는 반올림했다. 포트 위치가 위 단계에서 정수가 되므로 재현 그래프는 없고, Java와 같은 자르기로 맞췄다.
+     - 재현: `elk.layered.nodePlacement.strategy: NETWORK_SIMPLEX`; 자식 `n1`(40×40, `portConstraints: FIXED_POS`, WEST 포트 `p` 5×5, 위치 (-5, -5)). 포트 y가 Java는 -4.5, 수정 전 Rust는 -5.5다.
+  18. **`forceNodeModelOrder`의 그룹 id 비교** — `L/p3order/model_order_barycenter_heuristic.rs`:
+     - Java `ModelOrderBarycenterHeuristic`는 두 노드의 `considerModelOrder.groupModelOrder.crossingMinimizationId`를 `Integer` 객체끼리 `!=`로 비교한다. 같은 값의 `Integer`가 같은 객체인 것은 JVM이 캐시하는 -128~127뿐이라, 그 밖의 id는 값이 같아도 "다른 그룹"으로 처리돼 model order 대신 barycenter로 순서가 정해진다. Rust는 값으로 비교했다. Java와 같은 결과가 되도록, 두 id가 같고 -128~127 안에 있을 때만 같은 그룹으로 본다.
+     - 재현: `crossingMinimization.forceNodeModelOrder: true`, `considerModelOrder.strategy: NODES_AND_EDGES`; 자식 `s`, `a`, `b`, `t`(30×30), `a`·`b`에 `crossingMinimizationId: 200`; 간선 `s -> b`, `s -> a`, `b -> t`. Java는 `b`가 위(`a.y` 62, `b.y` 12), 수정 전 Rust는 `a`가 위다. id가 100이면 둘이 같다.
+     - 한계: 노드마다 준 id는 Java·elkjs와 같다. elkjs의 전역 `layoutOptions`(두 번째 인자)로 -128~127 밖의 id를 주면 elkjs는 한 번 파싱한 `Integer` 객체 하나를 모든 노드에 넣어 같은 그룹으로 본다. Rust는 전역 옵션을 요소마다 합치므로 다른 그룹으로 본다(수정 전에는 이 경로가 elkjs와 같았다). 전역으로 준 id는 모든 노드를 한 그룹에 넣으므로 id를 주지 않은 것과 같다.
+  19. **source나 target이 둘 이상인 간선** — `L/graph/transform/elk_graph_importer.rs`:
+     - Java layered는 이런 간선이 있으면 실패한다. flat import는 간선마다(그리고 부모 그래프의 간선마다) `ElkGraphUtil.getSourceNode`를 부르고, 이 메서드는 source나 target이 하나가 아니면 `IllegalArgumentException: Passed edge is not 'simple'.`을 던진다. `INCLUDE_CHILDREN` import와 `transformEdge`는 `checkEdgeValidity`로 `UnsupportedGraphException: Hyperedges are not supported.`(또는 `Edges must have a source.`/`Edges must have a target.`)를 던진다.
+     - Rust importer에는 이 검사가 없어 첫 source와 첫 target만으로 레이아웃을 냈다. 두 검사(`check_simple_edge`, `check_edge_validity`)를 Java와 같은 자리에 넣었다. flat import의 오류는 Java 문구를 그대로 쓴다(`UnsupportedConfigurationException: Passed edge is not 'simple'.`).
+     - 재현: 자식 `a`, `b`, `c`; 간선 `sources: [a, b]`, `targets: [c]`. Java와 elkjs는 실패하고 수정 전 Rust는 레이아웃을 냈다.
+  - **테스트 정정 2건**:
+    - `plugins/org.eclipse.elk.graph.json/tests/all/edge_coords_test.rs`는 upstream `EdgeCoordsTest.xtend`를 옮긴 테스트인데, 기대값 6개가 upstream과 달랐다(이전 Rust 출력과 같은 값이었다). 3번 수정으로 Rust 출력이 upstream 기대값과 같아져, 기대값을 `external/elk`의 upstream 값으로 되돌렸다. 같은 그래프를 Java JVM으로 실행한 결과도 upstream 값이다(`x.y` 39).
+    - `innermost_node_margin_calculator.rs`의 단위 테스트 `direct_margin_matches_adapter_node_margin_calculator`는 같은 바이너리의 다른 테스트가 먼저 실행돼 속성 타입이 등록돼 있어야 통과했다(단독 실행 시 실패, `92fd6923`도 같음). 이번 게이트에서 한 번 실패해, 테스트가 직접 초기화하도록 했다.
+- **동작 변화**:
+  - 4번·5번·9번·19번: 이전에 레이아웃을 내던 그래프가 Java처럼 실패한다. native·NAPI는 `Err`, WASM은 `RuntimeError: unreachable`이고 WASM 인스턴스는 그 뒤에도 다음 레이아웃을 처리한다. 4번을 피하려면 그 간선에도 `elk.noLayout`을 준다.
+  - 3번: `INCLUDE_CHILDREN` 그래프 가운데 포트 없는 간선이 여러 계층에 걸쳐 한 노드에 닿는 경우 배치가 Java와 같게 바뀐다. `considerModelOrder`를 쓰는 계층 그래프의 간선 순서도 Java와 같게 바뀐다.
+  - 8번: `considerModelOrder.strategy`를 쓰는 그래프에서, 비교 함수가 구별하지 못하는 포트(같은 두 노드 사이의 평행 간선 등)의 순서가 Java와 같게 바뀐다. 이 그래프들에서는 elkjs의 결과와 달라진다. 포트가 32개 이상인 노드에서는 Java `TimSort`처럼 `Comparison method violates its general contract!`로 끝날 수 있다(이전의 삽입 정렬에는 없던 실패다). 포트 32~70개인 그래프 60개에서는 Java와 Rust 모두 일어나지 않았다.
+  - 11번·12번: `considerModelOrder.strategy`를 쓰고 입력 순서에 교차가 있는 그래프의 노드·포트 순서가 Java와 같게 바뀐다. 이 옵션을 쓰는 그래프에서 가장 넓게 보이는 변화다.
+  - 15번: `considerModelOrder.strategy`를 쓰는 그래프에서 변 고정 노드의 NORTH·SOUTH 포트 순서와 그 포트에 닿는 간선의 경로가 Java와 같게 바뀐다.
+  - 16번: 변 고정(`FIXED_SIDE`) 노드에 간선 진행 방향 반대쪽 변의 포트가 둘 이상 있는 그래프에서 계층 안 노드 순서와 포트 순서가 Java·elkjs와 같게 바뀐다. `considerModelOrder` 없이도 해당한다.
+  - 19번: source나 target이 둘 이상인 간선이 있는 layered 그래프는 이제 Java·elkjs처럼 실패한다. 이전에는 첫 source와 첫 target만 써서 레이아웃을 냈다. 간선을 source 하나·target 하나짜리로 나누면 된다.
+  - 17번·18번: 해당 그래프(정수가 아닌 음수 포트 위치 + `NETWORK_SIMPLEX`, -128~127 밖의 그룹 id)의 좌표가 Java와 같게 바뀐다.
+  - 7번: `ea7bf845`부터 거부하던 그래프(높이가 음수인 수직 세그먼트가 있는 post-compaction)가 다시 Java와 같은 레이아웃을 낸다.
+  - 1번·2번·6번: 해당 그래프의 좌표가 Java와 같게 바뀐다.
+  - 전체 corpus 1,998개 출력은 그대로다.
+- **회귀 테스트 추가 (+30 Rust, +29 JS Vitest)** — 기대값은 수정하지 않은 ELK Java `0.12.2`의 결과다:
+  - `tests/layered_java_parity/`: 29개 사례를 더해 78개(배치 63, 예외 15, `check_reference.py` 결과 `78 cases: 63 layouts, 15 exceptions, 0 failures`).
+    - 배치 22개: `post_compaction_left_center_label`(1번), `post_compaction_splines_shared_segment`(2번), `include_children_compound_self_loop_edge_order`·`include_children_compound_end_point_edge_order`(3번), `include_children_no_layout_compound_without_edge`·`include_children_no_layout_compound_edge_without_layout`(4번 대조군), `self_loop_ports_with_side_fixed_side`·`self_loop_ports_without_side_free`(5번 대조군), `inverted_port_long_edge_dummy_merge`·`inverted_port_head_labels_east`(6번), `post_compaction_negative_height_segment`(7번), `model_order_parallel_edges`·`include_children_model_order_merge_edges`(8번), `model_order_crossings_after_first_try`(11번), `force_node_model_order_first_layer`(12번), `model_order_south_ports_without_edges`·`model_order_north_south_ports_with_edges`(15번), `fixed_side_port_against_flow_in_layer_edges`·`model_order_fixed_side_port_against_flow`(16번), `network_simplex_fixed_pos_port_negative_half`(17번), `force_node_model_order_group_id_outside_integer_cache`·`force_node_model_order_group_id_inside_integer_cache`(18번과 대조군).
+    - 예외 7개: `include_children_no_layout_compound_edge`(4번, Java `UnsupportedGraphException`), `self_loop_ports_without_side_fixed_side`·`self_loop_ports_without_side_fixed_side_right`(5번, Java `IllegalArgumentException`), `hierarchical_port_dummy_without_layer`(9번, Java `NullPointerException`), `hyperedge_two_sources`·`hyperedge_two_targets`(19번, Java `IllegalArgumentException`), `include_children_hyperedge_two_sources`(19번, Java `UnsupportedGraphException`).
+  - `layered_java_parity_fixtures_test.rs` (69건, +23): 배치 22건을 Java 출력과 비교한다. `edge_in_a_compound_node_without_layout_fails_like_java`는 Java와 Rust가 같은 예외 종류인지, `errors_of_internal_java_failures_keep_the_java_message`는 5번과 19번(flat import)의 오류가 Java 문구 그대로인지 확인한다.
+  - `plugins/org.eclipse.elk.core/tests/all/java_tim_sort_test.rs` (+3): `java_tim_sort`를 JVM의 `Collections.sort`와 비교한다. 기준은 `tests/java_tim_sort/TimSortReference.java`를 OpenJDK `21.0.13`에서 실행한 `cases.txt` 180개(비교 함수 3종 × 크기 20종 × 입력 모양 3종, 크기 32 이상 81개)이고, 결과 순서·비교 횟수·비교 인자 순서의 해시·계약 위반 예외(8개)를 모두 맞춘다.
+  - `inverted_port_processor_test.rs` (+2): dummy의 `LONG_EDGE_SOURCE`/`LONG_EDGE_TARGET`, head 라벨 이동과 `END_LABEL_EDGE`.
+  - `loops/routing_director_test.rs` (+2): `SelfLoopType::from_port_sides`의 결과와, 변 없는 포트 사이 self-loop의 panic 문구.
+  - `binary_layout_covers_layered_java_parity_fixtures`: 예외 15건, 바이너리 경로 결과가 `layout_json`과 같다(사례 수는 `references.json`에서 계산).
+  - `plugins/org.eclipse.elk.js/test/testLayeredJavaParity.test.js` (81건, +29): 배치 22건은 `layout_json`·NAPI·WASM을 Java 출력과 비교하고, 8번의 2건을 뺀 20건은 elkjs도 비교한다. 예외 7건은 elkjs도 실패함을 확인하고, WASM은 트랩 뒤 다음 레이아웃이 Java 출력과 같은지 확인한다.
+  - 수정 전 소스(`92fd6923`)에서는 새 사례 29개 중 21개가 Java와 달랐다: 배치 13개(`post_compaction_left_center_label`, `post_compaction_splines_shared_segment`, 3번 2개, `inverted_port_long_edge_dummy_merge`, `model_order_parallel_edges`, `model_order_crossings_after_first_try`, `force_node_model_order_first_layer`, `model_order_south_ports_without_edges`, 16번 2개, `network_simplex_fixed_pos_port_negative_half`, `force_node_model_order_group_id_outside_integer_cache`)의 좌표가 달랐고, `post_compaction_negative_height_segment`는 실패했으며, 예외 7개는 모두 레이아웃을 냈다. 나머지 8개는 수정 전에도 Java와 같았다: 대조군 6개, `include_children_model_order_merge_edges`(3번만 반영하면 달라진다), `model_order_north_south_ports_with_edges`(15번의 옵션 읽기만 반영하면 달라진다).
+- **검증** (모두 최종 소스 기준):
+  - ELK Java `0.12.2` JVM 직접 대조 5,293개: 같은 결과 4,572개, 둘 다 실패 614개, 차이 107개, Rust 멈춤 0건.
+    - 아래 단계까지의 3,138개: 같은 결과 2,484 · 둘 다 실패 554 · 차이 100. 아래 단계의 104에서 16번으로 4개가 같아졌고, 새로 달라진 그래프는 없다.
+    - 이번에 더한 2,155개:
+      - post-compaction 400개: 같은 결과 392 · 둘 다 실패 5 · 차이 3
+      - `INCLUDE_CHILDREN` 계층 400개: 398 · 0 · 2
+      - self-loop와 포트 변 400개: 349 · 49 · 2
+      - 반대쪽 변의 포트와 `considerModelOrder` 400개: 400 · 0 · 0
+      - `considerModelOrder.strategy`(절반은 `forceNodeModelOrder`) 120개: 120 · 0 · 0
+      - `considerModelOrder.strategy`와 NORTH·SOUTH 포트 160개: 160 · 0 · 0
+      - 리뷰가 낸 재현 그래프와 그 변형 35개: 31 · 4 · 0
+      - 2차 리뷰가 만든 hub 그래프(간선 32~70개가 한 노드에 닿는다) 200개: 198 · 2 · 0
+      - SCC cycle breaker(`SCC_CONNECTIVITY`·`SCC_NODE_TYPE`)와 노드 20~260개 40개: 40 · 0 · 0
+    - 수정 전(`92fd6923`)과 비교한 2,316개: Java와 달랐다가 같아진 그래프 362개, 같았다가 달라진 그래프 0개, 계속 다른 그래프 20개.
+    - self-loop 세트의 "둘 다 실패" 49개는 Java 실패 지점별로 `SelfLoopType.fromPortSides` 32개(Rust도 같은 문구), `PortContextCreator.createPortContexts` 8개(같은 문구), `PortListSorter`의 `IllegalStateException: Port side is undefined` 6개(Rust는 한 단계 뒤 5번의 문구로 실패), `ConcurrentModificationException` 3개(Rust는 `LayerConstraintPreprocessor`의 `UnsupportedGraphException`)다.
+  - `cargo build --workspace` 오류/경고 0건, `cargo clippy --workspace --all-targets -- -D warnings` 경고 0건, `cargo check -p org-eclipse-elk-wasm --target wasm32-unknown-unknown` (기본 및 `+simd128`) 경고 0건, `bump_version.py --check` = `0.12.5`
+  - `cargo test --workspace` **1,361 passed / 0 failed / 2 ignored** (직전 단계 대비 +30)
+  - 작업 트리로 빌드한 로컬 NAPI(`darwin-arm64`)·WASM(`+simd128`, web·nodejs)에서 Vitest **172/172 (20 files)** (직전 단계 대비 +29)
+  - **Model parity (`MODEL_PARITY_STRICT=true`, ELK `v0.12.2` Java export 재사용)**: **1,989/1,989 일치** (`total=1998`, `compared=1989`, `drift=0`, `skipped=9`, `errors=0`)
+  - **Strict full phase-step trace (`verify_phase_corpus.py`, ELK `v0.12.2` + 3 패치 Java 기준 trace 재사용)**: **1,997 정상 + 1 예상 예외 · 196,407단계 전체 일치** (`expected_inputs=1998`, `successful_layouts=1997`, `expected_errors=1`, `failed_models=0`, `status=pass`)
+  - 3-way JS parity (`--require-java`, `elkjs 0.12.2` + Java `0.12.2`, 로컬 빌드 백엔드): NAPI·Web WASM·Node CJS WASM 각 **550/550 Java 일치** (`PASS 547 + ELKJS_DRIFT 3`, `failures=0`)
+  - 성능 A/B (`rust_native`, 합성 26개, 10/3, 9라운드 교대, `92fd6923` 대 작업 트리, 같은 머신, `mimalloc-alloc`): 최솟값 평균 `4.5522 → 4.5799 ms` (+0.61%), +5% 초과 0건(최대 `crossmin_layer_sweep` +2.88%), `layered_xlarge` `45.749 → 46.432 ms` (+1.49%). 중앙값 평균은 `4.6216 → 4.6704 ms` (+1.06%)이고 +5% 초과 0건(최대 `routing_splines` +2.97%)이다. Layered 시나리오 11개는 최솟값 기준 -1.10%~+2.88%, 나머지 15개는 -1.54%~+0.9% 안이다. 측정하는 동안 이 작업과 무관한 다른 프로세스의 부하가 있었다(load average 약 8). 부하에 덜 민감하도록 시나리오마다 300회 반복(30회 예열)으로 9라운드 교대 측정한 Layered 8개는 최솟값 기준 `layered_small` +0.35%, `layered_medium` -0.65%, `layered_large` -1.16%, `layered_xlarge` +2.11%(중앙값 +0.47%), `routing_orthogonal` +0.21%, `crossmin_layer_sweep` +1.01%, `hierarchy_flat` -0.27%, `hierarchy_nested` +1.16%로 부호가 섞여 있다. 5% 기준 안이며, 16번이 P3 경로에 더한 비용은 이 측정으로는 가려낼 수 없는 크기다(4차 리뷰가 잰 비기본 모드의 +1.2~1.4%는 아래 코드리뷰 참조). 측정 머신: MacBook Pro (`Mac15,6`), Apple M3 Pro (11코어: 5P+6E), 36 GB RAM, macOS `27.2.1` (`26B131`), Rust `1.97.1`. Mac mini M1 수치와 직접 비교하지 않는다.
+  - 실행하지 않은 항목: 정적 메타데이터·배선 parity, 1,998모델 릴리스 메모리 회귀, recursive 60 ms 예산, 다른 플랫폼 NAPI 빌드.
+- **코드리뷰** (`high` 단계 독립 리뷰):
+  - 1차(1~6번 대상, 지적 7건):
+    - 이 브랜치가 만든 회귀 2건을 찾았고 둘 다 수정했다: `ea7bf845`의 같은 중심 검사가 Java가 배치하는 그래프를 거부하는 것(7번), 3번 수정 뒤 `INCLUDE_CHILDREN` + `mergeEdges` + `considerModelOrder.strategy` 그래프가 Java와 달라지는 것(8번).
+    - 같은 영역의 기존 차이 3건도 수정했다: 계층 없는 노드에서 Java가 실패하는 그래프(9번), 계층 import의 노드 model order, 중첩 그래프가 없는 노드 안의 간선(10번).
+    - 문서 지적 1건(작성 중이던 이 항목의 검증 수치 자리 표시와 스냅샷 수치)은 이 항목과 스냅샷으로 반영했다.
+    - 수정하지 않은 1건: 공통 `ScanlineConstraintCalculator`(`plugins/org.eclipse.elk.alg.common/.../compaction/oned/scanline_constraint_calculator.rs`)가 7번과 같은 포인터 기준 탐색을 쓰고 같은 중심 검사가 없다는 지적이다. 리뷰도 재현 그래프를 만들지 못했고, 이 계산기는 컴포넌트 compaction에서만 쓰이며 `213_componentsCompaction` 수정 Java 기준(zero-extent scanline 패치)에 맞춰져 있어 손대지 않았다. 컴포넌트 compaction 대조 세트에서 차이는 없다.
+  - 2차(1~10번 대상, 지적 8건): 바뀐 코드의 결함은 찾지 못했다. 리뷰가 만든 그래프 140개에서 `92fd6923`에서 Java와 같던 그래프는 모두 그대로 같았다.
+    - 기존 차이 4건을 수정했다: `considerModelOrder.strategy`를 쓰는 작은 그래프가 Java와 위아래로 뒤집혀 나오는 것(11번·12번이 원인), `SortByInputModelProcessor`의 첫 계층 비교 기준(13번), post-compaction의 0에 가까운 이동량 건너뛰기와 `SelfLoopPortRestorer`의 순서 고정 분기(14번).
+    - 문서 지적 3건을 반영했다: 이 항목의 strict trace·리뷰 자리 표시와 스냅샷의 게이트 수치, 8번의 `Comparison method violates its general contract!` 실패 가능성(동작 변화에 적었다).
+    - 유지한 1건: 호출하는 곳이 없어진 `SortByInputModelProcessor::insertion_sort_port`. Java의 공개 메서드 `insertionSortPort`에 대응하는 함수라 그대로 뒀다.
+  - 3차(1~15번 대상, 지적 8건): 이번 변경의 회귀는 찾지 못했다. 리뷰가 만든 그래프 620개 가운데 553개가 Java와 같고 60개는 둘 다 실패했으며 7개가 달랐다(이미 기록한 `BinaryIndexedTree` 1개, 아래 기존 차이 6개).
+    - 기존 차이 4건을 모두 수정했다: `NetworkSimplexPlacer`의 `Math.round`(17번), 그룹 id의 `Integer` 객체 비교(18번), source나 target이 둘 이상인 간선(19번), `considerModelOrder.strategy` + 변 고정 노드의 반대쪽 변 포트에서 계층 안 순서가 다른 것(16번 — 이 옵션과 무관한 원인이었다).
+    - 반영한 2건: 문서의 사례 수·테스트 수(이 항목과 `CHANGELOG.md`, 스냅샷), `SelfLoopPortRestorer`의 `debug_assert!`(없앴다. 14번 참조).
+    - 유지한 2건: `ModelOrderBarycenterHeuristic`의 `sort_layer`에 닿지 않는 `java_tim_sort` 분기(Java `minimizeCrossings`의 구조 그대로다), `insertion_sort_port`(2차와 같은 지적).
+  - 4차(15~19번 대상, 지적 3건): 회귀는 찾지 못했다. 리뷰가 만든 무작위 그래프 약 22,000개(반대쪽 변 포트, NORTH·SOUTH 포트, model order, 그룹 id, `NETWORK_SIMPLEX` + 절반 위치 포트, `INCLUDE_CHILDREN`, source·target이 여럿인 간선 등)에서 16번을 되돌린 빌드에서 Java와 같다가 16번으로 달라진 그래프가 없었고, Java가 배치하는 그래프를 Rust가 거부한 경우도, 멈춘 경우도 없었다. 19번의 두 오류는 Java와 같은 그래프에서 났다.
+    - 18번이 elkjs의 전역 `layoutOptions` 경로에서만 만드는 차이 1건: 기록했다(아래 남은 차이 9번).
+    - 16번의 성능 1건: 스윕이 포트 순서를 노드에 직접 쓰는 모드(`INCLUDE_CHILDREN`의 하위 그래프, `crossingCounterNodeInfluence` 등)에서 barycenter 계산마다 노드 잠금·`Vec` 할당·포트당 해시 조회가 더해진다. 리뷰의 측정(노드 1,800개, 포트 6개씩, 별도 하네스)으로 +1.2~1.4%다. `p3order`의 다른 reader들과 같은 방식이고 5% 기준 안이라 그대로 뒀다. 스윕이 순서를 스냅샷에 쓰는 기본 모드는 변화가 없다.
+    - 19번 오류의 예외 종류(Java `IllegalArgumentException`, Rust `UnsupportedConfigurationException`): 기존 규칙 그대로다(`TESTING.md` § 4.5).
+    - 리뷰가 범위 밖에서 본 기존 차이 4건은 재현해서 분류했다: 하나는 이미 기록한 유형(FREE 포트)이고, 나머지 셋은 아래 남은 차이 5번(JSON 표기)·7번·8번으로 기록했다.
+- **남은 차이 (미수정, corpus에 없음)** — `TESTING.md` § 4.5에 요약했다. 대조 세트의 차이 107개는 모두 아래 1~5번 중 하나다(5번은 유한하지 않은 좌표 3개). 6~9번은 대조 세트의 수에 들어 있지 않다. 아래 단계들이 "남은 차이"로 적어 온 "포트가 간선 진행 방향과 반대쪽 변에 있는 `FIXED_SIDE` 노드"는 16번으로 없어졌다(대조 세트에 남은 그래프 0개). 1~3번의 재현 그래프는 아래 단계들의 "남은 차이"에 있다:
+  1. **들어오는 간선과 나가는 간선이 함께 있는 FREE 포트** (15개): 그대로다.
+  2. **루트 그래프의 external port** (7개, 의도된 차이): 그대로다.
+  3. **`FIXED_RATIO` 포트 + 크기 없는 복합 노드** (80개): 그대로다.
+  4. **`FIXED_POS` 포트의 self-loop 라벨** (2개): 자식 `n3`(크기 없음, `portConstraints: FIXED_POS`, 위치 없는 포트 `n3p1` 5×5); 간선 `n3p1 -> n3`(라벨 12×8). 라벨 y가 Java 14.5, Rust 12이고 노드 아래쪽 margin이 Java 10.5, Rust 8이다. 처음 갈리는 단계는 `SelfLoopRouter`다.
+  5. **JSON 출력의 수 표기** (직렬화만의 차이):
+     - 유한하지 않은 좌표(3개): post-compaction이 x 좌표를 `Infinity`·`NaN`으로 계산하는 그래프에서(Java와 Rust의 phase trace는 같다) Java는 `NaN`/`Infinity`, elkjs는 `null`, Rust는 `0`을 쓴다.
+     - 정수에 가까운 값: Rust의 JSON 출력은 정수와 `1e-6` 안에 있는 값을 그 정수로 쓴다(`write_json_f64`). Java가 `91.99999999999999`를 쓰는 자리에 Rust는 `92`를 쓴다. 내부 좌표는 같다(phase trace 일치). 세 대조 세트의 배치 806개 가운데 80개에 이런 값이 있다. 4차 리뷰가 "약 20%의 그래프에서 y가 1 ulp 다르다"고 본 것의 대부분이 이것이다. 대조 스크립트와 회귀 테스트는 `1e-6` 허용 오차로 비교하므로 차이로 세지 않는다.
+  6. **SCC cycle breaker와 노드 129개 이상인 연결 그래프** (대조 세트 밖, 의도된 차이): `cycleBreaking.strategy`가 `SCC_CONNECTIVITY`나 `SCC_NODE_TYPE`이고 연결된 컴포넌트 하나의 노드가 128개를 넘으면 Java가 끝나지 않는다(노드 129개·160개 사슬을 30초 뒤 중단했다. 128개 사슬은 바로 끝난다. elkjs도 끝나지 않는다). `Tarjan.stronglyConnected`가 노드의 id와 low link를 `Integer` 객체끼리 `==`로 비교하는데, 127을 넘는 값은 같은 객체가 아니다. Rust는 값으로 비교해 레이아웃을 낸다. 18번과 같은 종류의 Java 코드를 찾다가 확인했고, Java가 결과를 내지 않으므로 맞추지 않았다. 컴포넌트마다 128개 이하면 둘이 같다(위 40개).
+  7. **`BKNodePlacer`의 1~2 ulp 차이** (4차 리뷰가 찾음, 미수정): 일부 그래프에서 node placement(기본값 `BRANDES_KOEPF`)가 낸 좌표 하나가 Java와 1~2 ulp 다르다(예: Java `-215.16666666666669`, Rust `-215.16666666666666`). phase trace를 허용 오차 없이 비교하면 `BKNodePlacer`에서 처음 갈린다. corpus 1,997개는 이 단계가 일치한다. 대부분은 최종 좌표의 마지막 자리만 다르고(`1e-6` 허용 오차 안이라 대조에서 "같은 결과"로 센다. 세 대조 세트의 배치 806개 중 2개), 드물게 눈에 보이는 차이가 된다: 두 간선이 꺾이는 같은 자리에 Java는 junction point를 간선마다 하나씩 만들고 Rust는 하나만 만든다(리뷰의 그래프 약 22,000개 중 1개). junction point의 중복 검사는 좌표가 정확히 같을 때만 건너뛰므로, 라우팅 시점의 두 좌표가 Java에서만 1 ulp 달랐던 것으로 본다(직접 확인하지는 않았다).
+     - 재현: 자식 `n0`(80×80, EAST 포트 `n0p3`), `n1`(80×80, 포트 `n1p6`·`n1p7`), `n3`(100×100, 포트 `n3p9`, EAST 포트 `n3p11`·`n3p12`·`n3p13`), `n4`(60×60), `n5`(60×60, 포트 `n5p17`·`n5p18`), `n6`(60×60, 포트 `n6p20`·`n6p22`, EAST 포트 `n6p21`) — 포트는 모두 5×5이고 `n4`를 뺀 노드는 `portConstraints: FIXED_SIDE`; 간선 `n3p13 -> n6p21`, `n6p20 -> n3p12`, `n3p9 -> n0p3`, `n6p21 -> n5`, `n3p13 -> n6p20`, `n0 -> n4`, `n1p7 -> n0p3`, `n5p17 -> n3`, `n5p18 -> n0`. 간선 `n6p20 -> n3p12`의 junction point (152, 62)가 Java에만 있다. 원인(덧셈 순서로 추정)은 찾지 않았다.
+  8. **`fixed` 알고리즘과 source·target이 여럿인 간선** (4차 리뷰가 찾음, 미수정): Java `FixedLayoutProvider`는 들어오는 간선마다 `ElkGraphUtil.getSourceNode`를 불러 `Passed edge is not 'simple'.`로 실패하고, Rust는 레이아웃을 낸다. 19번은 layered만 고쳤다. `box`는 둘 다 레이아웃을 낸다. 나머지 알고리즘은 확인하지 않았다.
+  9. **elkjs의 전역 `layoutOptions`로 준 -128~127 밖의 그룹 id** (18번의 한계, elkjs와만 다름): 18번 항목에 적었다.
+  - 대조하면서 확인한 것: phase trace는 포트를 목록 순서로만 적으므로 한 노드 안에서 포트 순서가 바뀐 차이를 잡지 못한다(15번이 그런 차이였다).
+
 ### 방향을 가로지르는 변의 계층 포트 + `POLYLINE`/`SPLINES`: Java처럼 실패
 
 - **배경**: 바로 아래 단계에서 "남은 차이" 3번으로 남긴 유형을 사용자 결정에 따라 Java처럼 실패하도록 바꿨다. Java와 elkjs가 실패하는 그래프에 Rust만 레이아웃을 내던 차이이고, `0.12.5`에도 있으며 corpus에는 닿는 모델이 없다. 브랜치(`fix/hierarchy-port-flat-edge-base-value-parity`)와 패키지 버전(`0.12.5`)은 그대로다.
@@ -44,7 +211,7 @@
   - 이번 변경의 회귀는 없었다. 리뷰가 Java와 따로 대조한 약 4,000개 그래프에서, 새 실패 두 지점은 Java가 배치하는 그래프에서 실패하지 않았고 Java가 그 두 지점에서 실패하는 그래프에 Rust가 레이아웃을 낸 경우도 없었다. JSON 경로와 바이너리 경로의 결과는 약 2,100개에서 같았다.
   - 반영 2건(nit): `HISTORY.md`와 `.rules`가 이 유형을 아직 "Rust는 배치"로 적고 있던 것(이 항목과 스냅샷으로 갱신), `binary_layout_covers_layered_java_parity_fixtures`가 사례 수를 직접 적어 두던 것(`references.json`의 결과와 사례 이름에서 계산하도록 변경).
   - 이번 변경과 무관한 기존 차이 5건은 수정하지 않고 아래에 기록했다.
-- **리뷰에서 찾은 기존 차이 (미수정, corpus에 없음)** — 모두 `elk.algorithm: layered`이고, 아래 그래프를 Java JVM·elkjs·Rust로 다시 확인했다(elkjs는 Java와 같다). `0.12.2`·`0.12.3`에도 있다:
+- **리뷰에서 찾은 기존 차이 (이 단계에서는 미수정, 바로 위 단계에서 5건 모두 수정)** — 모두 `elk.algorithm: layered`이고, 아래 그래프를 Java JVM·elkjs·Rust로 다시 확인했다(elkjs는 Java와 같다). `0.12.2`·`0.12.3`에도 있다:
   1. **post-compaction `LEFT`/`RIGHT` + 간선 가운데 라벨**: `elk.layered.compaction.postCompaction.strategy: LEFT`; 자식 `n1`(48×41, 포트 `p0` 5×5), `n2`(42×37); 간선 `p0 -> n2`(라벨 10×8). 라벨 x가 Java 85, Rust 80이다(compaction 없이는 둘 다 85). 리뷰는 `L/intermediate/label_dummy_remover.rs`의 `adjust_horizontal_dummy_position_for_post_compaction`이 Java에 없는 Rust 전용 보정이라고 보았고, scratch 빌드에서 이를 끄면 대조 400개 중 차이가 22개에서 12개로 줄고 새 차이는 없었다고 보고했다.
   2. **`SPLINES` + post-compaction에서 여러 간선이 함께 쓰는 spline 세그먼트**: `elk.edgeRouting: SPLINES`, `postCompaction.strategy: LEFT_RIGHT_CONSTRAINT_LOCKING`; 자식 `n1`(59×49, 포트 `p1`), `n2`(64×21), `n4`(42×20, 포트 `p7`), 포트 5×5; 간선 `p7 -> n2`, `p7 -> n1`, `p1 -> n4`. `p7`에서 나가는 두 간선의 제어점 x가 Java 89, Rust 79다. 리뷰는 `L/intermediate/horizontal_graph_compactor.rs` `apply_segment_positions`의 `adjusted_spline_segments` 검사를 원인으로 보았다(Java는 목록 항목마다 한 번씩 옮긴다). scratch 빌드에서 검사를 빼면 대조 400개 중 차이가 14개에서 2개로 줄었다고 보고했다.
   3. **`INCLUDE_CHILDREN`에서 복합 노드 자체가 간선 끝점인 작은 그래프 둘**: (a) 자식 `n1`{`n2` 41×49}; 간선 `n2 -> n1`, `n1 -> n1`. Java는 `n1.y` 22이고 self-loop가 위로 돌며, Rust는 `n1.y` 12이고 아래로 돈다. (b) 자식 `n1`{`n3` 33×35}, `n4`(42×30, 포트 `p3`); 간선 `p3 -> n3`, `n1 -> n3`. `n4.y`가 Java 32.33, Rust 20.67이다. 원인은 찾지 못했다.

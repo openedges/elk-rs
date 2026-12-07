@@ -434,18 +434,15 @@ impl CompactionContext {
             let Some(pre) = c_node.borrow().hitbox_pre_compaction else {
                 continue;
             };
+            // Java adds the difference without a check, also when it is close to zero.
             let delta_x = c_node.borrow().hitbox.x - pre.x;
-            if compare_fuzzy::eq(delta_x, 0.0) {
-                continue;
-            }
 
+            // Java moves every entry of the lists of the segment (`vs.affectedBends.forEach`,
+            // `vs.affectedBoundingBoxes.forEach`, `vs.junctionPoints.forEach`). A segment that
+            // was joined from several can hold the same object more than once, and Java
+            // moves it once for each entry.
             let segment = &self.segments[*segment_index];
-            let mut adjusted: HashSet<(usize, usize)> = HashSet::new();
             for (edge, bend_index) in &segment.affected_bends {
-                let edge_key = arc_key(edge);
-                if !adjusted.insert((edge_key, *bend_index)) {
-                    continue;
-                }
                 {
                     let mut edge_guard = edge.lock();
                     let chain = edge_guard.bend_points();
@@ -472,16 +469,9 @@ impl CompactionContext {
                 junction_points.set(*junction_index, point);
                 edge_guard.set_property(LayeredOptions::JUNCTION_POINTS, Some(junction_points));
             }
-            let mut adjusted_spline_segments: HashSet<usize> = HashSet::new();
             for spline_segment in &segment.affected_spline_segments {
-                let spline_key = arc_key(spline_segment);
-                if !adjusted_spline_segments.insert(spline_key) {
-                    continue;
-                }
-                {
-                    let mut segment_guard = spline_segment.lock();
-                    segment_guard.bounding_box.x += delta_x;
-                }
+                let mut segment_guard = spline_segment.lock();
+                segment_guard.bounding_box.x += delta_x;
             }
         }
     }
@@ -495,10 +485,8 @@ impl CompactionContext {
             let Some(pre) = c_node.borrow().hitbox_pre_compaction else {
                 continue;
             };
+            // Java adds the difference without a check, also when it is close to zero.
             let delta_x = c_node.borrow().hitbox.x - pre.x;
-            if compare_fuzzy::eq(delta_x, 0.0) {
-                continue;
-            }
 
             let outgoing = {
                 let node_guard = node.lock();
@@ -677,10 +665,8 @@ impl CompactionContext {
             let Some(pre) = c_node.borrow().hitbox_pre_compaction else {
                 continue;
             };
+            // Java adds the difference without a check, also when it is close to zero.
             let delta_x = c_node.borrow().hitbox.x - pre.x;
-            if compare_fuzzy::eq(delta_x, 0.0) {
-                continue;
-            }
 
             let outgoing = {
                 let node_guard = node.lock();
@@ -1537,10 +1523,7 @@ impl EdgeAwareScanlineHandler {
         // Java keeps the intervals in a `TreeSet` that is ordered by the centre of the
         // hitbox, and fails if it already holds an interval with the same centre: two
         // hitboxes that overlap vertically and share their x coordinate.
-        let center = cnode_center_x(node);
-        if self.intervals.get(position).is_some_and(|candidate| {
-            java_double_compare(cnode_center_x(candidate), center) == Ordering::Equal
-        }) {
+        if self.has_center_of(position, node) {
             panic!("Invalid hitboxes for scanline constraint calculation.");
         }
         self.intervals.insert(position, node.clone());
@@ -1577,10 +1560,16 @@ impl EdgeAwareScanlineHandler {
             }
         }
 
-        self.intervals
-            .retain(|candidate| !Rc::ptr_eq(candidate, node));
+        // Java `TreeSet.remove`: removes the interval with the same centre. That is another
+        // node if this one is not in the set, which happens for a hitbox with a negative
+        // height: its high event comes before its low event.
+        let position = self.insertion_pos(node);
+        if self.has_center_of(position, node) {
+            self.intervals.remove(position);
+        }
     }
 
+    /// Index of the first interval whose centre is not less than the centre of `node`.
     fn insertion_pos(&self, node: &CNodeRef) -> usize {
         let center = cnode_center_x(node);
         let mut position = 0usize;
@@ -1593,28 +1582,32 @@ impl EdgeAwareScanlineHandler {
         position
     }
 
-    fn index_of(&self, node: &CNodeRef) -> Option<usize> {
-        self.intervals
-            .iter()
-            .position(|candidate| Rc::ptr_eq(candidate, node))
+    /// Whether the interval at `position` has the same centre as `node`. The set holds at
+    /// most one such interval.
+    fn has_center_of(&self, position: usize, node: &CNodeRef) -> bool {
+        let center = cnode_center_x(node);
+        self.intervals.get(position).is_some_and(|candidate| {
+            java_double_compare(cnode_center_x(candidate), center) == Ordering::Equal
+        })
     }
 
+    /// Java `TreeSet.lower`: the interval with the greatest centre that is less than the
+    /// centre of `node`. `node` does not have to be in the set.
     fn lower(&self, node: &CNodeRef) -> Option<CNodeRef> {
-        let index = self.index_of(node)?;
-        if index > 0 {
-            Some(self.intervals[index - 1].clone())
-        } else {
-            None
-        }
+        let position = self.insertion_pos(node);
+        position
+            .checked_sub(1)
+            .map(|index| self.intervals[index].clone())
     }
 
+    /// Java `TreeSet.higher`: the interval with the smallest centre that is greater than the
+    /// centre of `node`. `node` does not have to be in the set.
     fn higher(&self, node: &CNodeRef) -> Option<CNodeRef> {
-        let index = self.index_of(node)?;
-        if index + 1 < self.intervals.len() {
-            Some(self.intervals[index + 1].clone())
-        } else {
-            None
+        let mut position = self.insertion_pos(node);
+        if self.has_center_of(position, node) {
+            position += 1;
         }
+        self.intervals.get(position).cloned()
     }
 }
 

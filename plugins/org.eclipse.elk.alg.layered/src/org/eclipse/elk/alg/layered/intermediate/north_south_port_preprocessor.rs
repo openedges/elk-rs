@@ -32,6 +32,12 @@ impl ILayoutProcessor<LGraph> for NorthSouthPortPreprocessor {
         monitor.begin("Odd port side processing", 1.0);
         trace_ns("process:start");
 
+        // Java reads the option from `node.getGraph()`, which is this graph. The graph is
+        // locked while the processor runs, so it cannot be read through the node.
+        let model_order_strategy = graph
+            .get_property(LayeredOptions::CONSIDER_MODEL_ORDER_STRATEGY)
+            .unwrap_or(OrderingStrategy::None);
+
         let layers = graph.layers().clone();
         trace_ns(&format!("layers={}", layers.len()));
         for layer in layers {
@@ -55,15 +61,6 @@ impl ILayoutProcessor<LGraph> for NorthSouthPortPreprocessor {
                     let port_constraints = node_guard
                         .get_property(LayeredOptions::PORT_CONSTRAINTS)
                         .unwrap_or(PortConstraints::Undefined);
-                    let model_order_strategy = node_guard
-                        .graph()
-                        .as_ref()
-                        .and_then(|graph_ref| graph_ref.try_lock())
-                        .and_then(|graph_guard| {
-                            graph_guard.get_property(LayeredOptions::CONSIDER_MODEL_ORDER_STRATEGY)
-                        })
-                        .unwrap_or(OrderingStrategy::None);
-
                     if !port_constraints.is_order_fixed()
                         && model_order_strategy == OrderingStrategy::None
                     {
@@ -313,9 +310,13 @@ fn model_order_north_south_input_reversing(ports: &[LPortRef]) -> Vec<LPortRef> 
         }
     }
 
-    incoming_ports.reverse();
-    incoming_ports.append(&mut outgoing_ports);
-    incoming_ports
+    // Java: `Lists.reverse(incoming).addAll(outgoing); return incoming;`. The reversed list
+    // is a view of `incoming`, and a port that is appended to the view is inserted at the
+    // start of `incoming`. The result is the ports without incoming edges in reverse
+    // order, followed by the ports with incoming edges in their order.
+    outgoing_ports.reverse();
+    outgoing_ports.append(&mut incoming_ports);
+    outgoing_ports
 }
 
 fn create_dummy_nodes(

@@ -4,6 +4,7 @@ use rustc_hash::FxHashMap;
 
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_processor::ILayoutProcessor;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_constraints::PortConstraints;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_tim_sort::java_tim_sort;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::IElkProgressMonitor;
 
 use crate::org::eclipse::elk::alg::layered::graph::{LEdgeRef, LGraph, LGraphRef};
@@ -83,6 +84,12 @@ impl ILayoutProcessor<LGraph> for SortByInputModelProcessor {
                 let mut layer_guard = layer.lock();
                 layer_guard.nodes_mut().clone_from(&nodes);
             }
+            // Java builds a new comparator for every sort, and each one copies the previous
+            // layer when it is built. For the first layer that is the layer itself, so the
+            // port comparators and the second node comparator see the order after this sort.
+            if layer_index == 0 {
+                previous_layer_nodes.clone_from(&nodes);
+            }
 
             port_comparator.reset_for_previous_layer_slice(&previous_layer_nodes);
             for node in &nodes {
@@ -101,7 +108,13 @@ impl ILayoutProcessor<LGraph> for SortByInputModelProcessor {
                 port_comparator.reset_for_node_target_model_order(Some(long_edge_targets));
                 let mut ports = node
                     .lock().ports().clone();
-                Self::insertion_sort_port(ports.as_mut_slice(), &mut port_comparator);
+                // Java sorts the ports with `Collections.sort`. The comparator answers "less"
+                // for both orders of two ports that it cannot tell apart, so the result
+                // depends on the comparisons that the sort makes.
+                java_tim_sort(ports.as_mut_slice(), |p1, p2| {
+                    port_comparator.compare(p1, p2)
+                });
+                port_comparator.clear_transitive_ordering();
                 {
                     let mut node_guard = node.lock();
                     *node_guard.ports_mut() = ports;

@@ -227,8 +227,10 @@ pub static TARGET_NODE_MODEL_ORDER_PROPERTY: LazyLock<
 pub static FIRST_TRY_WITH_INITIAL_ORDER_PROPERTY: LazyLock<Property<bool>> =
     LazyLock::new(|| Property::with_default("firstTryWithInitialOrder", false));
 
+// Java declares this property with the id of `FIRST_TRY_WITH_INITIAL_ORDER`. Java
+// properties are equal by id, so the two names read and write one value there.
 pub static SECOND_TRY_WITH_INITIAL_ORDER_PROPERTY: LazyLock<Property<bool>> =
-    LazyLock::new(|| Property::with_default("secondTryWithInitialOrder", false));
+    LazyLock::new(|| Property::with_default("firstTryWithInitialOrder", false));
 
 pub static TARJAN_LOWLINK_PROPERTY: LazyLock<Property<i32>> =
     LazyLock::new(|| Property::with_default("tarjan.lowlink", i32::MAX));

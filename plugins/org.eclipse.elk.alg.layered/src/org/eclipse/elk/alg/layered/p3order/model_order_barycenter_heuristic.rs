@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_tim_sort::java_tim_sort;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::Random;
 
 use crate::org::eclipse::elk::alg::layered::graph::LNodeRef;
@@ -236,7 +237,12 @@ impl ModelOrderBarycenterHeuristic {
                         )
                         .unwrap_or(0)
                     };
-                    if n1_group != n2_group {
+                    // Java compares the two `Integer` objects with `!=`. Two equal ids are
+                    // the same object only inside the range that the JVM caches (-128 to
+                    // 127); outside it, two nodes with the same id count as two groups.
+                    let same_integer_object =
+                        n1_group == n2_group && (-128..=127).contains(&n1_group);
+                    if !same_integer_object {
                         value = 0;
                     }
                 }
@@ -252,6 +258,23 @@ impl ModelOrderBarycenterHeuristic {
         }
 
         self.compare_based_on_barycenter(n1, n2)
+    }
+
+    /// The sort and the constraint resolution of Java `minimizeCrossings(List, ...)`.
+    fn sort_layer(&mut self, nodes: &mut Vec<LNodeRef>) {
+        if nodes.len() <= 1 {
+            return;
+        }
+        if self.force_model_order {
+            self.insertion_sort(nodes);
+        } else {
+            // Java sorts the layer with `Collections.sort`. The comparator mixes the
+            // model order with the barycenters and remembers its answers, so it is
+            // not a consistent order and the result depends on the comparisons that
+            // the sort makes.
+            java_tim_sort(nodes.as_mut_slice(), |a, b| self.compare_nodes(a, b));
+            self.base.constraint_resolver.process_constraints(nodes);
+        }
     }
 
     fn insertion_sort(&mut self, layer: &mut [LNodeRef]) {
@@ -279,7 +302,23 @@ impl ICrossingMinimizationHeuristic for ModelOrderBarycenterHeuristic {
     }
 
     fn set_first_layer_order(&mut self, order: &mut [Vec<LNodeRef>], forward_sweep: bool, random: &mut Random) -> bool {
-        self.base.set_first_layer_order(order, forward_sweep, random)
+        // Java inherits `setFirstLayerOrder` from `BarycenterHeuristic`, and that method
+        // calls the `minimizeCrossings` of this class. The first layer gets random
+        // barycenters and is sorted with the comparator of this class, so that nodes
+        // with a model order keep their order.
+        let start_index = if forward_sweep {
+            0
+        } else {
+            order.len().saturating_sub(1)
+        };
+        let Some(layer) = order.get_mut(start_index) else {
+            return false;
+        };
+        let mut nodes = std::mem::take(layer);
+        self.base.randomize_barycenters(&nodes, None, random);
+        self.sort_layer(&mut nodes);
+        order[start_index] = nodes;
+        false
     }
 
     fn minimize_crossings(
@@ -325,25 +364,7 @@ impl ICrossingMinimizationHeuristic for ModelOrderBarycenterHeuristic {
         self.base.calculate_barycenters(&nodes, None, forward_sweep, random);
         self.base.fill_in_unknown_barycenters(&nodes, None, pre_ordered, random);
 
-        if nodes.len() > 1 {
-            if self.force_model_order {
-                self.insertion_sort(&mut nodes);
-            } else {
-                nodes.sort_by(|a, b| {
-                    let value = self.compare_nodes(a, b);
-                    if value < 0 {
-                        Ordering::Less
-                    } else if value > 0 {
-                        Ordering::Greater
-                    } else {
-                        Ordering::Equal
-                    }
-                });
-                self.base
-                    .constraint_resolver
-                    .process_constraints(&mut nodes);
-            }
-        }
+        self.sort_layer(&mut nodes);
 
         order[free_layer_index] = nodes;
         false

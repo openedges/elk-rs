@@ -1,0 +1,48 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.separateConnectedComponents": "false",
+    "elk.direction": "UP",
+    "elk.layered.compaction.postCompaction.strategy": "LEFT"
+  },
+  "children": [
+    {
+      "id": "n2",
+      "width": 54,
+      "height": 51
+    },
+    {
+      "id": "n3",
+      "width": 20,
+      "height": 41,
+      "ports": [
+        {
+          "id": "p0",
+          "width": 5,
+          "height": 5
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "n2"
+      ],
+      "targets": [
+        "n2"
+      ]
+    },
+    {
+      "id": "e3",
+      "sources": [
+        "n3"
+      ],
+      "targets": [
+        "p0"
+      ]
+    }
+  ]
+}

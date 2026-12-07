@@ -1,0 +1,68 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.edgeRouting": "SPLINES",
+    "elk.layered.compaction.postCompaction.strategy": "LEFT_RIGHT_CONSTRAINT_LOCKING"
+  },
+  "children": [
+    {
+      "id": "n1",
+      "width": 59,
+      "height": 49,
+      "ports": [
+        {
+          "id": "p1",
+          "width": 5,
+          "height": 5
+        }
+      ]
+    },
+    {
+      "id": "n2",
+      "width": 64,
+      "height": 21
+    },
+    {
+      "id": "n4",
+      "width": 42,
+      "height": 20,
+      "ports": [
+        {
+          "id": "p7",
+          "width": 5,
+          "height": 5
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "sources": [
+        "p7"
+      ],
+      "targets": [
+        "n2"
+      ]
+    },
+    {
+      "id": "e2",
+      "sources": [
+        "p7"
+      ],
+      "targets": [
+        "n1"
+      ]
+    },
+    {
+      "id": "e3",
+      "sources": [
+        "p1"
+      ],
+      "targets": [
+        "n4"
+      ]
+    }
+  ]
+}

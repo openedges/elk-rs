@@ -1,6 +1,7 @@
 use std::any::Any;
 use std::cmp::Ordering;
 use rustc_hash::FxHashMap;
+use std::sync::atomic::Ordering as AtomicOrdering;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -309,11 +310,45 @@ impl BarycenterHeuristic {
             String::new()
         };
 
+        // Java iterates `node.getPorts()`, the port list in its current order. The port
+        // distributor sorts that list during the sweeps. The order decides which node of
+        // an in-layer edge is visited first, and with it which node gets which random
+        // perturbation. So the ports are read in their current order: from the live port
+        // ids of the snapshot when the sweeps write the order there, otherwise from the
+        // node, unless the order of its ports cannot change.
+        let static_ports = snap.node_ports(flat);
+        let live_slots = snap
+            .deferred_port_sync()
+            .then(|| snap.live_node_ports(flat));
+        let node_order: Vec<u32> = if live_slots.is_none()
+            && static_ports.len() > 1
+            && !snap.node_ports_immutable_order(flat)
+        {
+            let node_guard = snap.node_ref(flat).lock();
+            node_guard
+                .ports()
+                .iter()
+                .map(|port| snap.port_id(port))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let port_count = if node_order.is_empty() {
+            static_ports.len()
+        } else {
+            node_order.len()
+        };
+
         // CSR traversal — no locks for port/edge iteration; accumulate in registers and
         // update `bary_state_mut(li, ni)` once instead of indexing per edge.
         let mut local_sum = 0.0f64;
         let mut local_deg = 0i32;
-        for &pid in snap.node_ports(flat) {
+        for port_index in 0..port_count {
+            let pid = match live_slots {
+                Some(slots) => slots[port_index].load(AtomicOrdering::Relaxed),
+                None if node_order.is_empty() => static_ports[port_index],
+                None => node_order[port_index],
+            };
             let enc = snap.port_single_non_in_layer_edge(pid);
             if enc != -1 {
                 if forward {

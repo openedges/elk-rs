@@ -20,10 +20,19 @@ pub enum SelfLoopType {
     FourSides,
 }
 
+/// Message of the Java `IllegalArgumentException` for a self loop with a port without a side.
+pub(crate) const UNDEFINED_PORT_SIDE_MESSAGE: &str = "Port sides must not contain UNDEFINED";
+
 impl SelfLoopType {
+    /// Returns the self loop type for the port sides that a self loop connects.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the port sides contain [`PortSide::Undefined`], like Java
+    /// `SelfLoopType.fromPortSides` throws an `IllegalArgumentException`.
     pub fn from_port_sides(port_sides: &HashSet<PortSide>) -> Option<SelfLoopType> {
         if port_sides.contains(&PortSide::Undefined) {
-            return None;
+            panic!("{}", UNDEFINED_PORT_SIDE_MESSAGE);
         }
 
         match port_sides.len() {
@@ -157,10 +166,9 @@ impl SelfHyperLoop {
         let mut sides = HashSet::new();
 
         for sl_port in &self.sl_ports {
+            // Java keeps a port without a side (the `assert` is off outside of tests), and
+            // `SelfLoopType.fromPortSides` then fails.
             let side = sl_port_side(sl_port);
-            if side == PortSide::Undefined {
-                continue;
-            }
             self.sl_ports_by_side
                 .entry(side)
                 .or_default()

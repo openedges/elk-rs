@@ -13,6 +13,13 @@ const EMPTY_LAYER_MESSAGE: &str = "org.eclipse.elk.core.UnsupportedGraphExceptio
      has no edge between a port and a child; ELK Java fails for the same graph with an \
      ArrayIndexOutOfBoundsException.";
 
+/// The error for a node without a layer. Java reads `n.getLayer().id` without a check.
+const NODE_WITHOUT_LAYER_MESSAGE: &str = "org.eclipse.elk.core.UnsupportedGraphException: A node \
+     that is not in a layer of its graph is reached when the sweep direction of the crossing \
+     minimization is chosen. This happens for the dummy node of a hierarchical port on a side \
+     across the layout direction; ELK Java fails for the same graph with a \
+     NullPointerException.";
+
 pub struct LayerSweepTypeDecider {
     node_info: Vec<Vec<NodeInfo>>,
     l_graph: LGraphRef,
@@ -246,7 +253,9 @@ impl LayerSweepTypeDecider {
     }
 
     fn node_info_for(&mut self, node: &LNodeRef) -> &mut NodeInfo {
-        let layer_id = layer_id(node).unwrap_or(0);
+        let Some(layer_id) = layer_id(node) else {
+            panic!("{NODE_WITHOUT_LAYER_MESSAGE}");
+        };
         let node_id = node_id(node).unwrap_or(0);
         if self.node_info.len() <= layer_id {
             self.node_info.resize(layer_id + 1, Vec::new());

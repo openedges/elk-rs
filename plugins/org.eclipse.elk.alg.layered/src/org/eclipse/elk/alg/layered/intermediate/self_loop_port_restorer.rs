@@ -127,12 +127,8 @@ fn process_node(holder: &SelfLoopHolderRef) {
             restore_ports(holder);
         }
         PortConstraints::FixedOrder | PortConstraints::FixedRatio | PortConstraints::FixedPos => {
-            debug_assert!(
-                false,
-                "hidden self-loop ports with fixed order constraints should not occur"
-            );
-            compute_self_loop_types(holder);
-            restore_ports(holder);
+            // Java: `default: assert false;`. Java runs without assertions, so nothing
+            // happens for these constraints.
         }
     }
 }

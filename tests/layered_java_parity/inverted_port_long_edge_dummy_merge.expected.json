@@ -1,0 +1,238 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered"
+  },
+  "children": [
+    {
+      "id": "n0",
+      "width": 67.0,
+      "height": 25.0,
+      "ports": [
+        {
+          "id": "n0p0",
+          "width": 5.0,
+          "height": 5.0,
+          "layoutOptions": {
+            "elk.port.side": "SOUTH"
+          },
+          "x": 31.0,
+          "y": 25.0
+        }
+      ],
+      "layoutOptions": {
+        "elk.portConstraints": "FIXED_SIDE"
+      },
+      "x": 12.0,
+      "y": 24.0
+    },
+    {
+      "id": "n1",
+      "width": 41.0,
+      "height": 45.0,
+      "ports": [
+        {
+          "id": "n1p0",
+          "width": 5.0,
+          "height": 5.0,
+          "layoutOptions": {
+            "elk.port.side": "NORTH"
+          },
+          "x": 18.0,
+          "y": -5.0
+        },
+        {
+          "id": "n1p1",
+          "width": 5.0,
+          "height": 5.0,
+          "layoutOptions": {
+            "elk.port.side": "WEST"
+          },
+          "x": -5.0,
+          "y": 20.0
+        }
+      ],
+      "layoutOptions": {
+        "elk.portConstraints": "FIXED_SIDE"
+      },
+      "x": 262.0,
+      "y": 41.5
+    },
+    {
+      "id": "n2",
+      "width": 69.0,
+      "height": 42.0,
+      "ports": [
+        {
+          "id": "n2p2",
+          "width": 5.0,
+          "height": 5.0,
+          "x": -5.0,
+          "y": 18.5
+        }
+      ],
+      "x": 154.0,
+      "y": 12.0
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "n0p0"
+      ],
+      "targets": [
+        "n1p1"
+      ],
+      "labels": [
+        {
+          "id": "e0l",
+          "text": "x",
+          "width": 22.0,
+          "height": 9.0,
+          "x": 103.0,
+          "y": 67.0
+        }
+      ],
+      "sections": [
+        {
+          "id": "e0_s0",
+          "startPoint": {
+            "x": 45.5,
+            "y": 54.0
+          },
+          "endPoint": {
+            "x": 257.0,
+            "y": 64.0
+          },
+          "bendPoints": [
+            {
+              "x": 45.5,
+              "y": 64.0
+            }
+          ],
+          "incomingShape": "n0p0",
+          "outgoingShape": "n1p1"
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e2",
+      "sources": [
+        "n0p0"
+      ],
+      "targets": [
+        "n2p2"
+      ],
+      "labels": [
+        {
+          "id": "e2l",
+          "text": "x",
+          "width": 30.0,
+          "height": 12.0,
+          "x": 99.0,
+          "y": 18.0
+        }
+      ],
+      "sections": [
+        {
+          "id": "e2_s0",
+          "startPoint": {
+            "x": 45.5,
+            "y": 54.0
+          },
+          "endPoint": {
+            "x": 149.0,
+            "y": 33.0
+          },
+          "bendPoints": [
+            {
+              "x": 45.5,
+              "y": 64.0
+            },
+            {
+              "x": 89.0,
+              "y": 64.0
+            },
+            {
+              "x": 89.0,
+              "y": 33.0
+            }
+          ],
+          "incomingShape": "n0p0",
+          "outgoingShape": "n2p2"
+        }
+      ],
+      "junctionPoints": [
+        {
+          "x": 89.0,
+          "y": 64.0
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e3",
+      "sources": [
+        "n2p2"
+      ],
+      "targets": [
+        "n1p1"
+      ],
+      "labels": [
+        {
+          "id": "e3l",
+          "text": "x",
+          "width": 12.0,
+          "height": 10.0,
+          "layoutOptions": {
+            "elk.edgeLabels.placement": "HEAD"
+          },
+          "x": 243.0,
+          "y": 67.0
+        }
+      ],
+      "sections": [
+        {
+          "id": "e3_s0",
+          "startPoint": {
+            "x": 149.0,
+            "y": 33.0
+          },
+          "endPoint": {
+            "x": 257.0,
+            "y": 64.0
+          },
+          "bendPoints": [
+            {
+              "x": 139.0,
+              "y": 33.0
+            },
+            {
+              "x": 139.0,
+              "y": 64.0
+            }
+          ],
+          "incomingShape": "n2p2",
+          "outgoingShape": "n1p1"
+        }
+      ],
+      "junctionPoints": [
+        {
+          "x": 139.0,
+          "y": 33.0
+        },
+        {
+          "x": 139.0,
+          "y": 64.0
+        }
+      ],
+      "container": "root"
+    }
+  ],
+  "x": 0.0,
+  "y": 0.0,
+  "width": 315.0,
+  "height": 98.5
+}

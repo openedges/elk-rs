@@ -54,7 +54,7 @@ const OUTPUT_PC: &str = r#"{
           "id": "x",
           "width": 50,
           "x": 12,
-          "y": 24
+          "y": 39
         },
         {
           "children": [
@@ -63,14 +63,14 @@ const OUTPUT_PC: &str = r#"{
               "id": "y",
               "width": 50,
               "x": 12,
-              "y": 27
+              "y": 12
             },
             {
               "height": 90,
               "id": "z",
               "width": 50,
               "x": 82,
-              "y": 12
+              "y": 27
             }
           ],
           "edges": [
@@ -81,14 +81,14 @@ const OUTPUT_PC: &str = r#"{
                 {
                   "endPoint": {
                     "x": 82,
-                    "y": 72
+                    "y": 57
                   },
                   "id": "e1_s0",
                   "incomingShape": "y",
                   "outgoingShape": "z",
                   "startPoint": {
                     "x": 62,
-                    "y": 72
+                    "y": 57
                   }
                 }
               ],
@@ -108,7 +108,7 @@ const OUTPUT_PC: &str = r#"{
                   "text": "e2",
                   "width": 20,
                   "x": 82,
-                  "y": 39
+                  "y": 102
                 }
               ],
               "sections": [
@@ -116,31 +116,31 @@ const OUTPUT_PC: &str = r#"{
                   "bendPoints": [
                     {
                       "x": 112,
-                      "y": 54
+                      "y": 99
                     },
                     {
                       "x": 112,
-                      "y": 28
+                      "y": 124
                     },
                     {
                       "x": 215,
-                      "y": 28
+                      "y": 124
                     },
                     {
                       "x": 215,
-                      "y": 54
+                      "y": 99
                     }
                   ],
                   "endPoint": {
                     "x": 225,
-                    "y": 54
+                    "y": 99
                   },
                   "id": "e2_s0",
                   "incomingShape": "x",
                   "outgoingShape": "z",
                   "startPoint": {
                     "x": 62,
-                    "y": 54
+                    "y": 99
                   }
                 }
               ],
@@ -158,14 +158,14 @@ const OUTPUT_PC: &str = r#"{
                 {
                   "endPoint": {
                     "x": 133,
-                    "y": 84
+                    "y": 69
                   },
                   "id": "e3_s0",
                   "incomingShape": "x",
                   "outgoingShape": "p",
                   "startPoint": {
                     "x": 62,
-                    "y": 84
+                    "y": 69
                   }
                 }
               ],
@@ -183,14 +183,14 @@ const OUTPUT_PC: &str = r#"{
                 {
                   "endPoint": {
                     "x": 12,
-                    "y": 72
+                    "y": 57
                   },
                   "id": "e4_s0",
                   "incomingShape": "p",
                   "outgoingShape": "y",
                   "startPoint": {
                     "x": -10,
-                    "y": 72
+                    "y": 57
                   }
                 }
               ],
@@ -228,7 +228,7 @@ const OUTPUT_PC: &str = r#"{
               ],
               "width": 10,
               "x": -10,
-              "y": 67
+              "y": 52
             }
           ],
           "width": 144,
@@ -265,7 +265,7 @@ const OUTPUT_PP: &str = r#"{
           "id": "x",
           "width": 50,
           "x": 12,
-          "y": 24
+          "y": 39
         },
         {
           "children": [
@@ -274,14 +274,14 @@ const OUTPUT_PP: &str = r#"{
               "id": "y",
               "width": 50,
               "x": 12,
-              "y": 27
+              "y": 12
             },
             {
               "height": 90,
               "id": "z",
               "width": 50,
               "x": 82,
-              "y": 12
+              "y": 27
             }
           ],
           "edges": [
@@ -291,14 +291,14 @@ const OUTPUT_PP: &str = r#"{
                 {
                   "endPoint": {
                     "x": 82,
-                    "y": 72
+                    "y": 57
                   },
                   "id": "e1_s0",
                   "incomingShape": "y",
                   "outgoingShape": "z",
                   "startPoint": {
                     "x": 62,
-                    "y": 72
+                    "y": 57
                   }
                 }
               ],
@@ -317,7 +317,7 @@ const OUTPUT_PP: &str = r#"{
                   "text": "e2",
                   "width": 20,
                   "x": -61,
-                  "y": 27
+                  "y": 90
                 }
               ],
               "sections": [
@@ -325,31 +325,31 @@ const OUTPUT_PP: &str = r#"{
                   "bendPoints": [
                     {
                       "x": -31,
-                      "y": 42
+                      "y": 87
                     },
                     {
                       "x": -31,
-                      "y": 16
+                      "y": 112
                     },
                     {
                       "x": 72,
-                      "y": 16
+                      "y": 112
                     },
                     {
                       "x": 72,
-                      "y": 42
+                      "y": 87
                     }
                   ],
                   "endPoint": {
                     "x": 82,
-                    "y": 42
+                    "y": 87
                   },
                   "id": "e2_s0",
                   "incomingShape": "x",
                   "outgoingShape": "z",
                   "startPoint": {
                     "x": -81,
-                    "y": 42
+                    "y": 87
                   }
                 }
               ],
@@ -366,14 +366,14 @@ const OUTPUT_PP: &str = r#"{
                 {
                   "endPoint": {
                     "x": -10,
-                    "y": 72
+                    "y": 57
                   },
                   "id": "e3_s0",
                   "incomingShape": "x",
                   "outgoingShape": "p",
                   "startPoint": {
                     "x": -81,
-                    "y": 72
+                    "y": 57
                   }
                 }
               ],
@@ -390,14 +390,14 @@ const OUTPUT_PP: &str = r#"{
                 {
                   "endPoint": {
                     "x": 12,
-                    "y": 72
+                    "y": 57
                   },
                   "id": "e4_s0",
                   "incomingShape": "p",
                   "outgoingShape": "y",
                   "startPoint": {
                     "x": -10,
-                    "y": 72
+                    "y": 57
                   }
                 }
               ],
@@ -435,7 +435,7 @@ const OUTPUT_PP: &str = r#"{
               ],
               "width": 10,
               "x": -10,
-              "y": 67
+              "y": 52
             }
           ],
           "width": 144,
@@ -472,7 +472,7 @@ const OUTPUT_PR: &str = r#"{
           "id": "x",
           "width": 50,
           "x": 12,
-          "y": 24
+          "y": 39
         },
         {
           "children": [
@@ -481,14 +481,14 @@ const OUTPUT_PR: &str = r#"{
               "id": "y",
               "width": 50,
               "x": 12,
-              "y": 27
+              "y": 12
             },
             {
               "height": 90,
               "id": "z",
               "width": 50,
               "x": 82,
-              "y": 12
+              "y": 27
             }
           ],
           "edges": [
@@ -498,14 +498,14 @@ const OUTPUT_PR: &str = r#"{
                 {
                   "endPoint": {
                     "x": 237,
-                    "y": 96
+                    "y": 81
                   },
                   "id": "e1_s0",
                   "incomingShape": "y",
                   "outgoingShape": "z",
                   "startPoint": {
                     "x": 217,
-                    "y": 96
+                    "y": 81
                   }
                 }
               ],
@@ -524,7 +524,7 @@ const OUTPUT_PR: &str = r#"{
                   "text": "e2",
                   "width": 20,
                   "x": 94,
-                  "y": 51
+                  "y": 114
                 }
               ],
               "sections": [
@@ -532,31 +532,31 @@ const OUTPUT_PR: &str = r#"{
                   "bendPoints": [
                     {
                       "x": 124,
-                      "y": 66
+                      "y": 111
                     },
                     {
                       "x": 124,
-                      "y": 40
+                      "y": 136
                     },
                     {
                       "x": 227,
-                      "y": 40
+                      "y": 136
                     },
                     {
                       "x": 227,
-                      "y": 66
+                      "y": 111
                     }
                   ],
                   "endPoint": {
                     "x": 237,
-                    "y": 66
+                    "y": 111
                   },
                   "id": "e2_s0",
                   "incomingShape": "x",
                   "outgoingShape": "z",
                   "startPoint": {
                     "x": 74,
-                    "y": 66
+                    "y": 111
                   }
                 }
               ],
@@ -573,14 +573,14 @@ const OUTPUT_PR: &str = r#"{
                 {
                   "endPoint": {
                     "x": 145,
-                    "y": 96
+                    "y": 81
                   },
                   "id": "e3_s0",
                   "incomingShape": "x",
                   "outgoingShape": "p",
                   "startPoint": {
                     "x": 74,
-                    "y": 96
+                    "y": 81
                   }
                 }
               ],
@@ -597,14 +597,14 @@ const OUTPUT_PR: &str = r#"{
                 {
                   "endPoint": {
                     "x": 167,
-                    "y": 96
+                    "y": 81
                   },
                   "id": "e4_s0",
                   "incomingShape": "p",
                   "outgoingShape": "y",
                   "startPoint": {
                     "x": 145,
-                    "y": 96
+                    "y": 81
                   }
                 }
               ],
@@ -642,7 +642,7 @@ const OUTPUT_PR: &str = r#"{
               ],
               "width": 10,
               "x": -10,
-              "y": 67
+              "y": 52
             }
           ],
           "width": 144,
@@ -679,7 +679,7 @@ const OUTPUT_RC: &str = r#"{
           "id": "x",
           "width": 50,
           "x": 24,
-          "y": 36
+          "y": 51
         },
         {
           "children": [
@@ -688,14 +688,14 @@ const OUTPUT_RC: &str = r#"{
               "id": "y",
               "width": 50,
               "x": 167,
-              "y": 51
+              "y": 36
             },
             {
               "height": 90,
               "id": "z",
               "width": 50,
               "x": 237,
-              "y": 36
+              "y": 51
             }
           ],
           "edges": [
@@ -706,14 +706,14 @@ const OUTPUT_RC: &str = r#"{
                 {
                   "endPoint": {
                     "x": 82,
-                    "y": 72
+                    "y": 57
                   },
                   "id": "e1_s0",
                   "incomingShape": "y",
                   "outgoingShape": "z",
                   "startPoint": {
                     "x": 62,
-                    "y": 72
+                    "y": 57
                   }
                 }
               ],
@@ -733,7 +733,7 @@ const OUTPUT_RC: &str = r#"{
                   "text": "e2",
                   "width": 20,
                   "x": 82,
-                  "y": 39
+                  "y": 102
                 }
               ],
               "sections": [
@@ -741,31 +741,31 @@ const OUTPUT_RC: &str = r#"{
                   "bendPoints": [
                     {
                       "x": 112,
-                      "y": 54
+                      "y": 99
                     },
                     {
                       "x": 112,
-                      "y": 28
+                      "y": 124
                     },
                     {
                       "x": 215,
-                      "y": 28
+                      "y": 124
                     },
                     {
                       "x": 215,
-                      "y": 54
+                      "y": 99
                     }
                   ],
                   "endPoint": {
                     "x": 225,
-                    "y": 54
+                    "y": 99
                   },
                   "id": "e2_s0",
                   "incomingShape": "x",
                   "outgoingShape": "z",
                   "startPoint": {
                     "x": 62,
-                    "y": 54
+                    "y": 99
                   }
                 }
               ],
@@ -783,14 +783,14 @@ const OUTPUT_RC: &str = r#"{
                 {
                   "endPoint": {
                     "x": 133,
-                    "y": 84
+                    "y": 69
                   },
                   "id": "e3_s0",
                   "incomingShape": "x",
                   "outgoingShape": "p",
                   "startPoint": {
                     "x": 62,
-                    "y": 84
+                    "y": 69
                   }
                 }
               ],
@@ -808,14 +808,14 @@ const OUTPUT_RC: &str = r#"{
                 {
                   "endPoint": {
                     "x": 12,
-                    "y": 72
+                    "y": 57
                   },
                   "id": "e4_s0",
                   "incomingShape": "p",
                   "outgoingShape": "y",
                   "startPoint": {
                     "x": -10,
-                    "y": 72
+                    "y": 57
                   }
                 }
               ],
@@ -848,12 +848,12 @@ const OUTPUT_RC: &str = r#"{
                   "text": "p",
                   "width": 10,
                   "x": 134,
-                  "y": 78
+                  "y": 63
                 }
               ],
               "width": 10,
               "x": 145,
-              "y": 91
+              "y": 76
             }
           ],
           "width": 144,
@@ -890,7 +890,7 @@ const OUTPUT_RP: &str = r#"{
           "id": "x",
           "width": 50,
           "x": 24,
-          "y": 36
+          "y": 51
         },
         {
           "children": [
@@ -899,14 +899,14 @@ const OUTPUT_RP: &str = r#"{
               "id": "y",
               "width": 50,
               "x": 167,
-              "y": 51
+              "y": 36
             },
             {
               "height": 90,
               "id": "z",
               "width": 50,
               "x": 237,
-              "y": 36
+              "y": 51
             }
           ],
           "edges": [
@@ -916,14 +916,14 @@ const OUTPUT_RP: &str = r#"{
                 {
                   "endPoint": {
                     "x": 82,
-                    "y": 72
+                    "y": 57
                   },
                   "id": "e1_s0",
                   "incomingShape": "y",
                   "outgoingShape": "z",
                   "startPoint": {
                     "x": 62,
-                    "y": 72
+                    "y": 57
                   }
                 }
               ],
@@ -942,7 +942,7 @@ const OUTPUT_RP: &str = r#"{
                   "text": "e2",
                   "width": 20,
                   "x": -61,
-                  "y": 27
+                  "y": 90
                 }
               ],
               "sections": [
@@ -950,31 +950,31 @@ const OUTPUT_RP: &str = r#"{
                   "bendPoints": [
                     {
                       "x": -31,
-                      "y": 42
+                      "y": 87
                     },
                     {
                       "x": -31,
-                      "y": 16
+                      "y": 112
                     },
                     {
                       "x": 72,
-                      "y": 16
+                      "y": 112
                     },
                     {
                       "x": 72,
-                      "y": 42
+                      "y": 87
                     }
                   ],
                   "endPoint": {
                     "x": 82,
-                    "y": 42
+                    "y": 87
                   },
                   "id": "e2_s0",
                   "incomingShape": "x",
                   "outgoingShape": "z",
                   "startPoint": {
                     "x": -81,
-                    "y": 42
+                    "y": 87
                   }
                 }
               ],
@@ -991,14 +991,14 @@ const OUTPUT_RP: &str = r#"{
                 {
                   "endPoint": {
                     "x": -10,
-                    "y": 72
+                    "y": 57
                   },
                   "id": "e3_s0",
                   "incomingShape": "x",
                   "outgoingShape": "p",
                   "startPoint": {
                     "x": -81,
-                    "y": 72
+                    "y": 57
                   }
                 }
               ],
@@ -1015,14 +1015,14 @@ const OUTPUT_RP: &str = r#"{
                 {
                   "endPoint": {
                     "x": 12,
-                    "y": 72
+                    "y": 57
                   },
                   "id": "e4_s0",
                   "incomingShape": "p",
                   "outgoingShape": "y",
                   "startPoint": {
                     "x": -10,
-                    "y": 72
+                    "y": 57
                   }
                 }
               ],
@@ -1055,12 +1055,12 @@ const OUTPUT_RP: &str = r#"{
                   "text": "p",
                   "width": 10,
                   "x": 134,
-                  "y": 78
+                  "y": 63
                 }
               ],
               "width": 10,
               "x": 145,
-              "y": 91
+              "y": 76
             }
           ],
           "width": 144,
@@ -1097,7 +1097,7 @@ const OUTPUT_RR: &str = r#"{
           "id": "x",
           "width": 50,
           "x": 24,
-          "y": 36
+          "y": 51
         },
         {
           "children": [
@@ -1106,14 +1106,14 @@ const OUTPUT_RR: &str = r#"{
               "id": "y",
               "width": 50,
               "x": 167,
-              "y": 51
+              "y": 36
             },
             {
               "height": 90,
               "id": "z",
               "width": 50,
               "x": 237,
-              "y": 36
+              "y": 51
             }
           ],
           "edges": [
@@ -1123,14 +1123,14 @@ const OUTPUT_RR: &str = r#"{
                 {
                   "endPoint": {
                     "x": 237,
-                    "y": 96
+                    "y": 81
                   },
                   "id": "e1_s0",
                   "incomingShape": "y",
                   "outgoingShape": "z",
                   "startPoint": {
                     "x": 217,
-                    "y": 96
+                    "y": 81
                   }
                 }
               ],
@@ -1149,7 +1149,7 @@ const OUTPUT_RR: &str = r#"{
                   "text": "e2",
                   "width": 20,
                   "x": 94,
-                  "y": 51
+                  "y": 114
                 }
               ],
               "sections": [
@@ -1157,31 +1157,31 @@ const OUTPUT_RR: &str = r#"{
                   "bendPoints": [
                     {
                       "x": 124,
-                      "y": 66
+                      "y": 111
                     },
                     {
                       "x": 124,
-                      "y": 40
+                      "y": 136
                     },
                     {
                       "x": 227,
-                      "y": 40
+                      "y": 136
                     },
                     {
                       "x": 227,
-                      "y": 66
+                      "y": 111
                     }
                   ],
                   "endPoint": {
                     "x": 237,
-                    "y": 66
+                    "y": 111
                   },
                   "id": "e2_s0",
                   "incomingShape": "x",
                   "outgoingShape": "z",
                   "startPoint": {
                     "x": 74,
-                    "y": 66
+                    "y": 111
                   }
                 }
               ],
@@ -1198,14 +1198,14 @@ const OUTPUT_RR: &str = r#"{
                 {
                   "endPoint": {
                     "x": 145,
-                    "y": 96
+                    "y": 81
                   },
                   "id": "e3_s0",
                   "incomingShape": "x",
                   "outgoingShape": "p",
                   "startPoint": {
                     "x": 74,
-                    "y": 96
+                    "y": 81
                   }
                 }
               ],
@@ -1222,14 +1222,14 @@ const OUTPUT_RR: &str = r#"{
                 {
                   "endPoint": {
                     "x": 167,
-                    "y": 96
+                    "y": 81
                   },
                   "id": "e4_s0",
                   "incomingShape": "p",
                   "outgoingShape": "y",
                   "startPoint": {
                     "x": 145,
-                    "y": 96
+                    "y": 81
                   }
                 }
               ],
@@ -1262,12 +1262,12 @@ const OUTPUT_RR: &str = r#"{
                   "text": "p",
                   "width": 10,
                   "x": 134,
-                  "y": 78
+                  "y": 63
                 }
               ],
               "width": 10,
               "x": 145,
-              "y": 91
+              "y": 76
             }
           ],
           "width": 144,

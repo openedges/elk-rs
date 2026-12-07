@@ -1,0 +1,131 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.hierarchyHandling": "INCLUDE_CHILDREN",
+    "elk.layered.considerModelOrder.strategy": "PREFER_EDGES",
+    "elk.layered.mergeEdges": "true"
+  },
+  "children": [
+    {
+      "id": "n0",
+      "width": 26.0,
+      "height": 53.0,
+      "x": 12.0,
+      "y": 12.0
+    },
+    {
+      "id": "n1",
+      "children": [
+        {
+          "id": "n2",
+          "width": 31.0,
+          "height": 33.0,
+          "x": 12.0,
+          "y": 12.0
+        }
+      ],
+      "x": 63.0,
+      "y": 15.5,
+      "width": 55.0,
+      "height": 57.0
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n1"
+      ],
+      "sections": [
+        {
+          "id": "e0_s0",
+          "startPoint": {
+            "x": 38.0,
+            "y": 38.5
+          },
+          "endPoint": {
+            "x": 63.0,
+            "y": 28.5
+          },
+          "bendPoints": [
+            {
+              "x": 48.0,
+              "y": 38.5
+            },
+            {
+              "x": 48.0,
+              "y": 28.5
+            }
+          ],
+          "incomingShape": "n0",
+          "outgoingShape": "n1"
+        }
+      ],
+      "junctionPoints": [
+        {
+          "x": 48.0,
+          "y": 38.5
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e2",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n2"
+      ],
+      "sections": [
+        {
+          "id": "e2_s0",
+          "startPoint": {
+            "x": 38.0,
+            "y": 38.5
+          },
+          "endPoint": {
+            "x": 75.0,
+            "y": 38.5
+          },
+          "incomingShape": "n0",
+          "outgoingShape": "n2"
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e3",
+      "sources": [
+        "n1"
+      ],
+      "targets": [
+        "n2"
+      ],
+      "sections": [
+        {
+          "id": "e3_s0",
+          "startPoint": {
+            "x": 0.0,
+            "y": 34.0
+          },
+          "endPoint": {
+            "x": 12.0,
+            "y": 34.0
+          },
+          "incomingShape": "n1",
+          "outgoingShape": "n2"
+        }
+      ],
+      "container": "n1"
+    }
+  ],
+  "x": 0.0,
+  "y": 0.0,
+  "width": 130.0,
+  "height": 84.5
+}

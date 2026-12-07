@@ -1,0 +1,83 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.hierarchyHandling": "INCLUDE_CHILDREN",
+    "elk.direction": "DOWN"
+  },
+  "children": [
+    {
+      "id": "n1",
+      "ports": [
+        {
+          "id": "p2",
+          "width": 5.0,
+          "height": 5.0,
+          "x": -5.0,
+          "y": 14.666666666666668
+        },
+        {
+          "id": "p3",
+          "width": 5.0,
+          "height": 5.0,
+          "x": -5.0,
+          "y": 34.333333333333336
+        }
+      ],
+      "children": [
+        {
+          "id": "n2",
+          "width": 30.0,
+          "height": 30.0,
+          "x": 12.0,
+          "y": 12.0
+        }
+      ],
+      "edges": [
+        {
+          "id": "e",
+          "sources": [
+            "p2"
+          ],
+          "targets": [
+            "p3"
+          ],
+          "sections": [
+            {
+              "id": "e_s0",
+              "startPoint": {
+                "x": 22.0,
+                "y": 29.166666666666668
+              },
+              "endPoint": {
+                "x": 22.0,
+                "y": 48.833333333333336
+              },
+              "bendPoints": [
+                {
+                  "x": 12.0,
+                  "y": 29.166666666666668
+                },
+                {
+                  "x": 12.0,
+                  "y": 48.833333333333336
+                }
+              ],
+              "incomingShape": "p2",
+              "outgoingShape": "p3"
+            }
+          ],
+          "container": "root"
+        }
+      ],
+      "x": 27.0,
+      "y": 12.0,
+      "width": 54.0,
+      "height": 54.0
+    }
+  ],
+  "x": 0.0,
+  "y": 0.0,
+  "width": 93.0,
+  "height": 78.0
+}

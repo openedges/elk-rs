@@ -24,6 +24,7 @@ pub mod exclusive_bounds;
 pub mod fixed_layout_provider;
 pub mod instance_pool;
 pub mod internal;
+pub mod java_tim_sort;
 pub mod maybe;
 pub mod pair;
 pub mod persistence;

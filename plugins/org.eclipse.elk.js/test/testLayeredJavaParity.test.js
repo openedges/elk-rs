@@ -53,12 +53,18 @@ const layoutCases = Object.keys(javaResults).filter((name) => javaResults[name] 
 // - JavaScript has no `float`, so elkjs does not round the row width of the connected
 //   components to a `float` as Java does.
 // - elkjs leaves a coordinate of a root port that the input does not set as `null`.
+// - With `considerModelOrder.strategy`, Java sorts the ports of a node with `Collections.sort`
+//   (TimSort) and a comparator that answers "less" for both orders of two ports it cannot tell
+//   apart. The sort of elkjs compares such a pair in the other order and keeps the ports where
+//   TimSort swaps them.
 const elkjsDiffersFromJava = new Set([
   'component_row_width_float',
   'root_port_edge',
   'root_port_edge_reversed',
   'root_port_edge_down',
   'root_port_edge_include_children',
+  'model_order_parallel_edges',
+  'include_children_model_order_merge_edges',
 ]);
 
 // A hierarchical port with a fixed side across the layout direction: ELK Java fails in the
@@ -67,6 +73,14 @@ const greedySwitchPortError =
   'org.eclipse.elk.core.UnsupportedGraphException: The greedy switch crossing counter has no position for the port';
 const splinePortError =
   'org.eclipse.elk.core.UnsupportedGraphException: The spline edge router has no y coordinate for a port';
+
+// ELK Java fails in `SelfLoopType.fromPortSides`. The error keeps the Java message.
+const undefinedPortSideError =
+  'org.eclipse.elk.core.UnsupportedConfigurationException: Port sides must not contain UNDEFINED';
+
+// ELK Java fails in `ElkGraphUtil.getSourceNode`. The error keeps the Java message.
+const notSimpleEdgeError =
+  "org.eclipse.elk.core.UnsupportedConfigurationException: Passed edge is not 'simple'.";
 
 // What the backends must report for the graphs that ELK Java does not lay out.
 const errorCases = {
@@ -82,6 +96,20 @@ const errorCases = {
   hierarchical_port_across_direction_polyline_down: greedySwitchPortError,
   hierarchical_port_across_direction_splines: splinePortError,
   hierarchical_port_across_direction_splines_down: splinePortError,
+  // An edge between two children of a compound node that is excluded from layout.
+  include_children_no_layout_compound_edge:
+    'org.eclipse.elk.core.UnsupportedGraphException: The source of edge e could not be found',
+  // A self loop between two ports without a side on a node with fixed port sides.
+  self_loop_ports_without_side_fixed_side: undefinedPortSideError,
+  self_loop_ports_without_side_fixed_side_right: undefinedPortSideError,
+  // The dummy node of a hierarchical port that is not in a layer of its graph.
+  hierarchical_port_dummy_without_layer:
+    'org.eclipse.elk.core.UnsupportedGraphException: A node that is not in a layer of its graph is reached',
+  // An edge with two sources or two targets. The flat import keeps the Java message.
+  hyperedge_two_sources: notSimpleEdgeError,
+  hyperedge_two_targets: notSimpleEdgeError,
+  include_children_hyperedge_two_sources:
+    'org.eclipse.elk.core.UnsupportedGraphException: Hyperedges are not supported.',
 };
 
 const clone = (graph) => JSON.parse(JSON.stringify(graph));
@@ -141,7 +169,7 @@ describe('layered Java reference cases (ELK 0.12.2 parity)', () => {
       .map((fileName) => fileName.replace('.input.json', ''))
       .sort();
     expect(inputs).toEqual(Object.keys(javaResults).sort());
-    expect(layoutCases).toHaveLength(41);
+    expect(layoutCases).toHaveLength(63);
     expect(Object.keys(errorCases).sort()).toEqual(
       Object.keys(javaResults).filter((name) => javaResults[name] !== 'layout').sort(),
     );
@@ -168,7 +196,7 @@ describe('layered Java reference cases (ELK 0.12.2 parity)', () => {
     it(`rejects ${name} like ELK Java`, async () => {
       // ELK Java fails for the graph with the exception in `references.json`, and so does
       // elkjs. The backends used to return a layout.
-      expect(javaResults[name]).toMatch(/^java\.lang\./);
+      expect(javaResults[name]).toMatch(/^(java\.lang|org\.eclipse\.elk\.core)\./);
       const input = readFixture(`${name}.input.json`);
 
       await expect(elkjs.layout(clone(input))).rejects.toBeDefined();

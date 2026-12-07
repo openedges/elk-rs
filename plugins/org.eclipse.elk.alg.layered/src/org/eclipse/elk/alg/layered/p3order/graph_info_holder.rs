@@ -56,8 +56,12 @@ pub struct GraphInfoHolder {
     port_influence: f64,
     thoroughness: i32,
     random: Random,
-    first_try_with_initial_order: bool,
-    second_try_with_initial_order: bool,
+    /// Java keeps `FIRST_TRY_WITH_INITIAL_ORDER` and `SECOND_TRY_WITH_INITIAL_ORDER` on
+    /// the graph. Both properties are declared with the id `firstTryWithInitialOrder`,
+    /// and Java properties are equal by id, so they are one value: a write to either
+    /// name changes what both names read. The second try that keeps the initial order
+    /// therefore never runs in Java, and this field is that one value.
+    try_with_initial_order: bool,
     snapshot: Arc<CrossMinSnapshot>,
     arena_sync: Option<Arc<ArenaSync>>,
 }
@@ -347,8 +351,7 @@ impl GraphInfoHolder {
             port_influence,
             thoroughness,
             random: random.clone(),
-            first_try_with_initial_order: false,
-            second_try_with_initial_order: false,
+            try_with_initial_order: false,
             snapshot: empty_snapshot,
             arena_sync: None,
         };
@@ -669,19 +672,21 @@ impl GraphInfoHolder {
     }
 
     pub fn first_try_with_initial_order(&self) -> bool {
-        self.first_try_with_initial_order
+        self.try_with_initial_order
     }
 
+    /// Reads the same value as [`Self::first_try_with_initial_order`], as in Java.
     pub fn second_try_with_initial_order(&self) -> bool {
-        self.second_try_with_initial_order
+        self.try_with_initial_order
     }
 
     pub fn set_first_try_with_initial_order(&mut self, value: bool) {
-        self.first_try_with_initial_order = value;
+        self.try_with_initial_order = value;
     }
 
+    /// Writes the same value as [`Self::set_first_try_with_initial_order`], as in Java.
     pub fn set_second_try_with_initial_order(&mut self, value: bool) {
-        self.second_try_with_initial_order = value;
+        self.try_with_initial_order = value;
     }
 
     pub fn set_parent_graph_index(&mut self, value: Option<usize>) {
