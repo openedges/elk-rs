@@ -1,0 +1,74 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.layered.layering.nodePromotion.strategy": "MODEL_ORDER_LEFT_TO_RIGHT",
+    "elk.layered.considerModelOrder.strategy": "PREFER_NODES"
+  },
+  "children": [
+    {
+      "id": "n1",
+      "width": 30,
+      "height": 30
+    },
+    {
+      "id": "n3",
+      "width": 30,
+      "height": 30
+    },
+    {
+      "id": "n7",
+      "width": 30,
+      "height": 30
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "n3"
+      ],
+      "targets": [
+        "n7"
+      ]
+    },
+    {
+      "id": "e3",
+      "sources": [
+        "n3"
+      ],
+      "targets": [
+        "n7"
+      ],
+      "labels": [
+        {
+          "id": "e3l0",
+          "text": "x",
+          "width": 18,
+          "height": 10,
+          "layoutOptions": {
+            "elk.edgeLabels.placement": "CENTER"
+          }
+        }
+      ]
+    },
+    {
+      "id": "e5",
+      "sources": [
+        "n1"
+      ],
+      "targets": [
+        "n3"
+      ]
+    },
+    {
+      "id": "e11",
+      "sources": [
+        "n7"
+      ],
+      "targets": [
+        "n1"
+      ]
+    }
+  ]
+}

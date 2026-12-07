@@ -1,9 +1,10 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use org_eclipse_elk_alg_common::org::eclipse::elk::alg::common::spore::Node;
 use org_eclipse_elk_alg_common::org::eclipse::elk::alg::common::t_edge::TEdge;
 use org_eclipse_elk_alg_common::org::eclipse::elk::alg::common::tree::Tree;
 use org_eclipse_elk_core::org::eclipse::elk::core::math::KVector;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_hash_set::JavaHashSet;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::{MapPropertyHolder, Property};
 
 use crate::org::eclipse::elk::alg::spore::options::{
@@ -13,7 +14,7 @@ use crate::org::eclipse::elk::alg::spore::options::{
 pub struct Graph {
     properties: MapPropertyHolder,
     pub vertices: Vec<Node>,
-    pub t_edges: Option<HashSet<TEdge>>,
+    pub t_edges: Option<JavaHashSet<TEdge>>,
     pub tree_construction_strategy: TreeConstructionStrategy,
     pub tree: Option<Tree<Node>>,
     pub compaction_strategy: CompactionStrategy,

@@ -1,0 +1,72 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.hierarchyHandling": "INCLUDE_CHILDREN"
+  },
+  "children": [
+    {
+      "id": "n0",
+      "children": [
+        {
+          "id": "n2",
+          "children": [
+            {
+              "id": "n3",
+              "width": 47,
+              "height": 31,
+              "ports": [
+                {
+                  "id": "n3p1",
+                  "width": 5,
+                  "height": 5
+                }
+              ]
+            }
+          ],
+          "edges": []
+        },
+        {
+          "id": "n5",
+          "children": [],
+          "edges": []
+        }
+      ],
+      "edges": [
+        {
+          "id": "e1",
+          "sources": [
+            "n3p1"
+          ],
+          "targets": [
+            "n8"
+          ]
+        },
+        {
+          "id": "e4",
+          "sources": [
+            "n5"
+          ],
+          "targets": [
+            "n3p1"
+          ]
+        },
+        {
+          "id": "e5",
+          "sources": [
+            "n8"
+          ],
+          "targets": [
+            "n3"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n8",
+      "width": 39,
+      "height": 36
+    }
+  ],
+  "edges": []
+}

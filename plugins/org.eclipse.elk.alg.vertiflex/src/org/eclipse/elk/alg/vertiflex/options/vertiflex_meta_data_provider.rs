@@ -43,6 +43,11 @@ fn register_algorithm(registry: &mut dyn LayoutMetaDataRegistry) {
     registry.register_algorithm(data);
 }
 
+const EDGE_ROUTING_STRATEGIES: [(&str, EdgeRoutingStrategy); 2] = [
+    ("STRAIGHT", EdgeRoutingStrategy::Straight),
+    ("BEND", EdgeRoutingStrategy::Bend),
+];
+
 fn register_options(registry: &mut dyn LayoutMetaDataRegistry) {
     register_option(
         registry,
@@ -146,6 +151,10 @@ fn register_option<T: Clone + Send + Sync + 'static>(
     }
     if lower_bound.is_some() {
         builder = builder.lower_bound(lower_bound);
+    }
+    // Java: the option class of an enumeration option (`LayoutOptionData.enumForString`).
+    if TypeId::of::<T>() == TypeId::of::<EdgeRoutingStrategy>() {
+        builder = builder.enum_constants(&EDGE_ROUTING_STRATEGIES);
     }
     registry.register_option(builder.create());
 }

@@ -72,8 +72,12 @@ impl LongEdgeJoiner {
             let Some(surviving_edge) = west_port.lock().incoming_edges().first().cloned() else {
                 break;
             };
+            // Java `outputPortEdges.get(0)` fails when the dummy node has fewer outgoing than
+            // incoming edges, which single-edge wrapping can leave behind.
             let Some(dropped_edge) = east_port.lock().outgoing_edges().first().cloned() else {
-                break;
+                panic!(
+                    "org.eclipse.elk.core.UnsupportedGraphException: A long edge dummy node has more incoming than outgoing edges."
+                );
             };
 
             let dropped_target = dropped_edge

@@ -25,12 +25,11 @@ impl SccNodeTypeCycleBreaker {
         big_offset: i32,
         rev_edges: &mut Vec<crate::org::eclipse::elk::alg::layered::graph::LEdgeRef>,
     ) {
-        let preferred_source = layered_graph
-            .get_property(LayeredOptions::GROUP_MODEL_ORDER_CB_PREFERRED_SOURCE_ID)
-            .unwrap_or(0);
-        let preferred_target = layered_graph
-            .get_property(LayeredOptions::GROUP_MODEL_ORDER_CB_PREFERRED_TARGET_ID)
-            .unwrap_or(0);
+        // The two options have no default value: Java reads `null` when they are not set.
+        let preferred_source =
+            layered_graph.get_property(LayeredOptions::GROUP_MODEL_ORDER_CB_PREFERRED_SOURCE_ID);
+        let preferred_target =
+            layered_graph.get_property(LayeredOptions::GROUP_MODEL_ORDER_CB_PREFERRED_TARGET_ID);
 
         for component in strongly_connected_components {
             if component.len() <= 1 {
@@ -65,7 +64,7 @@ impl SccNodeTypeCycleBreaker {
                 continue;
             };
 
-            if node_group_model_order_id(&min_node) == preferred_source {
+            if same_integer_object(node_group_model_order_id(&min_node), preferred_source) {
                 let incoming_edges = min_node
                     .lock().incoming_edges();
                 for edge in incoming_edges {
@@ -85,7 +84,7 @@ impl SccNodeTypeCycleBreaker {
                 continue;
             }
 
-            if node_group_model_order_id(&max_node) == preferred_target {
+            if same_integer_object(node_group_model_order_id(&max_node), preferred_target) {
                 let outgoing_edges = max_node
                     .lock().outgoing_edges();
                 for edge in outgoing_edges {
@@ -145,6 +144,14 @@ impl SccNodeTypeCycleBreaker {
             }
         }
     }
+}
+
+/// Java compares the group id of the node with the preferred id with `==` on two `Integer`
+/// objects. That is false when the preferred id is not set (`null`), and for two equal values
+/// it is true only inside the range that `Integer.valueOf` caches (-128 to 127): the two values
+/// are parsed from different options, so outside that range they are two objects.
+fn same_integer_object(node_id: i32, preferred: Option<i32>) -> bool {
+    preferred.is_some_and(|preferred| preferred == node_id && (-128..=127).contains(&preferred))
 }
 
 impl Default for SccNodeTypeCycleBreaker {

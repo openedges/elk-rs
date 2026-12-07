@@ -5,6 +5,7 @@ use rustc_hash::FxHashMap;
 
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_phase::ILayoutPhase;
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::layout_processor_configuration::LayoutProcessorConfiguration;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_trig::java_sin_cos;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::IElkProgressMonitor;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef;
 
@@ -173,8 +174,11 @@ impl EadesRadial {
     ) {
         let alpha_point = (min_alpha + max_alpha) / 2.0 + optimal_offset;
 
-        let x_pos = current_radius * alpha_point.cos();
-        let y_pos = current_radius * alpha_point.sin();
+        // Java `Math.cos`/`Math.sin`: the optimizer keeps the first of several rotations with
+        // the same value, so the last bit of the positions decides the layout.
+        let (sin, cos) = java_sin_cos(alpha_point);
+        let x_pos = current_radius * cos;
+        let y_pos = current_radius * sin;
 
         soa.center_node(idx, x_pos, y_pos);
 

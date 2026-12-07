@@ -320,7 +320,10 @@ impl RecursiveGraphLayoutEngine {
 
         let node_type = read_node_prop(layout_node, CoreOptions::TOPDOWN_NODE_TYPE);
         let Some(node_type) = node_type else {
-            let message = "Top-down layout node type has not been assigned.";
+            let message = format!(
+                "{} has not been assigned a top-down node type.",
+                node_identifier(layout_node)
+            );
             panic!("{}", UnsupportedConfigurationException::new(message));
         };
 
@@ -343,9 +346,20 @@ impl RecursiveGraphLayoutEngine {
                         let required_size = provider
                             .as_topdown_layout_provider()
                             .map(|topdown_provider| {
-                                let child_type = read_node_prop(child, CoreOptions::TOPDOWN_NODE_TYPE);
-                                if child_type == Some(TopdownNodeTypes::HierarchicalNode) {
-                                    let message = "Topdown layout providers should only be used on parallel nodes.";
+                                // Java: childNode.getProperty(TOPDOWN_NODE_TYPE).equals(...) ends with
+                                // a NullPointerException for a child without a node type.
+                                let Some(child_type) =
+                                    read_node_prop(child, CoreOptions::TOPDOWN_NODE_TYPE)
+                                else {
+                                    panic!(
+                                        "org.eclipse.elk.core.UnsupportedGraphException: {} is laid \
+                                         out by a top-down layout provider and has not been \
+                                         assigned a top-down node type.",
+                                        node_identifier(child)
+                                    );
+                                };
+                                if child_type == TopdownNodeTypes::HierarchicalNode {
+                                    let message = "Topdown Layout Providers should only be used on parallel nodes.";
                                     panic!("{}", UnsupportedConfigurationException::new(message));
                                 }
                                 topdown_provider.get_predicted_graph_size(child)
@@ -396,6 +410,11 @@ impl RecursiveGraphLayoutEngine {
             );
         });
 
+        // The steps above stored options on the nodes (the padding that Java's getProperty
+        // keeps on the node, the aspect ratio). A layout arena that was built before does not
+        // have them; the layout provider below must see them.
+        crate::org::eclipse::elk::core::layout_arena_context::invalidate_layout_arena();
+
         let fixed_graph_size = read_node_prop(layout_node, CoreOptions::NODE_SIZE_FIXED_GRAPH_SIZE)
             .unwrap_or(false);
         let original_node_size = node_dimensions(layout_node);
@@ -445,8 +464,11 @@ impl RecursiveGraphLayoutEngine {
 
         if node_type == TopdownNodeTypes::HierarchicalNode {
             if child_area_available_width < 0.0 || child_area_available_height < 0.0 {
-                let message = "The size defined by the parent parallel node is too small for the \
-                    space provided by the paddings of the child hierarchical node.";
+                let message = format!(
+                    "The size defined by the parent parallel node is too small for the \
+                     space provided by the paddings of the child hierarchical node. {}",
+                    node_identifier(layout_node)
+                );
                 panic!("{}", UnsupportedConfigurationException::new(message));
             }
 
@@ -1028,6 +1050,17 @@ fn with_node_properties_mut<R>(
         .graph_element()
         .properties_mut();
     f(props)
+}
+
+/// Java: `node.getIdentifier()` in a message (`null` for a node without an identifier).
+fn node_identifier(node: &ElkNodeRef) -> String {
+    let mut node_mut = node.borrow_mut();
+    node_mut
+        .connectable()
+        .shape()
+        .graph_element()
+        .identifier()
+        .map_or_else(|| "null".to_string(), str::to_string)
 }
 
 /// Read a node property directly via RefCell without materializing the lazy layout arena.

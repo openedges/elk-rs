@@ -94,8 +94,10 @@ impl DisCoPolyominoCompactor {
         graph.set_dimensions(KVector::with_values(parent_width, parent_height));
 
         for poly in polys {
-            let absolute_int_x = poly.get_x() - *grid_crop.first();
-            let absolute_int_y = poly.get_y() - *grid_crop.second();
+            // Java `int` arithmetic: the crop of a grid without a blocked cell starts at
+            // Integer.MAX_VALUE.
+            let absolute_int_x = poly.get_x().wrapping_sub(*grid_crop.first());
+            let absolute_int_y = poly.get_y().wrapping_sub(*grid_crop.second());
 
             let mut absolute_position =
                 KVector::with_values(absolute_int_x as f64, absolute_int_y as f64);

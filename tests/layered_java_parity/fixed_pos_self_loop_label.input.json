@@ -1,0 +1,40 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered"
+  },
+  "children": [
+    {
+      "id": "n3",
+      "layoutOptions": {
+        "elk.portConstraints": "FIXED_POS"
+      },
+      "ports": [
+        {
+          "id": "n3p1",
+          "width": 5,
+          "height": 5
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "n3p1"
+      ],
+      "targets": [
+        "n3"
+      ],
+      "labels": [
+        {
+          "id": "l0",
+          "text": "l",
+          "width": 12,
+          "height": 8
+        }
+      ]
+    }
+  ]
+}

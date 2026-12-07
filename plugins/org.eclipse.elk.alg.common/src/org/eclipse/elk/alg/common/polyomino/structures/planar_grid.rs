@@ -269,11 +269,10 @@ impl PlanarGrid {
                 }
             }
         }
-        if min_x == i32::MAX {
-            return Quadruple::new(0, 0, 0, 0);
-        }
-        let width = max_x - min_x + 1;
-        let height = max_y - min_y + 1;
+        // Java computes with `int`: for a grid without a blocked cell the bounds stay
+        // Integer.MAX_VALUE / Integer.MIN_VALUE and the width and height wrap around to 2.
+        let width = max_x.wrapping_sub(min_x).wrapping_add(1);
+        let height = max_y.wrapping_sub(min_y).wrapping_add(1);
         Quadruple::new(min_x, min_y, width, height)
     }
 

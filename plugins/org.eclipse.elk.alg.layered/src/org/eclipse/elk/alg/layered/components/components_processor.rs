@@ -2,6 +2,7 @@ use std::cmp::Ordering;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
 
+use org_eclipse_elk_core::org::eclipse::elk::core::math::elk_math::ElkMath;
 use org_eclipse_elk_core::org::eclipse::elk::core::math::kvector::KVector;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::core_options::CoreOptions;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::direction::Direction;
@@ -13,6 +14,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::options::port_side::{
     SIDES_NORTH_EAST_WEST, SIDES_NORTH_SOUTH, SIDES_NORTH_SOUTH_WEST, SIDES_NORTH_WEST,
     SIDES_SOUTH, SIDES_SOUTH_WEST, SIDES_WEST,
 };
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::java_max;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::EnumSet;
 
 use crate::org::eclipse::elk::alg::layered::components::{
@@ -67,6 +69,14 @@ impl ComponentsProcessor {
         let compatible_port_constraints = !ext_port_constraints.is_order_fixed();
         if !(separate && (compatible_port_constraints || !ext_ports)) {
             return vec![graph.clone()];
+        }
+
+        // Java marks the nodes it visits in their `id` field: it sets the id of every node to 0
+        // and the depth first search sets it to 1, so every node leaves with the id 1. The
+        // DF model order layerer reads this id later, so it is kept here although the search
+        // below keeps its own list of visited nodes.
+        for node in &nodes {
+            node.lock().shape().graph_element().id = 1;
         }
 
         // Pre-build adjacency list and ext_port info — pay lock cost once upfront,
@@ -363,10 +373,10 @@ fn combine_simple_row(components: &[LGraphRef], target: &LGraphRef) {
     for component in &ordered_components {
         let component_guard = component.lock();
         let size = component_guard.size_ref();
-        max_row_width = max_row_width.max(size.x);
+        max_row_width = java_max(max_row_width, size.x);
         total_area += size.x * size.y;
     }
-    max_row_width = max_row_width.max(row_width_for_area(total_area, aspect_ratio));
+    max_row_width = java_max(max_row_width, row_width_for_area(total_area, aspect_ratio));
 
     place_components_in_rows(
         &ordered_components,
@@ -504,7 +514,7 @@ fn combine_component_group_model_order(components: &[LGraphRef], target: &LGraph
 
         if direction.is_horizontal() {
             space_blocked_by_components.x = offset.x + group_size.x;
-            max_size.x = max_size.x.max(space_blocked_by_components.x);
+            max_size.x = java_max(max_size.x, space_blocked_by_components.x);
             for side in group.get_port_sides() {
                 if side.contains(&PortSide::South) {
                     space_blocked_by_south_edges.x = offset.x + group_size.x;
@@ -513,10 +523,10 @@ fn combine_component_group_model_order(components: &[LGraphRef], target: &LGraph
             }
             space_blocked_by_components.y = offset.y + group_size.y;
             offset.y = space_blocked_by_components.y;
-            max_size.y = max_size.y.max(offset.y);
+            max_size.y = java_max(max_size.y, offset.y);
         } else if direction.is_vertical() {
             space_blocked_by_components.y = offset.y + group_size.y;
-            max_size.y = max_size.y.max(space_blocked_by_components.y);
+            max_size.y = java_max(max_size.y, space_blocked_by_components.y);
             for side in group.get_port_sides() {
                 if side.contains(&PortSide::East) {
                     space_blocked_by_south_edges.y = offset.y + group_size.y;
@@ -525,7 +535,7 @@ fn combine_component_group_model_order(components: &[LGraphRef], target: &LGraph
             }
             space_blocked_by_components.x = offset.x + group_size.x;
             offset.x = space_blocked_by_components.x;
-            max_size.x = max_size.x.max(offset.x);
+            max_size.x = java_max(max_size.x, offset.x);
         }
     }
 
@@ -695,7 +705,7 @@ fn place_components_horizontally(components: &[LGraphRef], spacing: f64) -> KVec
             let component_guard = component.lock();
             let component_size = component_guard.size_ref();
             size.x += component_size.x + spacing;
-            size.y = size.y.max(component_size.y);
+            size.y = java_max(size.y, component_size.y);
         }
     }
 
@@ -715,7 +725,7 @@ fn place_components_vertically(components: &[LGraphRef], spacing: f64) -> KVecto
             let component_guard = component.lock();
             let component_size = component_guard.size_ref();
             size.y += component_size.y + spacing;
-            size.x = size.x.max(component_size.x);
+            size.x = java_max(size.x, component_size.x);
         }
     }
 
@@ -736,7 +746,7 @@ fn place_components_in_rows_group(components: &[LGraphRef], spacing: f64) -> KVe
     for component in components {
         let component_guard = component.lock();
         let size = component_guard.size_ref();
-        max_row_width = max_row_width.max(size.x);
+        max_row_width = java_max(max_row_width, size.x);
         total_area += size.x * size.y;
     }
 
@@ -745,7 +755,7 @@ fn place_components_in_rows_group(components: &[LGraphRef], spacing: f64) -> KVe
         component_guard.get_property(LayeredOptions::ASPECT_RATIO)
             .unwrap_or(LayeredOptions::ASPECT_RATIO_DEFAULT)
     };
-    max_row_width = max_row_width.max(row_width_for_area(total_area, aspect_ratio));
+    max_row_width = java_max(max_row_width, row_width_for_area(total_area, aspect_ratio));
 
     let mut xpos = 0.0f64;
     let mut ypos = 0.0f64;
@@ -766,8 +776,8 @@ fn place_components_in_rows_group(components: &[LGraphRef], spacing: f64) -> KVe
 
         offset_graph(component, xpos, ypos);
 
-        broadest_row = broadest_row.max(xpos + size_x);
-        highest_box = highest_box.max(size_y);
+        broadest_row = java_max(broadest_row, xpos + size_x);
+        highest_box = java_max(highest_box, size_y);
         xpos += size_x + spacing;
     }
 
@@ -806,10 +816,10 @@ fn combine_model_order_row(components: &[LGraphRef], target: &LGraphRef) {
     for component in components {
         let component_guard = component.lock();
         let size = component_guard.size_ref();
-        max_row_width = max_row_width.max(size.x);
+        max_row_width = java_max(max_row_width, size.x);
         total_area += size.x * size.y;
     }
-    max_row_width = max_row_width.max(row_width_for_area(total_area, aspect_ratio));
+    max_row_width = java_max(max_row_width, row_width_for_area(total_area, aspect_ratio));
 
     place_components_in_rows_model_order(components, target, max_row_width, component_spacing);
 
@@ -876,11 +886,11 @@ fn place_components_in_rows_model_order(
             component_guard.offset().y = 0.0;
         }
 
-        broadest_row = broadest_row.max(xpos + size_x);
+        broadest_row = java_max(broadest_row, xpos + size_x);
         if ext_ports.contains(&PortSide::South) {
-            start_x_of_row = start_x_of_row.max(xpos + size_x + component_spacing);
+            start_x_of_row = java_max(start_x_of_row, xpos + size_x + component_spacing);
         }
-        highest_box = highest_box.max(size_y);
+        highest_box = java_max(highest_box, size_y);
         xpos += size_x + component_spacing;
         last_component = Some(component.clone());
     }
@@ -948,11 +958,9 @@ fn maybe_compact_components(
     *target.lock().size() = size;
 }
 
+/// Java `ElkMath.maxd`: starts at `-Double.MAX_VALUE` and skips NaN.
 fn max_of(values: &[f64]) -> f64 {
-    values
-        .iter()
-        .copied()
-        .fold(0.0, |acc, value| acc.max(value))
+    ElkMath::maxd(values)
 }
 
 fn sort_components_by_priority(components: &mut [LGraphRef], target: &LGraphRef) {
@@ -1057,8 +1065,8 @@ fn place_components_in_rows(
             graph_guard.offset().y = 0.0;
         }
 
-        broadest_row = broadest_row.max(xpos + size_x);
-        highest_box = highest_box.max(size_y);
+        broadest_row = java_max(broadest_row, xpos + size_x);
+        highest_box = java_max(highest_box, size_y);
         xpos += size_x + component_spacing;
     }
 

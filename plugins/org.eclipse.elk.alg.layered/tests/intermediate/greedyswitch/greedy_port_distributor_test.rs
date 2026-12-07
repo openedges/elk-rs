@@ -288,7 +288,8 @@ fn distribute_ports_multiple_crossings_on_western_side_removes_crossing() {
     let after = port_ids(&right_node);
 
     assert!(improved);
-    assert_eq!(after, vec![original[2], original[0], original[1]]);
+    // The order of the upstream test: `portsOrderedAs(rightNode, 1, 2, 0)`.
+    assert_eq!(after, vec![original[1], original[2], original[0]]);
 }
 
 #[test]

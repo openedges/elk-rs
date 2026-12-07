@@ -5,6 +5,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_phase::ILayoutP
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::layout_processor_configuration::LayoutProcessorConfiguration;
 use org_eclipse_elk_core::org::eclipse::elk::core::math::kvector::KVector;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_side::PortSide;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::{java_max, java_min};
 use org_eclipse_elk_core::org::eclipse::elk::core::util::{EnumSet, IElkProgressMonitor};
 
 use crate::org::eclipse::elk::alg::layered::graph::{
@@ -335,7 +336,7 @@ impl PolylineEdgeRouter {
                     )
                 };
                 if target_in_same_layer && source_side == PortSide::West {
-                    max_y_diff = max_y_diff.max((target_anchor_y - source_anchor_y).abs());
+                    max_y_diff = java_max(max_y_diff, (target_anchor_y - source_anchor_y).abs());
                 }
             }
         }
@@ -425,11 +426,9 @@ impl ILayoutPhase<LayeredPhases, LGraph> for PolylineEdgeRouter {
         let edge_spacing = layered_graph
             .get_property(LayeredOptions::SPACING_EDGE_EDGE_BETWEEN_LAYERS)
             .unwrap_or(0.0);
-        let edge_space_fac = if node_spacing.abs() < f64::EPSILON {
-            0.0
-        } else {
-            (edge_spacing / node_spacing).min(1.0)
-        };
+        // Java `Math.min(1.0, edgeSpacing / nodeSpacing)`: 1 when only the node spacing is 0,
+        // NaN when both spacings are 0.
+        let edge_space_fac = java_min(1.0, edge_spacing / node_spacing);
 
         let sync = ArenaSync::from_lgraph_geometry_only(layered_graph);
         let arena = sync.arena();
@@ -543,13 +542,13 @@ impl ILayoutPhase<LayeredPhases, LGraph> for PolylineEdgeRouter {
                         );
 
                         if source_side == PortSide::West {
-                            max_curr_output_y_diff = max_curr_output_y_diff.max(0.0);
+                            max_curr_output_y_diff = java_max(max_curr_output_y_diff, 0.0);
                             continue;
                         }
                     }
 
                     max_curr_output_y_diff =
-                        max_curr_output_y_diff.max((target_pos - source_pos).abs());
+                        java_max(max_curr_output_y_diff, (target_pos - source_pos).abs());
                 }
                 match node_type {
                     NodeType::Normal
@@ -562,12 +561,12 @@ impl ILayoutPhase<LayeredPhases, LGraph> for PolylineEdgeRouter {
                     _ => {}
                 }
 
-                max_vert_diff = max_vert_diff.max(max_curr_output_y_diff);
+                max_vert_diff = java_max(max_vert_diff, max_curr_output_y_diff);
             }
 
             if layer_index + 1 < layers.len() {
                 let y_diff = self.calculate_west_in_layer_edge_y_diff(&layers[layer_index + 1]);
-                max_vert_diff = max_vert_diff.max(y_diff);
+                max_vert_diff = java_max(max_vert_diff, y_diff);
             }
 
             let mut layer_spacing = LAYER_SPACE_FAC * edge_space_fac * max_vert_diff;

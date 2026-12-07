@@ -43,6 +43,15 @@ fn register_algorithm(registry: &mut dyn LayoutMetaDataRegistry) {
     registry.register_algorithm(data);
 }
 
+const NODE_ARRANGEMENT_STRATEGIES: [(&str, NodeArrangementStrategy); 1] = [(
+    "LEFT_RIGHT_TOP_DOWN_NODE_PLACER",
+    NodeArrangementStrategy::LeftRightTopDownNodePlacer,
+)];
+const WHITESPACE_ELIMINATION_STRATEGIES: [(&str, WhitespaceEliminationStrategy); 1] = [(
+    "BOTTOM_ROW_EQUAL_WHITESPACE_ELIMINATOR",
+    WhitespaceEliminationStrategy::BottomRowEqualWhitespaceEliminator,
+)];
+
 fn register_options(registry: &mut dyn LayoutMetaDataRegistry) {
     register_option(
         registry,
@@ -131,6 +140,12 @@ fn register_option<T: Clone + Send + Sync + 'static>(
     }
     if lower_bound.is_some() {
         builder = builder.lower_bound(lower_bound);
+    }
+    // Java: the option class of an enumeration option (`LayoutOptionData.enumForString`).
+    if TypeId::of::<T>() == TypeId::of::<NodeArrangementStrategy>() {
+        builder = builder.enum_constants(&NODE_ARRANGEMENT_STRATEGIES);
+    } else if TypeId::of::<T>() == TypeId::of::<WhitespaceEliminationStrategy>() {
+        builder = builder.enum_constants(&WHITESPACE_ELIMINATION_STRATEGIES);
     }
     registry.register_option(builder.create());
 }

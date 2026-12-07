@@ -47,6 +47,12 @@ fn register_algorithm(registry: &mut dyn LayoutMetaDataRegistry) {
     registry.register_algorithm(data);
 }
 
+const DIMENSIONS: [(&str, Dimension); 3] = [
+    ("XY", Dimension::XY),
+    ("X", Dimension::X),
+    ("Y", Dimension::Y),
+];
+
 fn register_options(registry: &mut dyn LayoutMetaDataRegistry) {
     register_option(
         registry,
@@ -153,6 +159,10 @@ fn register_option<T: Clone + Send + Sync + 'static>(
     }
     if let Some(lower_bound) = lower_bound {
         builder = builder.lower_bound(Some(lower_bound));
+    }
+    // Java: the option class of an enumeration option (`LayoutOptionData.enumForString`).
+    if TypeId::of::<T>() == TypeId::of::<Dimension>() {
+        builder = builder.enum_constants(&DIMENSIONS);
     }
     registry.register_option(builder.create());
 }

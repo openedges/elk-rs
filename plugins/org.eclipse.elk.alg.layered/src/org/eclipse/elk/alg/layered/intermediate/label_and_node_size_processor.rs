@@ -7,6 +7,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::math::elk_rectangle::ElkRecta
 use org_eclipse_elk_core::org::eclipse::elk::core::math::kvector::KVector;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::core_options::CoreOptions;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::direction::Direction;
+use org_eclipse_elk_core::org::eclipse::elk::core::options::node_label_placement::NodeLabelPlacement;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_alignment::PortAlignment;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_constraints::PortConstraints;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_label_placement::PortLabelPlacement;
@@ -210,7 +211,22 @@ fn process_nodes_fast_path(graph: &mut LGraph) {
                                 && props
                                     .get_property(CoreOptions::INSIDE_SELF_LOOPS_ACTIVATE)
                                     .unwrap_or(false);
-                        if !has_comments && !has_individual && !inside_self_loops {
+                        // A placement that Java's `NodeContext` rejects takes the full path,
+                        // which fails like Java.
+                        let valid_label_placements = PortLabelPlacement::is_valid(
+                            &props
+                                .get_property(CoreOptions::PORT_LABELS_PLACEMENT)
+                                .unwrap_or_default(),
+                        ) && NodeLabelPlacement::is_valid(
+                            &props
+                                .get_property(CoreOptions::NODE_LABELS_PLACEMENT)
+                                .unwrap_or_default(),
+                        );
+                        if !has_comments
+                            && !has_individual
+                            && !inside_self_loops
+                            && valid_label_placements
+                        {
                             let size_constraints = props
                                 .get_property(CoreOptions::NODE_SIZE_CONSTRAINTS)
                                 .unwrap_or_default();

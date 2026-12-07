@@ -208,10 +208,12 @@ impl BKAligner {
                 }
                 let e = ni.edges[eid as usize];
 
+                // Java: `target.getPosition().y + target.getAnchor().y - source.getPosition().y
+                // - source.getAnchor().y`, evaluated from left to right.
                 let port_pos_diff = if hdir == HDirection::Left {
-                    e.tgt_port_offset_y - e.src_port_offset_y
+                    e.tgt_port_pos_y + e.tgt_port_anchor_y - e.src_port_pos_y - e.src_port_anchor_y
                 } else {
-                    e.src_port_offset_y - e.tgt_port_offset_y
+                    e.src_port_pos_y + e.src_port_anchor_y - e.tgt_port_pos_y - e.tgt_port_anchor_y
                 };
 
                 let next_inner_shift = bal.inner_shift[current] + port_pos_diff;

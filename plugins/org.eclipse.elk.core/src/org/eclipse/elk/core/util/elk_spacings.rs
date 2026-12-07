@@ -1,5 +1,6 @@
 use std::sync::LazyLock;
 
+use crate::org::eclipse::elk::core::util::java_math::guava_fuzzy_equals;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::{MapPropertyHolder, Property};
 use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkGraphElementRef;
 
@@ -223,7 +224,7 @@ impl ElkCoreSpacingsBuilder {
 }
 
 fn fuzzy_equals(a: f64, b: f64, epsilon: f64) -> bool {
-    (a - b).abs() <= epsilon
+    guava_fuzzy_equals(a, b, epsilon)
 }
 
 fn with_properties_mut<R>(

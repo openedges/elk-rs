@@ -219,6 +219,49 @@ impl AllCrossingsCounter {
         crossings
     }
 
+    /// Java's `AllCrossingsCounter` gives one `portPos` array to `HyperedgeCrossingsCounter`
+    /// and `CrossingsCounter`, so a count of the one changes what the other reads for a port
+    /// it did not index (`CrossMinSnapshot::reads_stale_port_positions`). The two counters
+    /// here own their arrays; for such a graph the hyperedge count runs on the array of the
+    /// crossings counter.
+    fn count_hyperedge_crossings(
+        &mut self,
+        layer_index: usize,
+        left_layer: &[LNodeRef],
+        right_layer: &[LNodeRef],
+        use_snapshot: bool,
+    ) -> i32 {
+        let share_positions = self
+            .snapshot
+            .as_ref()
+            .is_some_and(|snap| snap.reads_stale_port_positions());
+        if share_positions {
+            std::mem::swap(
+                self.hyperedge_crossings_counter.port_positions_mut(),
+                self.crossing_counter.port_positions_mut(),
+            );
+        }
+        let crossings = match self.snapshot.as_ref().filter(|_| use_snapshot) {
+            Some(snap) => self
+                .hyperedge_crossings_counter
+                .count_crossings_snap(snap, layer_index, left_layer, right_layer)
+                .unwrap_or_else(|| {
+                    self.hyperedge_crossings_counter
+                        .count_crossings(left_layer, right_layer)
+                }),
+            None => self
+                .hyperedge_crossings_counter
+                .count_crossings(left_layer, right_layer),
+        };
+        if share_positions {
+            std::mem::swap(
+                self.hyperedge_crossings_counter.port_positions_mut(),
+                self.crossing_counter.port_positions_mut(),
+            );
+        }
+        crossings
+    }
+
     fn count_crossings_at(
         &mut self,
         layer_index: usize,
@@ -252,22 +295,12 @@ impl AllCrossingsCounter {
                 .copied()
                 .unwrap_or(false)
             {
-                hyper = if !trace_this_call {
-                    if let Some(ref snap) = self.snapshot {
-                        self.hyperedge_crossings_counter
-                            .count_crossings_snap(snap, layer_index, left_layer, right_layer)
-                            .unwrap_or_else(|| {
-                                self.hyperedge_crossings_counter
-                                    .count_crossings(left_layer, right_layer)
-                            })
-                    } else {
-                        self.hyperedge_crossings_counter
-                            .count_crossings(left_layer, right_layer)
-                    }
-                } else {
-                    self.hyperedge_crossings_counter
-                        .count_crossings(left_layer, right_layer)
-                };
+                hyper = self.count_hyperedge_crossings(
+                    layer_index,
+                    left_layer,
+                    right_layer,
+                    !trace_this_call,
+                );
                 left_east = self
                     .crossing_counter
                     .count_in_layer_crossings_on_side(left_layer, PortSide::East);

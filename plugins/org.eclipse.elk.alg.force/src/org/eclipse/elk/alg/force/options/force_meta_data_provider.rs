@@ -47,6 +47,14 @@ fn register_algorithm(registry: &mut dyn LayoutMetaDataRegistry) {
     registry.register_algorithm(data);
 }
 
+const FORCE_MODEL_STRATEGIES: [(&str, ForceModelStrategy); 2] = [
+    ("EADES", ForceModelStrategy::Eades),
+    (
+        "FRUCHTERMAN_REINGOLD",
+        ForceModelStrategy::FruchtermanReingold,
+    ),
+];
+
 fn register_options(registry: &mut dyn LayoutMetaDataRegistry) {
     register_option(
         registry,
@@ -189,6 +197,10 @@ fn register_option<T: Clone + Send + Sync + 'static>(
     }
     if let Some(lower_bound) = lower_bound {
         builder = builder.lower_bound(Some(lower_bound));
+    }
+    // Java: the option class of an enumeration option (`LayoutOptionData.enumForString`).
+    if TypeId::of::<T>() == TypeId::of::<ForceModelStrategy>() {
+        builder = builder.enum_constants(&FORCE_MODEL_STRATEGIES);
     }
     registry.register_option(builder.create());
 }

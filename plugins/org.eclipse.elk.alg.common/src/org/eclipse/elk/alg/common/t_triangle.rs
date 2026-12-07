@@ -1,6 +1,8 @@
 use std::hash::{Hash, Hasher};
 
 use org_eclipse_elk_core::org::eclipse::elk::core::math::KVector;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_hash_set::JavaHashCode;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::guava_fuzzy_compare;
 
 use crate::org::eclipse::elk::alg::common::spore::InternalProperties;
 use crate::org::eclipse::elk::alg::common::t_edge::TEdge;
@@ -61,6 +63,16 @@ impl PartialEq for TTriangle {
 
 impl Eq for TTriangle {}
 
+impl JavaHashCode for TTriangle {
+    /// Java: `TTriangle.hashCode()`.
+    fn java_hash_code(&self) -> i32 {
+        self.a
+            .java_hash_code()
+            .wrapping_add(self.b.java_hash_code())
+            .wrapping_add(self.c.java_hash_code())
+    }
+}
+
 impl Hash for TTriangle {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.a.hash(state);
@@ -86,11 +98,5 @@ fn calculate_circumcenter(a: &KVector, b: &KVector, c: &KVector) -> KVector {
 }
 
 fn fuzzy_compare(a: f64, b: f64, eps: f64) -> i32 {
-    if (a - b).abs() <= eps {
-        0
-    } else if a < b {
-        -1
-    } else {
-        1
-    }
+    guava_fuzzy_compare(a, b, eps)
 }

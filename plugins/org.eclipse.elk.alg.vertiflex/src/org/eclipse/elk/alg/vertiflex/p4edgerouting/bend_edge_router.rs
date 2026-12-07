@@ -20,14 +20,25 @@ impl BendEdgeRouter {
         BendEdgeRouter
     }
 
-    fn route_edges(node: &ElkNodeRef) {
+    /// Java recurses into the target of every edge that leaves the node or one of its ports
+    /// (`ElkGraphUtil.allOutgoingEdges`). The placement phases only follow edges between
+    /// nodes, so edges between ports can lead back to a node that is still being routed;
+    /// Java then recurses until it ends with a `StackOverflowError`. `path` holds the nodes
+    /// that are being routed.
+    fn route_edges(node: &ElkNodeRef, path: &mut Vec<usize>) {
+        let key = std::rc::Rc::as_ptr(node) as usize;
+        if path.contains(&key) {
+            panic!(
+                "org.eclipse.elk.core.UnsupportedGraphException: The edges of the graph form a \
+                 cycle, VertiFlex can only route the edges of a tree."
+            );
+        }
+        path.push(key);
         for edge in ElkGraphUtil::all_outgoing_edges(node) {
             let Some(target) = edge_target_node(&edge) else {
                 continue;
             };
-            let Some(section) = ensure_single_section(&edge) else {
-                continue;
-            };
+            let section = ElkGraphUtil::first_edge_section(&edge, true, true);
 
             let start_x = node_x(node) + node_width(node) / 2.0;
             let start_y = node_y(node) + node_height(node);
@@ -43,8 +54,18 @@ impl BendEdgeRouter {
                 section_mut.bend_points().clear();
             }
 
-            let bend_height =
-                node_get_property(&target, InternalProperties::EDGE_BEND_HEIGHT).unwrap_or(end_y);
+            // Java unboxes `target.getProperty(InternalProperties.EDGE_BEND_HEIGHT)`. The
+            // property has no default value and is only set for the nodes that
+            // RelativeXPlacer places as children of the tree.
+            let Some(bend_height) =
+                node_get_property(&target, InternalProperties::EDGE_BEND_HEIGHT)
+            else {
+                panic!(
+                    "org.eclipse.elk.core.UnsupportedGraphException: An edge that leaves a port \
+                     ends at a node that is not a child of its source in the tree, VertiFlex \
+                     cannot route it with bend points."
+                );
+            };
             let epsilon = 0.0001;
             let parent_spacing = target
                 .borrow()
@@ -55,8 +76,9 @@ impl BendEdgeRouter {
                 create_bend_point(&section, end_x, bend_height);
             }
 
-            Self::route_edges(&target);
+            Self::route_edges(&target, path);
         }
+        path.pop();
     }
 }
 
@@ -76,7 +98,7 @@ impl ILayoutPhase<VertiFlexLayoutPhases, ElkNodeRef> for BendEdgeRouter {
         };
         if has_children {
             if let Some(parent) = VertiFlexUtil::find_root(graph) {
-                Self::route_edges(&parent);
+                Self::route_edges(&parent, &mut Vec::new());
             }
         }
 
@@ -89,20 +111,6 @@ impl ILayoutPhase<VertiFlexLayoutPhases, ElkNodeRef> for BendEdgeRouter {
     ) -> Option<LayoutProcessorConfiguration<VertiFlexLayoutPhases, ElkNodeRef>> {
         None
     }
-}
-
-fn ensure_single_section(edge: &ElkEdgeRef) -> Option<ElkEdgeSectionRef> {
-    let mut edge_mut = edge.borrow_mut();
-    let sections = edge_mut.sections();
-    if sections.is_empty() {
-        let section = ElkGraphFactory::instance().create_elk_edge_section();
-        sections.add(section.clone());
-        return Some(section);
-    }
-    if sections.len() > 1 {
-        sections.retain_last();
-    }
-    sections.get(0)
 }
 
 fn create_bend_point(section: &ElkEdgeSectionRef, x: f64, y: f64) {

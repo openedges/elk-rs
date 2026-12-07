@@ -2,18 +2,28 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use org_eclipse_elk_core::org::eclipse::elk::core::util::elk_trace::ElkTrace;
-use crate::org::eclipse::elk::alg::layered::graph::{LGraphRef, LNodeRef, LPortRef, NodeRefKey, NodeType};
+use crate::org::eclipse::elk::alg::layered::graph::{LNodeRef, LPortRef, NodeRefKey, NodeType};
 use crate::org::eclipse::elk::alg::layered::intermediate::preserveorder::model_order_port_comparator::ModelOrderPortComparator;
-use crate::org::eclipse::elk::alg::layered::intermediate::CMGroupModelOrderCalculator;
+use crate::org::eclipse::elk::alg::layered::intermediate::{
+    CMGroupModelOrderCalculator, ModelOrderGraphOptions,
+};
 use crate::org::eclipse::elk::alg::layered::options::{
     GroupOrderStrategy, InternalProperties, LongEdgeOrderingStrategy, OrderingStrategy,
 };
 
+const RECURSIVE_COMPARISON: &str = "org.eclipse.elk.core.UnsupportedGraphException: The model \
+     order node comparator compares two nodes with themselves without end.";
+const EDGE_WITHOUT_MODEL_ORDER: &str = "org.eclipse.elk.core.UnsupportedGraphException: The model \
+     order node comparator found an edge without a model order.";
+const MISSING_DUMMY_EDGE: &str = "org.eclipse.elk.core.UnsupportedGraphException: The model order \
+     node comparator found a node without the edge or the end node that it needs.";
+const NODE_WITHOUT_LAYER: &str = "org.eclipse.elk.core.UnsupportedGraphException: The model order \
+     node comparator found a node without a layer.";
+
 pub struct ModelOrderNodeComparator {
     previous_layer: Vec<LNodeRef>,
     previous_layer_position: FxHashMap<usize, usize>,
-    graph: LGraphRef,
+    options: ModelOrderGraphOptions,
     ordering_strategy: OrderingStrategy,
     _group_order_strategy: GroupOrderStrategy,
     relations: ModelOrderRelations<NodeRefKey>,
@@ -27,7 +37,7 @@ struct NodePairKey(NodeRefKey, NodeRefKey);
 
 impl ModelOrderNodeComparator {
     pub fn new(
-        graph: LGraphRef,
+        options: ModelOrderGraphOptions,
         previous_layer: Vec<LNodeRef>,
         ordering_strategy: OrderingStrategy,
         long_edge_node_order: LongEdgeOrderingStrategy,
@@ -40,7 +50,7 @@ impl ModelOrderNodeComparator {
         ModelOrderNodeComparator {
             previous_layer,
             previous_layer_position,
-            graph,
+            options,
             ordering_strategy,
             _group_order_strategy: group_order_strategy,
             relations: ModelOrderRelations::default(),
@@ -55,7 +65,9 @@ impl ModelOrderNodeComparator {
         let n2_key = NodeRefKey(n2.clone());
         let pair_key = NodePairKey(n1_key.clone(), n2_key.clone());
         if self.visiting.contains(&pair_key) {
-            return 0;
+            // Java compares the same two nodes again inside this comparison: nothing changed
+            // since, so it recurses until a `StackOverflowError`.
+            panic!("{RECURSIVE_COMPARISON}");
         }
         self.visiting.insert(pair_key.clone());
         let n1_index = self.relations.index(&n1_key);
@@ -69,9 +81,8 @@ impl ModelOrderNodeComparator {
         if self.relations.smaller(n1_index, n2_index) {
             return self.finish_compare(&pair_key, -1);
         }
-        if self.relations.smaller(n2_index, n1_index) {
-            return self.finish_compare(&pair_key, 1);
-        }
+        // Java's fourth check reads `biggerThan.get(n2).contains(n1)` again, which the second
+        // check has answered already, so it never returns.
 
         let n1_has_model_order = has_model_order(n1);
         let n2_has_model_order = has_model_order(n2);
@@ -160,27 +171,17 @@ impl ModelOrderNodeComparator {
         }
 
         if n1_has_model_order && n2_has_model_order {
-            let max_nodes = match self.graph.try_lock() {
-                Some(graph_guard) => graph_guard
-                    .get_property(InternalProperties::MAX_MODEL_ORDER_NODES)
-                    .unwrap_or(0),
-                None => {
-                    if ElkTrace::global().crossmin {
-                        eprintln!("node_compare: graph lock busy, using default max_nodes");
-                    }
-                    0
-                }
-            };
+            let max_nodes = self.options.max_model_order_nodes;
             let n1_order = CMGroupModelOrderCalculator::calculate_model_order_or_group_model_order(
                 n1,
                 n2,
-                &self.graph,
+                &self.options,
                 max_nodes,
             );
             let n2_order = CMGroupModelOrderCalculator::calculate_model_order_or_group_model_order(
                 n2,
                 n1,
-                &self.graph,
+                &self.options,
                 max_nodes,
             );
             if n1_order > n2_order {
@@ -227,13 +228,17 @@ impl ModelOrderNodeComparator {
             .previous_layer_position
             .get(&node_ptr(p2_node))
             .copied();
+        // Java walks the previous layer and answers for whichever node it finds first, also
+        // when the other node is not in that layer.
         match (p1_pos, p2_pos) {
             (Some(left), Some(right)) => match left.cmp(&right) {
                 std::cmp::Ordering::Less => -1,
-                std::cmp::Ordering::Equal => 0,
+                std::cmp::Ordering::Equal => -1,
                 std::cmp::Ordering::Greater => 1,
             },
-            _ => 0,
+            (Some(_), None) => -1,
+            (None, Some(_)) => 1,
+            (None, None) => 0,
         }
     }
 
@@ -255,9 +260,9 @@ impl ModelOrderNodeComparator {
                     let edge_guard = edge.lock();
                     edge_guard.get_property(InternalProperties::MODEL_ORDER)
                 };
-                if let Some(order) = order {
-                    return order;
-                }
+                // Java unboxes the model order of the edge, which fails with a
+                // `NullPointerException` for an edge without one.
+                return order.unwrap_or_else(|| panic!("{EDGE_WITHOUT_MODEL_ORDER}"));
             }
         }
         self.long_edge_node_order.return_value()
@@ -268,16 +273,16 @@ impl ModelOrderNodeComparator {
         let n2_type = node_type(n2);
         if n1_type == NodeType::LongEdge && n2_type == NodeType::Normal {
             let Some(dummy_source_port) = first_incoming_source_port(n1) else {
-                return 0;
+                panic!("{MISSING_DUMMY_EDGE}");
             };
             let Some(dummy_target_port) = first_outgoing_target_port(n1) else {
-                return 0;
+                panic!("{MISSING_DUMMY_EDGE}");
             };
             let Some(dummy_source_node) = dummy_source_port.lock().node() else {
-                return 0;
+                panic!("{MISSING_DUMMY_EDGE}");
             };
             let Some(dummy_target_node) = dummy_target_port.lock().node() else {
-                return 0;
+                panic!("{MISSING_DUMMY_EDGE}");
             };
             let dummy_layer_id = layer_id(n1);
             if layer_id(&dummy_source_node) != dummy_layer_id
@@ -296,16 +301,16 @@ impl ModelOrderNodeComparator {
             return self.compare(&dummy_source_node, n2);
         } else if n1_type == NodeType::Normal && n2_type == NodeType::LongEdge {
             let Some(dummy_source_port) = first_incoming_source_port(n2) else {
-                return 0;
+                panic!("{MISSING_DUMMY_EDGE}");
             };
             let Some(dummy_target_port) = first_outgoing_target_port(n2) else {
-                return 0;
+                panic!("{MISSING_DUMMY_EDGE}");
             };
             let Some(dummy_source_node) = dummy_source_port.lock().node() else {
-                return 0;
+                panic!("{MISSING_DUMMY_EDGE}");
             };
             let Some(dummy_target_node) = dummy_target_port.lock().node() else {
-                return 0;
+                panic!("{MISSING_DUMMY_EDGE}");
             };
             let dummy_layer_id = layer_id(n1);
             if layer_id(&dummy_source_node) != dummy_layer_id
@@ -324,16 +329,16 @@ impl ModelOrderNodeComparator {
             return self.compare(n1, &dummy_source_node);
         } else if n1_type == NodeType::LongEdge && n2_type == NodeType::LongEdge {
             let Some(n1_source_port) = first_incoming_source_port(n1) else {
-                return 0;
+                panic!("{MISSING_DUMMY_EDGE}");
             };
             let Some(n1_target_port) = first_outgoing_target_port(n1) else {
-                return 0;
+                panic!("{MISSING_DUMMY_EDGE}");
             };
             let Some(n1_source_node) = n1_source_port.lock().node() else {
-                return 0;
+                panic!("{MISSING_DUMMY_EDGE}");
             };
             let Some(n1_target_node) = n1_target_port.lock().node() else {
-                return 0;
+                panic!("{MISSING_DUMMY_EDGE}");
             };
             let n1_layer_id = layer_id(n1);
             let mut n1_source_feedback = false;
@@ -349,16 +354,16 @@ impl ModelOrderNodeComparator {
             }
 
             let Some(n2_source_port) = first_incoming_source_port(n2) else {
-                return 0;
+                panic!("{MISSING_DUMMY_EDGE}");
             };
             let Some(n2_target_port) = first_outgoing_target_port(n2) else {
-                return 0;
+                panic!("{MISSING_DUMMY_EDGE}");
             };
             let Some(n2_source_node) = n2_source_port.lock().node() else {
-                return 0;
+                panic!("{MISSING_DUMMY_EDGE}");
             };
             let Some(n2_target_node) = n2_target_port.lock().node() else {
-                return 0;
+                panic!("{MISSING_DUMMY_EDGE}");
             };
             let n2_layer_id = layer_id(n2);
             let mut n2_source_feedback = false;
@@ -377,7 +382,7 @@ impl ModelOrderNodeComparator {
                 if self.before_ports {
                     if n1_source_feedback && n2_source_feedback {
                         let mut comparator = ModelOrderPortComparator::new(
-                            self.graph.clone(),
+                            self.options.clone(),
                             self.previous_layer.clone(),
                             self.ordering_strategy,
                             None,
@@ -468,35 +473,40 @@ fn first_outgoing_target_port(node: &LNodeRef) -> Option<LPortRef> {
     edge.and_then(|edge| edge.lock().target())
 }
 
+/// Java looks for the first port of the node whose first incoming edge comes from the layer
+/// before the node's layer. It reads the layers of both nodes for every port with an incoming
+/// edge and fails with a `NullPointerException` when one of them has no layer.
 fn first_source_port_to_previous_layer(node: &LNodeRef) -> Option<LPortRef> {
-    let node_layer = layer_id(node);
-    let prev_layer = node_layer.checked_sub(1)?;
     let ports = node.lock().ports().clone();
     for port in ports {
         let incoming = port.lock().incoming_edges().clone();
         if let Some(edge) = incoming.first() {
-            let source_port = edge.lock().source();
-            if let Some(source_port) = source_port {
-                let source_node = source_port.lock().node();
-                if let Some(source_node) = source_node {
-                    if layer_id(&source_node) == prev_layer {
-                        return Some(source_port);
-                    }
-                }
+            let source_port = edge
+                .lock()
+                .source()
+                .unwrap_or_else(|| panic!("{MISSING_DUMMY_EDGE}"));
+            let source_node = source_port
+                .lock()
+                .node()
+                .unwrap_or_else(|| panic!("{MISSING_DUMMY_EDGE}"));
+            if layer_id(&source_node) == layer_id(node) - 1 {
+                return Some(source_port);
             }
         }
     }
     None
 }
 
-fn layer_id(node: &LNodeRef) -> usize {
+/// The `id` of the node's layer. Java reads `getLayer().id`, which fails with a
+/// `NullPointerException` for a node without a layer.
+fn layer_id(node: &LNodeRef) -> i32 {
     node.lock()
         .layer()
         .map(|layer| {
             let mut layer_guard = layer.lock();
-            layer_guard.graph_element().id as usize
+            layer_guard.graph_element().id
         })
-        .unwrap_or(0)
+        .unwrap_or_else(|| panic!("{NODE_WITHOUT_LAYER}"))
 }
 
 fn node_type(node: &LNodeRef) -> NodeType {

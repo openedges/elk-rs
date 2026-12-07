@@ -1,6 +1,7 @@
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_processor::ILayoutProcessor;
 use org_eclipse_elk_core::org::eclipse::elk::core::math::KVector;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::core_options::CoreOptions;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::{java_max, java_min};
 use org_eclipse_elk_core::org::eclipse::elk::core::util::IElkProgressMonitor;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef;
 
@@ -29,8 +30,9 @@ impl ILayoutProcessor<ElkNodeRef> for CalculateGraphSize {
 
         let mut min_x_pos = f64::MAX;
         let mut min_y_pos = f64::MAX;
-        let mut max_x_pos = f64::MIN;
-        let mut max_y_pos = f64::MIN;
+        // Java `Double.MIN_VALUE`, the smallest positive value.
+        let mut max_x_pos = f64::from_bits(1);
+        let mut max_y_pos = f64::from_bits(1);
 
         for node in &children {
             let (pos_x, pos_y, width, height, margins) = {
@@ -49,10 +51,11 @@ impl ILayoutProcessor<ElkNodeRef> for CalculateGraphSize {
                 (x, y, width, height, margins)
             };
 
-            min_x_pos = min_x_pos.min(pos_x - margins.left);
-            min_y_pos = min_y_pos.min(pos_y - margins.top);
-            max_x_pos = max_x_pos.max(pos_x + width + margins.right);
-            max_y_pos = max_y_pos.max(pos_y + height + margins.bottom);
+            // Java `Math.min`/`Math.max`, which keep a NaN position.
+            min_x_pos = java_min(min_x_pos, pos_x - margins.left);
+            min_y_pos = java_min(min_y_pos, pos_y - margins.top);
+            max_x_pos = java_max(max_x_pos, pos_x + width + margins.right);
+            max_y_pos = java_max(max_y_pos, pos_y + height + margins.bottom);
         }
 
         let mut offset = KVector::with_values(min_x_pos - padding.left, min_y_pos - padding.top);

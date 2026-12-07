@@ -1,0 +1,256 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered"
+  },
+  "children": [
+    {
+      "id": "n0",
+      "width": 33,
+      "height": 41,
+      "layoutOptions": {
+        "elk.portConstraints": "FIXED_RATIO"
+      }
+    },
+    {
+      "id": "n1",
+      "width": 34,
+      "height": 58,
+      "layoutOptions": {
+        "elk.portConstraints": "FIXED_RATIO"
+      }
+    },
+    {
+      "id": "n2",
+      "width": 35,
+      "height": 68,
+      "ports": [
+        {
+          "id": "n2p0",
+          "width": 5,
+          "height": 5,
+          "labels": [
+            {
+              "id": "n2p0l",
+              "text": "p",
+              "width": 12,
+              "height": 8
+            }
+          ]
+        },
+        {
+          "id": "n2p1",
+          "width": 5,
+          "height": 5,
+          "labels": [
+            {
+              "id": "n2p1l",
+              "text": "p",
+              "width": 12,
+              "height": 8
+            }
+          ]
+        },
+        {
+          "id": "n2p2",
+          "width": 5,
+          "height": 5,
+          "labels": [
+            {
+              "id": "n2p2l",
+              "text": "p",
+              "width": 12,
+              "height": 8
+            }
+          ]
+        }
+      ],
+      "layoutOptions": {
+        "elk.portConstraints": "FIXED_RATIO"
+      }
+    },
+    {
+      "id": "n3",
+      "width": 55,
+      "height": 54,
+      "ports": [
+        {
+          "id": "n3p0",
+          "width": 5,
+          "height": 5
+        },
+        {
+          "id": "n3p1",
+          "width": 5,
+          "height": 5,
+          "labels": [
+            {
+              "id": "n3p1l",
+              "text": "p",
+              "width": 12,
+              "height": 8
+            }
+          ]
+        },
+        {
+          "id": "n3p2",
+          "width": 5,
+          "height": 5,
+          "labels": [
+            {
+              "id": "n3p2l",
+              "text": "p",
+              "width": 12,
+              "height": 8
+            }
+          ]
+        }
+      ],
+      "layoutOptions": {
+        "elk.portConstraints": "FIXED_RATIO"
+      }
+    },
+    {
+      "id": "n4",
+      "width": 73,
+      "height": 78,
+      "layoutOptions": {
+        "elk.portConstraints": "FIXED_RATIO"
+      }
+    },
+    {
+      "id": "n5",
+      "width": 50,
+      "height": 60,
+      "ports": [
+        {
+          "id": "n5p0",
+          "width": 5,
+          "height": 5,
+          "labels": [
+            {
+              "id": "n5p0l",
+              "text": "p",
+              "width": 12,
+              "height": 8
+            }
+          ]
+        }
+      ],
+      "layoutOptions": {
+        "elk.portConstraints": "FIXED_RATIO"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "n5p0"
+      ],
+      "targets": [
+        "n5"
+      ]
+    },
+    {
+      "id": "e1",
+      "sources": [
+        "n1"
+      ],
+      "targets": [
+        "n0"
+      ]
+    },
+    {
+      "id": "e2",
+      "sources": [
+        "n3p0"
+      ],
+      "targets": [
+        "n2"
+      ]
+    },
+    {
+      "id": "e3",
+      "sources": [
+        "n2p1"
+      ],
+      "targets": [
+        "n5"
+      ]
+    },
+    {
+      "id": "e4",
+      "sources": [
+        "n3p2"
+      ],
+      "targets": [
+        "n4"
+      ]
+    },
+    {
+      "id": "e5",
+      "sources": [
+        "n5p0"
+      ],
+      "targets": [
+        "n4"
+      ],
+      "labels": [
+        {
+          "id": "e5l",
+          "text": "x",
+          "width": 27,
+          "height": 10,
+          "layoutOptions": {
+            "elk.edgeLabels.placement": "CENTER"
+          }
+        }
+      ]
+    },
+    {
+      "id": "e6",
+      "sources": [
+        "n2p0"
+      ],
+      "targets": [
+        "n5p0"
+      ]
+    },
+    {
+      "id": "e7",
+      "sources": [
+        "n5"
+      ],
+      "targets": [
+        "n3"
+      ]
+    },
+    {
+      "id": "e8",
+      "sources": [
+        "n2"
+      ],
+      "targets": [
+        "n5p0"
+      ]
+    },
+    {
+      "id": "e9",
+      "sources": [
+        "n2p0"
+      ],
+      "targets": [
+        "n2p1"
+      ],
+      "labels": [
+        {
+          "id": "e9l",
+          "text": "x",
+          "width": 21,
+          "height": 10
+        }
+      ]
+    }
+  ]
+}

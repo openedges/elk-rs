@@ -1,0 +1,38 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "force"
+  },
+  "children": [
+    {
+      "id": "a",
+      "width": 30,
+      "height": 30,
+      "ports": [
+        {
+          "id": "a.p",
+          "width": 5,
+          "height": 5,
+          "x": 30,
+          "y": 10
+        }
+      ]
+    },
+    {
+      "id": "b",
+      "width": 30,
+      "height": 30
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "a.p"
+      ],
+      "targets": [
+        "b"
+      ]
+    }
+  ]
+}

@@ -11,7 +11,7 @@ use crate::org::eclipse::elk::alg::layered::intermediate::loops::routing::{
     LabelPlacer, RoutingDirector, RoutingSlotAssigner,
 };
 use crate::org::eclipse::elk::alg::layered::intermediate::loops::{
-    Alignment, PolylineSelfLoopRouter, SelfHyperLoopRef, SelfLoopEdgeRef, SelfLoopHolderRef,
+    PolylineSelfLoopRouter, SelfHyperLoopRef, SelfLoopEdgeRef, SelfLoopHolderRef,
 };
 use crate::org::eclipse::elk::alg::layered::options::{InternalProperties, LayeredOptions};
 use crate::org::eclipse::elk::alg::layered::p5edges::splines::{NubSpline, SplinesMath};
@@ -513,7 +513,7 @@ fn place_loop_labels(
     routing_slot_positions: &[Vec<f64>],
     margins: &mut LMargin,
 ) {
-    let (side, alignment, align_ref, label_size, slot, inline_labels) = {
+    let (side, position, label_size, slot, inline_labels) = {
         let mut sl_loop_guard = sl_loop.lock();
         let labels = match sl_loop_guard.sl_labels_mut() {
             Some(labels) => labels,
@@ -533,8 +533,7 @@ fn place_loop_labels(
 
         (
             side,
-            labels.alignment(),
-            labels.alignment_reference_sl_port(),
+            *labels.position(),
             *labels.size(),
             sl_loop_guard.routing_slot(side).max(0) as usize,
             inline,
@@ -542,31 +541,21 @@ fn place_loop_labels(
     };
 
     let lane_position = slot_position(side, slot, routing_slot_positions).unwrap_or_default();
-    let local = local_position(node_size, label_size, alignment, align_ref);
     let label_distance = if inline_labels {
         0.0
     } else {
         edge_label_distance
     };
 
-    let mut relative = KVector::new();
+    // Java `placeLabels` sets only the coordinate across the side. The other coordinate is the
+    // one that `LabelPlacer.computeCoordinates` set: the alignment of a label on the north or
+    // south side, and for a centered label on the east or west side the initial 0.
+    let mut relative = position;
     match side {
-        PortSide::North => {
-            relative.x = local.x;
-            relative.y = lane_position - label_distance - label_size.y;
-        }
-        PortSide::South => {
-            relative.x = local.x;
-            relative.y = lane_position + label_distance;
-        }
-        PortSide::East => {
-            relative.x = lane_position + label_distance;
-            relative.y = local.y;
-        }
-        PortSide::West => {
-            relative.x = lane_position - label_distance - label_size.x;
-            relative.y = local.y;
-        }
+        PortSide::North => relative.y = lane_position - label_distance - label_size.y,
+        PortSide::South => relative.y = lane_position + label_distance,
+        PortSide::East => relative.x = lane_position + label_distance,
+        PortSide::West => relative.x = lane_position - label_distance - label_size.x,
         PortSide::Undefined => return,
     }
 
@@ -620,57 +609,6 @@ fn route_point_for_port(
     };
 
     Some(RoutePoint { side, outer_anchor })
-}
-
-fn local_position(
-    node_size: KVector,
-    label_size: KVector,
-    alignment: Alignment,
-    align_ref: Option<crate::org::eclipse::elk::alg::layered::intermediate::loops::SelfLoopPortRef>,
-) -> KVector {
-    let mut local = KVector::new();
-    match alignment {
-        Alignment::Center => {
-            local.x = (node_size.x - label_size.x) / 2.0;
-            local.y = (node_size.y - label_size.y) / 2.0;
-        }
-        Alignment::Left => {
-            local.x = align_ref
-                .as_ref()
-                .and_then(alignment_reference_xy)
-                .map(|(x, _)| x)
-                .unwrap_or(0.0);
-            local.y = (node_size.y - label_size.y) / 2.0;
-        }
-        Alignment::Right => {
-            local.x = align_ref
-                .as_ref()
-                .and_then(alignment_reference_xy)
-                .map(|(x, _)| x - label_size.x)
-                .unwrap_or(node_size.x - label_size.x);
-            local.y = (node_size.y - label_size.y) / 2.0;
-        }
-        Alignment::Top => {
-            local.x = (node_size.x - label_size.x) / 2.0;
-            local.y = align_ref
-                .as_ref()
-                .and_then(alignment_reference_xy)
-                .map(|(_, y)| y)
-                .unwrap_or(0.0);
-        }
-    }
-    local
-}
-
-fn alignment_reference_xy(
-    sl_port: &crate::org::eclipse::elk::alg::layered::intermediate::loops::SelfLoopPortRef,
-) -> Option<(f64, f64)> {
-    let port_guard = sl_port.lock();
-    let mut l_port_guard = port_guard.l_port().lock();
-    Some((
-        l_port_guard.shape().position_ref().x + l_port_guard.anchor_ref().x,
-        l_port_guard.shape().position_ref().y + l_port_guard.anchor_ref().y,
-    ))
 }
 
 fn update_margins_with_point(node_size: KVector, margins: &mut LMargin, point: &KVector) {

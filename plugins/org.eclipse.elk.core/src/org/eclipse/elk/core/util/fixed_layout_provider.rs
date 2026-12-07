@@ -142,12 +142,18 @@ impl IGraphLayoutEngine for FixedLayoutProvider {
             }
 
             for edge in ElkGraphUtil::all_incoming_edges(&node) {
-                if let Some(source_parent) = first_endpoint_parent(&edge, true) {
-                    if !Rc::ptr_eq(&source_parent, layout_graph) {
-                        let maxv = process_edge(&edge, edge_routing);
-                        maxx = maxx.max(maxv.x);
-                        maxy = maxy.max(maxv.y);
-                    }
+                // Java: `ElkGraphUtil.getSourceNode(edge).getParent() != layoutNode`.
+                // `getSourceNode` fails for an edge that is not 'simple' (a hyperedge), and a
+                // source without a parent (the root node) is not `layoutNode` either.
+                let source_parent = ElkGraphUtil::get_source_node(&edge)
+                    .and_then(|source| source.borrow().parent());
+                let same_parent = source_parent
+                    .as_ref()
+                    .is_some_and(|source_parent| Rc::ptr_eq(source_parent, layout_graph));
+                if !same_parent {
+                    let maxv = process_edge(&edge, edge_routing);
+                    maxx = maxx.max(maxv.x);
+                    maxy = maxy.max(maxv.y);
                 }
             }
         }
@@ -209,7 +215,14 @@ fn process_edge(edge: &ElkEdgeRef, _edge_routing: EdgeRouting) -> KVector {
                     let edge_section = ElkGraphFactory::instance().create_elk_edge_section();
                     sections.add(edge_section.clone());
                 } else if sections.len() > 1 {
-                    sections.retain_last();
+                    // Java wants to throw away all sections except one here, but calls
+                    // `ListIterator.remove()` without `next()` and ends with an
+                    // `IllegalStateException`.
+                    panic!(
+                        "org.eclipse.elk.core.UnsupportedGraphException: \
+                         The bend points of the fixed layout cannot be applied to an edge \
+                         that has more than one edge section."
+                    );
                 }
                 sections.get(0)
             };

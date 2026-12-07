@@ -53,6 +53,20 @@ fn register_algorithm(registry: &mut dyn LayoutMetaDataRegistry) {
     registry.register_algorithm(data);
 }
 
+const ORDER_WEIGHTINGS: [(&str, OrderWeighting); 4] = [
+    ("MODEL_ORDER", OrderWeighting::ModelOrder),
+    ("DESCENDANTS", OrderWeighting::Descendants),
+    ("FAN", OrderWeighting::Fan),
+    ("CONSTRAINT", OrderWeighting::Constraint),
+];
+const EDGE_ROUTING_MODES: [(&str, EdgeRoutingMode); 3] = [
+    ("NONE", EdgeRoutingMode::None),
+    ("MIDDLE_TO_MIDDLE", EdgeRoutingMode::MiddleToMiddle),
+    ("AVOID_OVERLAP", EdgeRoutingMode::AvoidOverlap),
+];
+const TREEIFYING_ORDERS: [(&str, TreeifyingOrder); 2] =
+    [("DFS", TreeifyingOrder::Dfs), ("BFS", TreeifyingOrder::Bfs)];
+
 fn register_options(registry: &mut dyn LayoutMetaDataRegistry) {
     register_option(
         registry,
@@ -232,6 +246,14 @@ fn register_option<T: Clone + Send + Sync + 'static>(
     }
     if lower_bound.is_some() {
         builder = builder.lower_bound(lower_bound);
+    }
+    // Java: the option class of an enumeration option (`LayoutOptionData.enumForString`).
+    if TypeId::of::<T>() == TypeId::of::<OrderWeighting>() {
+        builder = builder.enum_constants(&ORDER_WEIGHTINGS);
+    } else if TypeId::of::<T>() == TypeId::of::<EdgeRoutingMode>() {
+        builder = builder.enum_constants(&EDGE_ROUTING_MODES);
+    } else if TypeId::of::<T>() == TypeId::of::<TreeifyingOrder>() {
+        builder = builder.enum_constants(&TREEIFYING_ORDERS);
     }
     registry.register_option(builder.create());
 }

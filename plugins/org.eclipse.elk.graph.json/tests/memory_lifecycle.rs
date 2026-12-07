@@ -356,7 +356,20 @@ fn layered_external_port_dummies_are_released() {
         PortSide::North,
         PortSide::South,
     ] {
-        let root = pair_graph(false);
+        // Only a nested graph can have external ports (Java fails for those of the root graph),
+        // so the two nodes are in a compound node of an outer graph.
+        let outer = ElkGraphUtil::create_graph();
+        let root = ElkGraphUtil::create_node(Some(outer.clone()));
+        let a = ElkGraphUtil::create_node(Some(root.clone()));
+        let b = ElkGraphUtil::create_node(Some(root.clone()));
+        for node in [&a, &b] {
+            node.borrow_mut().connectable().shape().set_width(30.0);
+            node.borrow_mut().connectable().shape().set_height(30.0);
+        }
+        ElkGraphUtil::create_simple_edge(
+            ElkConnectableShapeRef::Node(a),
+            ElkConnectableShapeRef::Node(b),
+        );
         root.borrow_mut()
             .connectable()
             .shape()
@@ -388,7 +401,7 @@ fn layered_external_port_dummies_are_released() {
             .collect();
         let mut engine = ElkLayered::new();
         engine.do_layout(&graph, None);
-        drop((transformer, root, graph, engine));
+        drop((transformer, root, outer, graph, engine));
         assert!(
             nodes.iter().all(|node| node.upgrade().is_none()),
             "{side:?}"

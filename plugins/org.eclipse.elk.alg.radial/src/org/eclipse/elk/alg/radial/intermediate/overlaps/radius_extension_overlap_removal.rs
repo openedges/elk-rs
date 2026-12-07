@@ -20,6 +20,9 @@ pub struct RadiusExtensionOverlapRemoval {
 }
 
 impl RadiusExtensionOverlapRemoval {
+    /// `repeated_entries`: for a ring that holds a node more than once, the index of the
+    /// first entry with the same node for every entry (`entry_slots`).
+    #[allow(clippy::too_many_arguments)]
     fn extend(
         &mut self,
         graph: &ElkNodeRef,
@@ -28,6 +31,7 @@ impl RadiusExtensionOverlapRemoval {
         successor_cache: &FxHashMap<usize, Vec<ElkNodeRef>>,
         root_cx: f64,
         root_cy: f64,
+        repeated_entries: Option<Vec<usize>>,
     ) {
         if nodes.is_empty() {
             return;
@@ -58,14 +62,25 @@ impl RadiusExtensionOverlapRemoval {
         // SoA overlap removal loop — zero borrows
         let spacing = self.base.get_spacing();
         let step = self.base.get_compaction_step() as f64;
-        let mut iterations = 0usize;
         let mut overlap_hint = 0usize;
+
+        // Java's list holds a node once per edge from the root to it (`getSuccessors`), and
+        // `contractLayer` moves such a node once for each entry.
+        let repeated = repeated_entries.is_some();
+        if let Some(entry_slot) = &repeated_entries {
+            Self::separate_ring_with_repeated_nodes(
+                entry_slot, &mut xs, &mut ys, &ws, &hs, spacing, step, root_cx, root_cy,
+            );
+        }
 
         // Analytical O(n) jump: each node moves strictly along its fixed unit ray from root
         // by `step` per iteration. Compute the exact minimum number of steps required to
         // separate all currently overlapping adjacent pairs, jump to `k_max - 2`, and finish
-        // with the exact iterative check so we never overshoot.
-        if n >= 2
+        // with the exact iterative check so we never overshoot. Java moves one step at a time
+        // and computes the direction again from the rounded position, so the positions after
+        // a jump can differ from Java's in the last bits (`TESTING.md` § 4.5).
+        if !repeated
+            && n >= 2
             && step > 0.0
             && AbstractRadiusExtensionCompaction::overlap_layer_soa_from(
                 &xs,
@@ -176,26 +191,25 @@ impl RadiusExtensionOverlapRemoval {
                         xs[i] += kf * ux[i];
                         ys[i] += kf * uy[i];
                     }
-                    iterations = k_jump;
                 }
             }
         }
 
-        while AbstractRadiusExtensionCompaction::overlap_layer_soa_from(
-            &xs,
-            &ys,
-            &ws,
-            &hs,
-            spacing,
-            &mut overlap_hint,
-        ) {
-            if iterations >= 10_000 {
-                break;
-            }
+        while !repeated
+            && AbstractRadiusExtensionCompaction::overlap_layer_soa_from(
+                &xs,
+                &ys,
+                &ws,
+                &hs,
+                spacing,
+                &mut overlap_hint,
+            )
+        {
+            // Java `while (overlapLayer(nodes)) contractLayer(nodes, false)` has no limit: a
+            // large ring needs more than 10,000 steps, and a limit left its nodes overlapping.
             AbstractRadiusExtensionCompaction::contract_layer_soa(
                 root_cx, root_cy, &mut xs, &mut ys, &ws, &hs, step, false,
             );
-            iterations += 1;
         }
 
         // Write back positions — single borrow per node
@@ -254,10 +268,14 @@ impl RadiusExtensionOverlapRemoval {
             }
         }
 
-        let mut next_level_nodes = next_level_nodes;
+        // Java `sorter.sort(new ArrayList<>(nextLevelNodes))` sorts a copy and drops it (only
+        // its side effects remain, the ids that the first sort gives); the next ring keeps the
+        // order of the set.
         if let Some(sorter) = self.sorter.as_mut() {
-            sorter.sort(&mut next_level_nodes);
+            let mut sorted = next_level_nodes.clone();
+            sorter.sort(&mut sorted);
         }
+        // The next ring is a set in Java as here, so it holds every node once.
         self.extend(
             graph,
             next_level_nodes,
@@ -265,7 +283,75 @@ impl RadiusExtensionOverlapRemoval {
             successor_cache,
             root_cx,
             root_cy,
+            None,
         );
+    }
+}
+
+impl RadiusExtensionOverlapRemoval {
+    /// For every entry of the ring, the index of the first entry with the same node.
+    fn entry_slots(nodes: &[ElkNodeRef]) -> Vec<usize> {
+        let mut first_entry: FxHashMap<usize, usize> = FxHashMap::default();
+        nodes
+            .iter()
+            .enumerate()
+            .map(|(i, node)| *first_entry.entry(Rc::as_ptr(node) as usize).or_insert(i))
+            .collect()
+    }
+
+    /// Java `while (overlapLayer(nodes)) contractLayer(nodes, false)` for a ring that holds a
+    /// node more than once. The entries of a node share its position: each entry moves the node
+    /// by one step from where the entry before left it. Leaves the final position in every entry.
+    #[allow(clippy::too_many_arguments)]
+    fn separate_ring_with_repeated_nodes(
+        entry_slot: &[usize],
+        xs: &mut [f64],
+        ys: &mut [f64],
+        ws: &[f64],
+        hs: &[f64],
+        spacing: f64,
+        step: f64,
+        root_cx: f64,
+        root_cy: f64,
+    ) {
+        let n = entry_slot.len();
+        let half_s = spacing / 2.0;
+        let bounds = |xs: &[f64], ys: &[f64], slot: usize| {
+            (
+                xs[slot] - half_s,
+                ys[slot] - half_s,
+                ws[slot] + spacing,
+                hs[slot] + spacing,
+            )
+        };
+        let overlapping = |xs: &[f64], ys: &[f64]| {
+            n >= 2
+                && (0..n).any(|i| {
+                    let next = entry_slot[if i + 1 < n { i + 1 } else { 0 }];
+                    AbstractRadiusExtensionCompaction::overlap_bounds(
+                        bounds(xs, ys, entry_slot[i]),
+                        bounds(xs, ys, next),
+                    )
+                })
+        };
+        while overlapping(xs, ys) {
+            for &slot in entry_slot {
+                AbstractRadiusExtensionCompaction::contract_node_soa(
+                    root_cx,
+                    root_cy,
+                    &mut xs[slot],
+                    &mut ys[slot],
+                    ws[slot],
+                    hs[slot],
+                    step,
+                    false,
+                );
+            }
+        }
+        for (i, &slot) in entry_slot.iter().enumerate() {
+            xs[i] = xs[slot];
+            ys[i] = ys[slot];
+        }
     }
 }
 
@@ -314,6 +400,14 @@ impl IOverlapRemoval for RadiusExtensionOverlapRemoval {
             .get(&(Rc::as_ptr(&root) as usize))
             .cloned()
             .unwrap_or_default();
+        // Only the first ring is a list (`RadialUtil.getSuccessors` of the root): it holds a
+        // child once for every edge from the root to it.
+        let entry_slots = Self::entry_slots(&successors);
+        let repeated_entries = entry_slots
+            .iter()
+            .enumerate()
+            .any(|(i, &slot)| slot != i)
+            .then_some(entry_slots);
         self.extend(
             graph,
             successors,
@@ -321,6 +415,7 @@ impl IOverlapRemoval for RadiusExtensionOverlapRemoval {
             &successor_cache,
             root_cx,
             root_cy,
+            repeated_entries,
         );
     }
 }

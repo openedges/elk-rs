@@ -11,6 +11,24 @@ pub enum PortLabelPlacement {
 }
 
 impl PortLabelPlacement {
+    /// The name of the Java constant.
+    pub fn java_name(self) -> &'static str {
+        match self {
+            PortLabelPlacement::Outside => "OUTSIDE",
+            PortLabelPlacement::Inside => "INSIDE",
+            PortLabelPlacement::NextToPortIfPossible => "NEXT_TO_PORT_IF_POSSIBLE",
+            PortLabelPlacement::AlwaysSameSide => "ALWAYS_SAME_SIDE",
+            PortLabelPlacement::AlwaysOtherSameSide => "ALWAYS_OTHER_SAME_SIDE",
+            PortLabelPlacement::SpaceEfficient => "SPACE_EFFICIENT",
+        }
+    }
+
+    /// The placement as Java prints an `EnumSet`: `[OUTSIDE, ALWAYS_SAME_SIDE]`.
+    pub fn java_set_string(placement: &EnumSet<PortLabelPlacement>) -> String {
+        let names: Vec<&str> = placement.iter().map(|entry| entry.java_name()).collect();
+        format!("[{}]", names.join(", "))
+    }
+
     pub fn fixed() -> EnumSet<PortLabelPlacement> {
         EnumSet::none_of()
     }

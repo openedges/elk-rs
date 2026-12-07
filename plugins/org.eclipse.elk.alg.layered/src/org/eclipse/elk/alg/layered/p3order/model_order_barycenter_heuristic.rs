@@ -8,7 +8,9 @@ use org_eclipse_elk_core::org::eclipse::elk::core::util::java_tim_sort::java_tim
 use org_eclipse_elk_core::org::eclipse::elk::core::util::Random;
 
 use crate::org::eclipse::elk::alg::layered::graph::LNodeRef;
-use crate::org::eclipse::elk::alg::layered::intermediate::CMGroupModelOrderCalculator;
+use crate::org::eclipse::elk::alg::layered::intermediate::{
+    CMGroupModelOrderCalculator, ModelOrderGraphOptions,
+};
 use crate::org::eclipse::elk::alg::layered::options::{
     GroupOrderStrategy, InternalProperties, LayerConstraint, LayeredOptions,
 };
@@ -24,7 +26,8 @@ pub struct ModelOrderBarycenterHeuristic {
     bigger_than: FxHashMap<usize, FxHashSet<usize>>,
     smaller_than: FxHashMap<usize, FxHashSet<usize>>,
     force_model_order: bool,
-    max_model_order_nodes: i32,
+    /// The options of the graph of the nodes (Java reads them from `n1.getGraph()`).
+    model_order_options: ModelOrderGraphOptions,
     group_order_strategy: GroupOrderStrategy,
 }
 
@@ -33,7 +36,7 @@ impl ModelOrderBarycenterHeuristic {
         constraint_resolver: ForsterConstraintResolver,
         port_distributor: Box<dyn BarycenterPortDistributor>,
         force_model_order: bool,
-        max_model_order_nodes: i32,
+        model_order_options: ModelOrderGraphOptions,
         group_order_strategy: GroupOrderStrategy,
     ) -> Self {
         ModelOrderBarycenterHeuristic {
@@ -41,7 +44,7 @@ impl ModelOrderBarycenterHeuristic {
             bigger_than: FxHashMap::default(),
             smaller_than: FxHashMap::default(),
             force_model_order,
-            max_model_order_nodes,
+            model_order_options,
             group_order_strategy,
         }
     }
@@ -204,56 +207,57 @@ impl ModelOrderBarycenterHeuristic {
         };
 
         if n1_has_model_order && n2_has_model_order {
-            let graph = n1.lock().graph();
-            if let Some(graph) = graph {
-                let max_nodes = self.max_model_order_nodes;
-                let value =
-                    CMGroupModelOrderCalculator::calculate_model_order_or_group_model_order(
-                        n1, n2, &graph, max_nodes,
+            let options = &self.model_order_options;
+            let max_nodes = options.max_model_order_nodes;
+            let value = CMGroupModelOrderCalculator::calculate_model_order_or_group_model_order(
+                n1, n2, options, max_nodes,
+            )
+            .cmp(
+                &CMGroupModelOrderCalculator::calculate_model_order_or_group_model_order(
+                    n2, n1, options, max_nodes,
+                ),
+            );
+            let mut value = match value {
+                Ordering::Less => -1,
+                Ordering::Greater => 1,
+                Ordering::Equal => 0,
+            };
+
+            if self.group_order_strategy == GroupOrderStrategy::OnlyWithinGroup {
+                let group_of = |node: &LNodeRef| {
+                    let node_guard = node.lock();
+                    (
+                        node_guard
+                            .get_property(
+                                LayeredOptions::GROUP_MODEL_ORDER_CROSSING_MINIMIZATION_ID,
+                            )
+                            .unwrap_or(0),
+                        node_guard
+                            .get_property(
+                                InternalProperties::CROSSING_MINIMIZATION_GROUP_ID_IS_SHARED,
+                            )
+                            .unwrap_or(false),
                     )
-                    .cmp(
-                        &CMGroupModelOrderCalculator::calculate_model_order_or_group_model_order(
-                            n2, n1, &graph, max_nodes,
-                        ),
-                    );
-                let mut value = match value {
-                    Ordering::Less => -1,
-                    Ordering::Greater => 1,
-                    Ordering::Equal => 0,
                 };
-
-                if self.group_order_strategy == GroupOrderStrategy::OnlyWithinGroup {
-                    let n1_group = {
-                        let node_guard = n1.lock();
-                        node_guard.get_property(
-                            LayeredOptions::GROUP_MODEL_ORDER_CROSSING_MINIMIZATION_ID,
-                        )
-                        .unwrap_or(0)
-                    };
-                    let n2_group = {
-                        let node_guard = n2.lock();
-                        node_guard.get_property(
-                            LayeredOptions::GROUP_MODEL_ORDER_CROSSING_MINIMIZATION_ID,
-                        )
-                        .unwrap_or(0)
-                    };
-                    // Java compares the two `Integer` objects with `!=`. Two equal ids are
-                    // the same object only inside the range that the JVM caches (-128 to
-                    // 127); outside it, two nodes with the same id count as two groups.
-                    let same_integer_object =
-                        n1_group == n2_group && (-128..=127).contains(&n1_group);
-                    if !same_integer_object {
-                        value = 0;
-                    }
+                let (n1_group, n1_shared) = group_of(n1);
+                let (n2_group, n2_shared) = group_of(n2);
+                // Java compares the two `Integer` objects with `!=`. Two equal ids are
+                // the same object only inside the range that the JVM caches (-128 to
+                // 127); outside it, two nodes with the same id count as two groups,
+                // unless both got the one object of a global option.
+                let same_integer_object = n1_group == n2_group
+                    && ((-128..=127).contains(&n1_group) || (n1_shared && n2_shared));
+                if !same_integer_object {
+                    value = 0;
                 }
+            }
 
-                if value < 0 {
-                    self.update_bigger_and_smaller_associations(n1, n2);
-                    return value;
-                } else if value > 0 {
-                    self.update_bigger_and_smaller_associations(n2, n1);
-                    return value;
-                }
+            if value < 0 {
+                self.update_bigger_and_smaller_associations(n1, n2);
+                return value;
+            } else if value > 0 {
+                self.update_bigger_and_smaller_associations(n2, n1);
+                return value;
             }
         }
 

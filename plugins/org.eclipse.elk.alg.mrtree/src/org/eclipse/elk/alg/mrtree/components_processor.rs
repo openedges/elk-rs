@@ -1,13 +1,13 @@
-use std::collections::VecDeque;
 use std::sync::Arc;
 
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::{java_max, java_min};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_processor::ILayoutProcessor;
 use org_eclipse_elk_core::org::eclipse::elk::core::math::KVector;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::NullElkProgressMonitor;
 
-use crate::org::eclipse::elk::alg::mrtree::graph::{TEdgeRef, TGraph, TGraphRef};
+use crate::org::eclipse::elk::alg::mrtree::graph::{TGraph, TGraphRef};
 use crate::org::eclipse::elk::alg::mrtree::intermediate::graph_bounds_processor::GraphBoundsProcessor;
 use crate::org::eclipse::elk::alg::mrtree::options::{InternalProperties, MrTreeOptions};
 
@@ -36,19 +36,24 @@ impl ComponentsProcessor {
             return vec![graph.clone()];
         }
 
+        // Java: initialize(graph). Java indexes `incidence` and `visited` with `node.id`,
+        // which the importer sets to the position of the node in the node list.
         let mut ptr_to_index: FxHashMap<usize, usize> =
             FxHashMap::with_capacity_and_hasher(nodes.len(), Default::default());
         for (idx, node) in nodes.iter().enumerate() {
             ptr_to_index.insert(Arc::as_ptr(node) as usize, idx);
         }
 
-        let mut adjacency: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
+        // create incidence lists and add the edges to them
+        let mut endpoints: Vec<(usize, usize)> = Vec::with_capacity(edges.len());
+        let mut incidence: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
         for edge in &edges {
             let (source, target) = {
                 let guard = edge.lock();
                 (guard.source(), guard.target())
             };
             let (Some(source), Some(target)) = (source, target) else {
+                endpoints.push((usize::MAX, usize::MAX));
                 continue;
             };
             let source_key = Arc::as_ptr(&source) as usize;
@@ -56,81 +61,42 @@ impl ComponentsProcessor {
             if let (Some(&s_idx), Some(&t_idx)) =
                 (ptr_to_index.get(&source_key), ptr_to_index.get(&target_key))
             {
-                adjacency[s_idx].push(t_idx);
-                adjacency[t_idx].push(s_idx);
+                let edge_idx = endpoints.len();
+                incidence[s_idx].push(edge_idx);
+                incidence[t_idx].push(edge_idx);
+                endpoints.push((s_idx, t_idx));
+            } else {
+                endpoints.push((usize::MAX, usize::MAX));
             }
         }
 
+        // perform DFS starting on each node, collecting connected components
         let mut visited = vec![false; nodes.len()];
         let mut components: Vec<TGraphRef> = Vec::new();
-        let mut ptr_to_comp: FxHashMap<usize, usize> =
-            FxHashMap::with_capacity_and_hasher(nodes.len(), Default::default());
-
         for start_idx in 0..nodes.len() {
-            if visited[start_idx] {
+            let Some((comp_nodes, comp_edges)) =
+                Self::dfs(start_idx, &incidence, &endpoints, &mut visited)
+            else {
                 continue;
-            }
-            let comp_id = components.len();
-            let mut queue = VecDeque::new();
-            let mut comp_indices: Vec<usize> = Vec::new();
-            visited[start_idx] = true;
-            queue.push_back(start_idx);
-
-            while let Some(idx) = queue.pop_front() {
-                comp_indices.push(idx);
-                ptr_to_comp.insert(Arc::as_ptr(&nodes[idx]) as usize, comp_id);
-                for &neighbor in &adjacency[idx] {
-                    if !visited[neighbor] {
-                        visited[neighbor] = true;
-                        queue.push_back(neighbor);
-                    }
-                }
-            }
+            };
 
             let comp_graph = TGraph::new();
             {
                 let mut comp_guard = comp_graph.lock();
-                comp_guard.properties_mut().copy_properties(&properties);
-                comp_guard.nodes_mut().reserve(comp_indices.len());
-                for &idx in &comp_indices {
+                comp_guard.nodes_mut().reserve(comp_nodes.len());
+                for idx in comp_nodes {
                     comp_guard.nodes_mut().push(nodes[idx].clone());
                 }
+                comp_guard.edges_mut().reserve(comp_edges.len());
+                for idx in comp_edges {
+                    comp_guard.edges_mut().push(edges[idx].clone());
+                }
+                comp_guard.properties_mut().copy_properties(&properties);
             }
-
             components.push(comp_graph);
         }
 
-        let mut comp_edges: Vec<Vec<TEdgeRef>> = vec![Vec::new(); components.len()];
-        let mut seen_edges: FxHashSet<usize> =
-            FxHashSet::with_capacity_and_hasher(edges.len(), Default::default());
-        for edge in &edges {
-            let (source, target) = {
-                let guard = edge.lock();
-                (guard.source(), guard.target())
-            };
-            let (Some(source), Some(target)) = (source, target) else {
-                continue;
-            };
-            let source_key = Arc::as_ptr(&source) as usize;
-            let target_key = Arc::as_ptr(&target) as usize;
-            if let (Some(&sc), Some(&tc)) =
-                (ptr_to_comp.get(&source_key), ptr_to_comp.get(&target_key))
-            {
-                if sc == tc {
-                    let edge_key = Arc::as_ptr(edge) as usize;
-                    if seen_edges.insert(edge_key) {
-                        comp_edges[sc].push(edge.clone());
-                    }
-                }
-            }
-        }
-        for (comp_graph, edges_for_comp) in components.iter().zip(comp_edges) {
-            if !edges_for_comp.is_empty() {
-                let mut comp_guard = comp_graph.lock();
-                comp_guard.edges_mut().extend(edges_for_comp);
-            }
-        }
-
+        // redistribute identifier numbers to each component
         if components.len() > 1 {
             for comp in &components {
                 let comp_guard = comp.lock();
@@ -142,6 +108,60 @@ impl ComponentsProcessor {
         }
 
         components
+    }
+
+    /// Java: `dfs(node, graph)`. Collects the nodes and edges of the connected component of
+    /// the start node, or returns `None` if the node was visited earlier.
+    ///
+    /// Java recurses: a node is added when it is first reached, and every edge of its
+    /// incidence list is added after its two end nodes were followed. An edge is therefore
+    /// added once from each of its end nodes and is twice in the edge list of the component
+    /// (`EdgeRouter` and `moveGraph` use `distinct()` for that reason), and the order of both
+    /// lists is the order of this depth-first search. The recursion is replaced by an
+    /// explicit stack of `(node, position in the incidence list, step)`.
+    fn dfs(
+        start_idx: usize,
+        incidence: &[Vec<usize>],
+        endpoints: &[(usize, usize)],
+        visited: &mut [bool],
+    ) -> Option<(Vec<usize>, Vec<usize>)> {
+        // check if node was visited earlier
+        if visited[start_idx] {
+            return None;
+        }
+        let mut comp_nodes: Vec<usize> = Vec::new();
+        let mut comp_edges: Vec<usize> = Vec::new();
+
+        visited[start_idx] = true;
+        comp_nodes.push(start_idx);
+        let mut stack: Vec<(usize, usize, u8)> = vec![(start_idx, 0, 0)];
+        while let Some(frame) = stack.last_mut() {
+            let (node, position, step) = *frame;
+            let Some(&edge_idx) = incidence[node].get(position) else {
+                stack.pop();
+                continue;
+            };
+            let (source, target) = endpoints[edge_idx];
+            match step {
+                0 | 1 => {
+                    // follow the source of the edge, then its target
+                    frame.2 = step + 1;
+                    let next = if step == 0 { source } else { target };
+                    if next != node && !visited[next] {
+                        visited[next] = true;
+                        comp_nodes.push(next);
+                        stack.push((next, 0, 0));
+                    }
+                }
+                _ => {
+                    // add the edge to the component
+                    comp_edges.push(edge_idx);
+                    frame.1 = position + 1;
+                    frame.2 = 0;
+                }
+            }
+        }
+        Some((comp_nodes, comp_edges))
     }
 
     pub fn pack(&self, components: &[TGraphRef]) -> TGraphRef {
@@ -159,10 +179,10 @@ impl ComponentsProcessor {
                 g.nodes().clone()
             };
             let mut priority = 0;
-            let mut minx = f64::MAX;
-            let mut miny = f64::MAX;
-            let mut maxx = f64::MIN;
-            let mut maxy = f64::MIN;
+            let mut minx = JAVA_INT_MAX;
+            let mut miny = JAVA_INT_MAX;
+            let mut maxx = JAVA_INT_MIN;
+            let mut maxy = JAVA_INT_MIN;
             for node in nodes {
                 let node_guard = node.lock();
                 priority += node_guard
@@ -170,10 +190,10 @@ impl ComponentsProcessor {
                     .unwrap_or(0);
                 let pos = node_guard.position_ref();
                 let size = node_guard.size_ref();
-                minx = minx.min(pos.x);
-                miny = miny.min(pos.y);
-                maxx = maxx.max(pos.x + size.x);
-                maxy = maxy.max(pos.y + size.y);
+                minx = java_min(minx, pos.x);
+                miny = java_min(miny, pos.y);
+                maxx = java_max(maxx, pos.x + size.x);
+                maxy = java_max(maxy, pos.y + size.y);
             }
             {
                 let mut graph_guard = graph.lock();
@@ -393,6 +413,11 @@ fn component_sort_values(graph: &TGraphRef) -> (i32, f64) {
     (priority, size.x * size.y)
 }
 
+/// Java starts the bounds with `Integer.MAX_VALUE` and `Integer.MIN_VALUE` (as `double`)
+/// and takes them with `Math.min` and `Math.max`.
+const JAVA_INT_MAX: f64 = i32::MAX as f64;
+const JAVA_INT_MIN: f64 = i32::MIN as f64;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -418,7 +443,8 @@ mod tests {
             })
             .collect();
         sizes.sort();
-        assert_eq!(sizes, vec![(1, 0), (2, 1)]);
+        // Java's dfs adds an edge once from each of its two end nodes.
+        assert_eq!(sizes, vec![(1, 0), (2, 2)]);
         // Verify node c is isolated and (a, b) share one component
         drop((a, b, c));
     }

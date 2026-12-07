@@ -166,32 +166,40 @@ impl SimpleThresholdStrategy {
             return invalid;
         }
 
+        // Java adds `port.getPosition().y` and `port.getAnchor().y` one after the other, so the
+        // ports are `(position.y, anchor.y)` and the sums below keep the Java order.
+        let src_port = (e.src_port_pos_y, e.src_port_anchor_y);
+        let tgt_port = (e.tgt_port_pos_y, e.tgt_port_anchor_y);
         let threshold = if is_root {
-            let (root_node_id, root_port_off, other_node_id, other_port_off) =
+            let (root_node_id, root_port, other_node_id, other_port) =
                 if bal.hdir == Some(HDirection::Right) {
-                    (right_node_id, e.tgt_port_offset_y, left_node_id, e.src_port_offset_y)
+                    (right_node_id, tgt_port, left_node_id, src_port)
                 } else {
-                    (left_node_id, e.src_port_offset_y, right_node_id, e.tgt_port_offset_y)
+                    (left_node_id, src_port, right_node_id, tgt_port)
                 };
             let other_root = bal.root[other_node_id];
             bal.y[other_root].unwrap_or(0.0)
                 + bal.inner_shift[other_node_id]
-                + other_port_off
+                + other_port.0
+                + other_port.1
                 - bal.inner_shift[root_node_id]
-                - root_port_off
+                - root_port.0
+                - root_port.1
         } else {
-            let (root_node_id, root_port_off, other_node_id, other_port_off) =
+            let (root_node_id, root_port, other_node_id, other_port) =
                 if bal.hdir == Some(HDirection::Left) {
-                    (right_node_id, e.tgt_port_offset_y, left_node_id, e.src_port_offset_y)
+                    (right_node_id, tgt_port, left_node_id, src_port)
                 } else {
-                    (left_node_id, e.src_port_offset_y, right_node_id, e.tgt_port_offset_y)
+                    (left_node_id, src_port, right_node_id, tgt_port)
                 };
             let other_root = bal.root[other_node_id];
             bal.y[other_root].unwrap_or(0.0)
                 + bal.inner_shift[other_node_id]
-                + other_port_off
+                + other_port.0
+                + other_port.1
                 - bal.inner_shift[root_node_id]
-                - root_port_off
+                - root_port.0
+                - root_port.1
         };
 
         let left_root = bal.root[left_node_id];
@@ -221,13 +229,15 @@ impl SimpleThresholdStrategy {
         let free_id = pp.free;
         let source_node_id = e.src_node as usize;
         let target_node_id = e.tgt_node as usize;
-        let (fix_node_id, fix_off, block_node_id, block_off) = if source_node_id == free_id {
-            (target_node_id, e.tgt_port_offset_y, source_node_id, e.src_port_offset_y)
+        let src_port = (e.src_port_pos_y, e.src_port_anchor_y);
+        let tgt_port = (e.tgt_port_pos_y, e.tgt_port_anchor_y);
+        let (fix_node_id, fix_port, block_node_id, block_port) = if source_node_id == free_id {
+            (target_node_id, tgt_port, source_node_id, src_port)
         } else {
-            (source_node_id, e.src_port_offset_y, target_node_id, e.tgt_port_offset_y)
+            (source_node_id, src_port, target_node_id, tgt_port)
         };
 
-        let delta = bal.calculate_delta_flat(fix_node_id, fix_off, block_node_id, block_off);
+        let delta = bal.calculate_delta_flat(fix_node_id, fix_port, block_node_id, block_port);
         if trace {
             eprintln!(
                 "bk-thresh: process free={} is_root={} block_node={} delta={delta:.3}",

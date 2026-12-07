@@ -8,11 +8,13 @@ use crate::org::eclipse::elk::alg::layered::p3order::random_trace;
 
 use crate::org::eclipse::elk::alg::layered::graph::{ArenaSync, LGraph, LGraphRef, LNodeRef};
 use crate::org::eclipse::elk::alg::layered::intermediate::greedyswitch::greedy_switch_heuristic::GreedySwitchHeuristic;
+use crate::org::eclipse::elk::alg::layered::intermediate::ModelOrderGraphOptions;
 use crate::org::eclipse::elk::alg::layered::options::{
     GraphProperties, GroupOrderStrategy, InternalProperties, LayeredOptions, OrderingStrategy,
 };
 use crate::org::eclipse::elk::alg::layered::p3order::barycenter_heuristic::BarycenterHeuristic;
 use crate::org::eclipse::elk::alg::layered::p3order::barycenter_port_distributor::BarycenterPortDistributor;
+use crate::org::eclipse::elk::alg::layered::p3order::counting::SharedPortPositions;
 use crate::org::eclipse::elk::alg::layered::p3order::counting::{
     init_initializables, AllCrossingsCounter, IInitializable,
 };
@@ -37,7 +39,9 @@ pub struct GraphInfoHolder {
     current_node_order: Vec<Vec<LNodeRef>>,
     currently_best_node_and_port_order: Option<SweepCopy>,
     best_node_and_port_order: Option<SweepCopy>,
-    port_positions: Vec<i32>,
+    /// Java `portPositions`: the array of the parent counters of the nested graphs'
+    /// `SwitchDecider`s.
+    port_positions: SharedPortPositions,
     use_bottom_up: bool,
     child_graphs: Vec<LGraphRef>,
     has_external_ports: bool,
@@ -51,6 +55,7 @@ pub struct GraphInfoHolder {
     n_ports: usize,
     consider_model_order_strategy: OrderingStrategy,
     group_order_strategy: GroupOrderStrategy,
+    model_order_options: ModelOrderGraphOptions,
     port_model_order: bool,
     node_influence: f64,
     port_influence: f64,
@@ -75,7 +80,7 @@ impl GraphInfoHolder {
             graph_properties,
             mut random,
             force_model_order,
-            max_model_order_nodes,
+            model_order_options,
             constraints_between_non_dummies,
             hierarchical_sweepiness,
             consider_model_order_strategy,
@@ -94,8 +99,7 @@ impl GraphInfoHolder {
                     .unwrap_or_default(),
                 g.get_property(LayeredOptions::CROSSING_MINIMIZATION_FORCE_NODE_MODEL_ORDER)
                     .unwrap_or(false),
-                g.get_property(InternalProperties::MAX_MODEL_ORDER_NODES)
-                    .unwrap_or(0),
+                ModelOrderGraphOptions::of(&g),
                 g.get_property(
                     InternalProperties::IN_LAYER_SUCCESSOR_CONSTRAINTS_BETWEEN_NON_DUMMIES,
                 )
@@ -128,7 +132,7 @@ impl GraphInfoHolder {
             graph_properties,
             &mut random,
             force_model_order,
-            max_model_order_nodes,
+            model_order_options,
             constraints_between_non_dummies,
             hierarchical_sweepiness,
             consider_model_order_strategy,
@@ -177,9 +181,7 @@ impl GraphInfoHolder {
         let force_model_order = graph
             .get_property(LayeredOptions::CROSSING_MINIMIZATION_FORCE_NODE_MODEL_ORDER)
             .unwrap_or(false);
-        let max_model_order_nodes = graph
-            .get_property(InternalProperties::MAX_MODEL_ORDER_NODES)
-            .unwrap_or(0);
+        let model_order_options = ModelOrderGraphOptions::of(graph);
         let constraints_between_non_dummies = graph
             .get_property(InternalProperties::IN_LAYER_SUCCESSOR_CONSTRAINTS_BETWEEN_NON_DUMMIES)
             .unwrap_or(false);
@@ -213,7 +215,7 @@ impl GraphInfoHolder {
             graph_properties,
             shared_random,
             force_model_order,
-            max_model_order_nodes,
+            model_order_options,
             constraints_between_non_dummies,
             hierarchical_sweepiness,
             consider_model_order_strategy,
@@ -246,7 +248,7 @@ impl GraphInfoHolder {
         graph_properties: EnumSet<GraphProperties>,
         random: &mut Random,
         force_model_order: bool,
-        max_model_order_nodes: i32,
+        model_order_options: ModelOrderGraphOptions,
         constraints_between_non_dummies: bool,
         hierarchical_sweepiness: f64,
         consider_model_order_strategy: OrderingStrategy,
@@ -296,7 +298,7 @@ impl GraphInfoHolder {
                         resolver,
                         distributor,
                         force_model_order,
-                        max_model_order_nodes,
+                        model_order_options.clone(),
                         group_order_strategy,
                     ))
                 } else {
@@ -332,7 +334,7 @@ impl GraphInfoHolder {
             indexed_order: None,
             currently_best_node_and_port_order: None,
             best_node_and_port_order: None,
-            port_positions: Vec::new(),
+            port_positions: SharedPortPositions::default(),
             use_bottom_up: false,
             child_graphs: Vec::new(),
             has_external_ports,
@@ -346,6 +348,7 @@ impl GraphInfoHolder {
             n_ports: 0,
             consider_model_order_strategy,
             group_order_strategy,
+            model_order_options,
             port_model_order,
             node_influence,
             port_influence,
@@ -393,6 +396,7 @@ impl GraphInfoHolder {
         let mut snapshot =
             CrossMinSnapshot::build_with_options(&order, holder.n_ports, can_defer_base);
         if can_defer_base
+            && !snapshot.reads_stale_port_positions()
             && !snapshot.has_any_nested_graph()
             && (!snapshot.has_any_north_south() || snapshot.ns_metadata_complete())
             && (!snapshot.has_any_hyperedges() || snapshot.hyperedges_self_contained())
@@ -655,6 +659,11 @@ impl GraphInfoHolder {
         self.group_order_strategy
     }
 
+    /// The options that the model order comparisons read from the graph.
+    pub fn model_order_options(&self) -> &ModelOrderGraphOptions {
+        &self.model_order_options
+    }
+
     pub fn port_model_order(&self) -> bool {
         self.port_model_order
     }
@@ -693,7 +702,7 @@ impl GraphInfoHolder {
         self.parent_graph_index = value;
     }
 
-    pub fn port_positions(&self) -> &Vec<i32> {
+    pub fn port_positions(&self) -> &SharedPortPositions {
         &self.port_positions
     }
 
@@ -707,7 +716,7 @@ impl GraphInfoHolder {
 
     pub fn update_greedy_context(
         &mut self,
-        parent_snapshot: Option<(Vec<Vec<LNodeRef>>, Vec<i32>, LNodeRef)>,
+        parent_snapshot: Option<(Vec<Vec<LNodeRef>>, SharedPortPositions, LNodeRef)>,
     ) {
         let Some(greedy) = self
             .cross_minimizer
@@ -753,7 +762,7 @@ impl IInitializable for GraphInfoHolder {
     }
 
     fn init_after_traversal(&mut self) {
-        self.port_positions = vec![0; self.n_ports];
+        self.port_positions = SharedPortPositions::new(self.n_ports);
     }
 }
 

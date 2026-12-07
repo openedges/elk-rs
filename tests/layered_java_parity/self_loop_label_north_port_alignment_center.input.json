@@ -1,0 +1,70 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered"
+  },
+  "children": [
+    {
+      "id": "n2",
+      "width": 49,
+      "height": 50,
+      "ports": [
+        {
+          "id": "n2p0",
+          "width": 5,
+          "height": 5
+        }
+      ]
+    },
+    {
+      "id": "n6",
+      "width": 55,
+      "height": 76
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "n2p0"
+      ],
+      "targets": [
+        "n6"
+      ]
+    },
+    {
+      "id": "e2",
+      "sources": [
+        "n2"
+      ],
+      "targets": [
+        "n2"
+      ],
+      "labels": [
+        {
+          "id": "e2l",
+          "text": "x",
+          "width": 8,
+          "height": 10
+        }
+      ]
+    },
+    {
+      "id": "e3",
+      "sources": [
+        "n2p0"
+      ],
+      "targets": [
+        "n2"
+      ],
+      "labels": [
+        {
+          "id": "e3l",
+          "text": "x",
+          "width": 27,
+          "height": 10
+        }
+      ]
+    }
+  ]
+}

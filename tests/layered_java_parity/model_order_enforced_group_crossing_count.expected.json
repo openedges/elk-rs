@@ -1,0 +1,223 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.layered.considerModelOrder.strategy": "PREFER_EDGES",
+    "elk.layered.considerModelOrder.groupModelOrder.cmGroupOrderStrategy": "ENFORCED",
+    "elk.layered.considerModelOrder.crossingCounterNodeInfluence": 0.001,
+    "elk.direction": "LEFT"
+  },
+  "children": [
+    {
+      "id": "n0",
+      "width": 40.0,
+      "height": 42.0,
+      "layoutOptions": {
+        "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 7
+      },
+      "x": 103.0,
+      "y": 17.333333333333343
+    },
+    {
+      "id": "n1",
+      "width": 31.0,
+      "height": 25.0,
+      "layoutOptions": {
+        "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 7
+      },
+      "x": 52.0,
+      "y": 12.0
+    },
+    {
+      "id": "n2",
+      "width": 20.0,
+      "height": 50.0,
+      "x": 57.5,
+      "y": 57.0
+    },
+    {
+      "id": "n3",
+      "width": 20.0,
+      "height": 36.0,
+      "layoutOptions": {
+        "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 12
+      },
+      "x": 12.0,
+      "y": 55.66666666666667
+    },
+    {
+      "id": "n4",
+      "width": 20.0,
+      "height": 22.0,
+      "x": 103.0,
+      "y": 79.33333333333334
+    }
+  ],
+  "edges": [
+    {
+      "id": "ne0",
+      "sources": [
+        "n1"
+      ],
+      "targets": [
+        "n3"
+      ],
+      "sections": [
+        {
+          "id": "ne0_s0",
+          "startPoint": {
+            "x": 52.0,
+            "y": 24.5
+          },
+          "endPoint": {
+            "x": 32.0,
+            "y": 64.66666666666667
+          },
+          "bendPoints": [
+            {
+              "x": 42.0,
+              "y": 24.5
+            },
+            {
+              "x": 42.0,
+              "y": 64.66666666666667
+            }
+          ],
+          "incomingShape": "n1",
+          "outgoingShape": "n3"
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "ne1",
+      "sources": [
+        "n4"
+      ],
+      "targets": [
+        "n2"
+      ],
+      "layoutOptions": {
+        "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 6
+      },
+      "sections": [
+        {
+          "id": "ne1_s0",
+          "startPoint": {
+            "x": 103.0,
+            "y": 90.33333333333334
+          },
+          "endPoint": {
+            "x": 77.5,
+            "y": 90.33333333333334
+          },
+          "incomingShape": "n4",
+          "outgoingShape": "n2"
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "ne2",
+      "sources": [
+        "n2"
+      ],
+      "targets": [
+        "n3"
+      ],
+      "layoutOptions": {
+        "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 6
+      },
+      "sections": [
+        {
+          "id": "ne2_s0",
+          "startPoint": {
+            "x": 57.5,
+            "y": 73.66666666666667
+          },
+          "endPoint": {
+            "x": 32.0,
+            "y": 73.66666666666667
+          },
+          "incomingShape": "n2",
+          "outgoingShape": "n3"
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "ne3",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n2"
+      ],
+      "sections": [
+        {
+          "id": "ne3_s0",
+          "startPoint": {
+            "x": 103.0,
+            "y": 38.33333333333334
+          },
+          "endPoint": {
+            "x": 77.5,
+            "y": 73.66666666666667
+          },
+          "bendPoints": [
+            {
+              "x": 93.0,
+              "y": 38.33333333333334
+            },
+            {
+              "x": 93.0,
+              "y": 73.66666666666667
+            }
+          ],
+          "incomingShape": "n0",
+          "outgoingShape": "n2"
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "ne4",
+      "sources": [
+        "n2"
+      ],
+      "targets": [
+        "n3"
+      ],
+      "sections": [
+        {
+          "id": "ne4_s0",
+          "startPoint": {
+            "x": 57.5,
+            "y": 90.33333333333334
+          },
+          "endPoint": {
+            "x": 32.0,
+            "y": 82.66666666666667
+          },
+          "bendPoints": [
+            {
+              "x": 42.0,
+              "y": 90.33333333333334
+            },
+            {
+              "x": 42.0,
+              "y": 82.66666666666667
+            }
+          ],
+          "incomingShape": "n2",
+          "outgoingShape": "n3"
+        }
+      ],
+      "container": "root"
+    }
+  ],
+  "x": 0.0,
+  "y": 0.0,
+  "width": 155.0,
+  "height": 119.0
+}

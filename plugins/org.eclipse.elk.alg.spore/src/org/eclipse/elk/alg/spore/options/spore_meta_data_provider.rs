@@ -55,6 +55,43 @@ fn register_algorithms(registry: &mut dyn LayoutMetaDataRegistry) {
     registry.register_algorithm(compaction);
 }
 
+const STRUCTURE_EXTRACTION_STRATEGIES: [(&str, StructureExtractionStrategy); 1] = [(
+    "DELAUNAY_TRIANGULATION",
+    StructureExtractionStrategy::DelaunayTriangulation,
+)];
+const TREE_CONSTRUCTION_STRATEGIES: [(&str, TreeConstructionStrategy); 2] = [
+    (
+        "MINIMUM_SPANNING_TREE",
+        TreeConstructionStrategy::MinimumSpanningTree,
+    ),
+    (
+        "MAXIMUM_SPANNING_TREE",
+        TreeConstructionStrategy::MaximumSpanningTree,
+    ),
+];
+const SPANNING_TREE_COST_FUNCTIONS: [(&str, SpanningTreeCostFunction); 5] = [
+    ("CENTER_DISTANCE", SpanningTreeCostFunction::CenterDistance),
+    ("CIRCLE_UNDERLAP", SpanningTreeCostFunction::CircleUnderlap),
+    (
+        "RECTANGLE_UNDERLAP",
+        SpanningTreeCostFunction::RectangleUnderlap,
+    ),
+    (
+        "INVERTED_OVERLAP",
+        SpanningTreeCostFunction::InvertedOverlap,
+    ),
+    (
+        "MINIMUM_ROOT_DISTANCE",
+        SpanningTreeCostFunction::MinimumRootDistance,
+    ),
+];
+const ROOT_SELECTIONS: [(&str, RootSelection); 2] = [
+    ("FIXED", RootSelection::Fixed),
+    ("CENTER_NODE", RootSelection::CenterNode),
+];
+const COMPACTION_STRATEGIES: [(&str, CompactionStrategy); 1] =
+    [("DEPTH_FIRST", CompactionStrategy::DepthFirst)];
+
 fn register_options(registry: &mut dyn LayoutMetaDataRegistry) {
     register_option(
         registry,
@@ -304,6 +341,18 @@ fn register_option<T: Clone + Send + Sync + 'static>(
     }
     if let Some(lower_bound) = lower_bound {
         builder = builder.lower_bound(Some(lower_bound));
+    }
+    // Java: the option class of an enumeration option (`LayoutOptionData.enumForString`).
+    if TypeId::of::<T>() == TypeId::of::<StructureExtractionStrategy>() {
+        builder = builder.enum_constants(&STRUCTURE_EXTRACTION_STRATEGIES);
+    } else if TypeId::of::<T>() == TypeId::of::<TreeConstructionStrategy>() {
+        builder = builder.enum_constants(&TREE_CONSTRUCTION_STRATEGIES);
+    } else if TypeId::of::<T>() == TypeId::of::<SpanningTreeCostFunction>() {
+        builder = builder.enum_constants(&SPANNING_TREE_COST_FUNCTIONS);
+    } else if TypeId::of::<T>() == TypeId::of::<RootSelection>() {
+        builder = builder.enum_constants(&ROOT_SELECTIONS);
+    } else if TypeId::of::<T>() == TypeId::of::<CompactionStrategy>() {
+        builder = builder.enum_constants(&COMPACTION_STRATEGIES);
     }
     registry.register_option(builder.create());
 }

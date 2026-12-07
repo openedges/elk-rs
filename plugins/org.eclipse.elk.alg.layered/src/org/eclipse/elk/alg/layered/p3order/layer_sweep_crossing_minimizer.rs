@@ -16,7 +16,7 @@ use crate::org::eclipse::elk::alg::layered::graph::{
     LGraph, LGraphRef, LNodeRef, LPortRef, NodeType,
 };
 use crate::org::eclipse::elk::alg::layered::intermediate::preserveorder::{
-    ModelOrderNodeComparator, ModelOrderPortComparator,
+    ModelOrderGraphOptions, ModelOrderNodeComparator, ModelOrderPortComparator,
 };
 use crate::org::eclipse::elk::alg::layered::intermediate::sort_by_input_model_processor::SortByInputModelProcessor;
 use crate::org::eclipse::elk::alg::layered::intermediate::IntermediateProcessorStrategy;
@@ -27,6 +27,7 @@ use crate::org::eclipse::elk::alg::layered::options::{
 use crate::org::eclipse::elk::alg::layered::p3order::{
     in_north_south_east_west_order, GraphInfoHolder,
 };
+use crate::org::eclipse::elk::alg::layered::p3order::counting::SharedPortPositions;
 use crate::org::eclipse::elk::alg::layered::p3order::cross_min_snapshot::CrossMinSnapshot;
 use crate::org::eclipse::elk::alg::layered::p3order::random_trace;
 use crate::org::eclipse::elk::alg::layered::LayeredPhases;
@@ -403,7 +404,7 @@ impl LayerSweepCrossingMinimizer {
 
     fn count_model_order_node_changes(
         &self,
-        graph: &LGraphRef,
+        options: &ModelOrderGraphOptions,
         layers: &[Vec<LNodeRef>],
         strategy: OrderingStrategy,
         group_strategy: GroupOrderStrategy,
@@ -412,7 +413,7 @@ impl LayerSweepCrossingMinimizer {
         let mut wrong_model_order = 0;
         let mut active_indices = Vec::new();
         let mut comp = ModelOrderNodeComparator::new(
-            graph.clone(),
+            options.clone(),
             Vec::new(),
             strategy,
             LongEdgeOrderingStrategy::Equal,
@@ -420,9 +421,8 @@ impl LayerSweepCrossingMinimizer {
             false,
         );
         for (layer_index, layer) in layers.iter().enumerate() {
-            let prev_layer = previous_layer_index
-                .and_then(|previous| layers.get(previous).map(|layer| layer.as_slice()))
-                .unwrap_or(&[]);
+            // Java: `previousLayer == -1 ? layers[0] : layers[previousLayer]`.
+            let prev_layer = layers[previous_layer_index.unwrap_or(0)].as_slice();
             comp.reset_for_previous_layer_slice(prev_layer);
             active_indices.clear();
             for (index, node) in layer.iter().enumerate() {
@@ -449,7 +449,7 @@ impl LayerSweepCrossingMinimizer {
 
     fn count_model_order_port_changes(
         &self,
-        graph: &LGraphRef,
+        options: &ModelOrderGraphOptions,
         layers: &[Vec<LNodeRef>],
         strategy: OrderingStrategy,
         port_model_order: bool,
@@ -459,31 +459,27 @@ impl LayerSweepCrossingMinimizer {
         let mut previous_layer_index: Option<usize> = None;
         let mut wrong_model_order = 0;
         let mut comp = ModelOrderPortComparator::new(
-            graph.clone(),
+            options.clone(),
             Vec::new(),
             strategy,
             None,
             port_model_order,
         );
         for (layer_index, layer) in layers.iter().enumerate() {
-            let prev_layer = previous_layer_index
-                .and_then(|previous| layers.get(previous).map(|layer| layer.as_slice()))
-                .unwrap_or(&[]);
+            // Java: `previousLayer == -1 ? layers[0] : layers[previousLayer]`.
+            let prev_layer = layers[previous_layer_index.unwrap_or(0)].as_slice();
             comp.reset_for_previous_layer_slice(prev_layer);
             for node in layer {
-                let maybe_ports = {
-                    let node_guard = node.lock();
-                    if node_guard.ports().len() < 2 {
-                        None
-                    } else {
-                        Some(node_guard.ports().clone())
-                    }
-                };
-                let Some(ports) = maybe_ports else {
-                    continue;
-                };
+                // Java builds a comparator, and so runs the preprocessing, for every node.
                 let long_edge_targets =
                     SortByInputModelProcessor::long_edge_target_node_preprocessing(node);
+                let ports = {
+                    let node_guard = node.lock();
+                    if node_guard.ports().len() < 2 {
+                        continue;
+                    }
+                    node_guard.ports().clone()
+                };
                 comp.reset_for_node_target_model_order(Some(long_edge_targets));
                 for i in 0..ports.len() {
                     for j in (i + 1)..ports.len() {
@@ -575,7 +571,7 @@ impl LayerSweepCrossingMinimizer {
         // - Use the root graph's model-order settings for all counted layers.
         // - Recurse into children with plain crossing count (without model-order influence).
         let (
-            root_graph_ref,
+            root_model_order_options,
             root_model_order_strategy,
             root_group_strategy,
             root_port_model_order,
@@ -584,7 +580,7 @@ impl LayerSweepCrossingMinimizer {
         ) = {
             let graph_data = &self.graph_info_holders[start_index];
             (
-                graph_data.l_graph().clone(),
+                graph_data.model_order_options().clone(),
                 graph_data.consider_model_order_strategy(),
                 graph_data.group_order_strategy(),
                 graph_data.port_model_order(),
@@ -598,14 +594,14 @@ impl LayerSweepCrossingMinimizer {
             let order = self.graph_info_holders[start_index].current_node_order();
             model_order_influence += root_node_influence
                 * self.count_model_order_node_changes(
-                    &root_graph_ref,
+                    &root_model_order_options,
                     order,
                     root_model_order_strategy,
                     root_group_strategy,
                 ) as f64;
             model_order_influence += root_port_influence
                 * self.count_model_order_port_changes(
-                    &root_graph_ref,
+                    &root_model_order_options,
                     order,
                     root_model_order_strategy,
                     root_port_model_order,
@@ -796,7 +792,16 @@ impl LayerSweepCrossingMinimizer {
             let order = self.graph_info_holders[nested_index].current_node_order();
             first_index(is_forward_sweep, order.len())
         };
-        let first_node = self.graph_info_holders[nested_index].current_node_order()[start_index]
+        // Java reads `nestedGraphNodeOrder[startIndex][0]`, which fails with an
+        // `ArrayIndexOutOfBoundsException` when the nested graph has no layers.
+        let first_node = self.graph_info_holders[nested_index]
+            .current_node_order()
+            .get(start_index)
+            .unwrap_or_else(|| {
+                panic!(
+                    "org.eclipse.elk.core.UnsupportedGraphException: The crossing minimization swept into a nested graph without layers."
+                )
+            })
             .first()
             .cloned();
 
@@ -905,7 +910,7 @@ impl LayerSweepCrossingMinimizer {
     fn parent_snapshot_for(
         &self,
         index: usize,
-    ) -> Option<(Vec<Vec<LNodeRef>>, Vec<i32>, LNodeRef)> {
+    ) -> Option<(Vec<Vec<LNodeRef>>, SharedPortPositions, LNodeRef)> {
         let parent_index = self.graph_info_holders.get(index)?.parent_graph_index()?;
         let parent = self.graph_info_holders.get(parent_index)?;
         let parent_node = self.graph_info_holders.get(index)?.parent()?;
@@ -1020,6 +1025,17 @@ impl LayerSweepCrossingMinimizer {
             } else {
                 GraphInfoHolder::new(graph.clone(), self.cross_min_type)
             };
+            // Java keeps `FIRST_TRY_WITH_INITIAL_ORDER` on the graph, so a crossing minimizer
+            // starts with the value that the one before it left there: the greedy switch
+            // processor with the value of the crossing minimization phase.
+            let try_with_initial_order = if Arc::ptr_eq(&graph, root_graph) {
+                root_graph_guard.get_property(InternalProperties::FIRST_TRY_WITH_INITIAL_ORDER)
+            } else {
+                graph
+                    .lock()
+                    .get_property(InternalProperties::FIRST_TRY_WITH_INITIAL_ORDER)
+            };
+            g_data.set_first_try_with_initial_order(try_with_initial_order.unwrap_or(false));
             if ElkTrace::global().crossmin_stats {
                 Self::log_graph_stats(index, &g_data);
             }
@@ -1093,6 +1109,29 @@ impl LayerSweepCrossingMinimizer {
                 } else {
                     best_sweep.transfer_node_and_port_orders_to_graph(graph_data.l_graph(), true, snapshot);
                 }
+            }
+        }
+    }
+}
+
+impl LayerSweepCrossingMinimizer {
+    /// Writes `FIRST_TRY_WITH_INITIAL_ORDER` back to the graphs, where Java keeps it. See
+    /// `initialize`.
+    fn keep_try_with_initial_order_on_graphs(
+        &self,
+        root_graph: &LGraphRef,
+        root_graph_guard: &mut LGraph,
+    ) {
+        for graph_data in &self.graph_info_holders {
+            let value = Some(graph_data.first_try_with_initial_order());
+            if Arc::ptr_eq(graph_data.l_graph(), root_graph) {
+                root_graph_guard
+                    .set_property(InternalProperties::FIRST_TRY_WITH_INITIAL_ORDER, value);
+            } else {
+                graph_data
+                    .l_graph()
+                    .lock()
+                    .set_property(InternalProperties::FIRST_TRY_WITH_INITIAL_ORDER, value);
             }
         }
     }
@@ -1225,6 +1264,7 @@ impl LayerSweepCrossingMinimizer {
         if trace {
             eprintln!("crossmin: transfer done");
         }
+        self.keep_try_with_initial_order_on_graphs(&root_graph, graph);
 
         monitor.done();
     }

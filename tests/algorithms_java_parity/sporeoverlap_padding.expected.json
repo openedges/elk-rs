@@ -1,0 +1,19 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "sporeOverlap"
+  },
+  "children": [
+    {
+      "id": "a",
+      "width": 30.0,
+      "height": 30.0,
+      "x": 8.0,
+      "y": 8.0
+    }
+  ],
+  "x": 0.0,
+  "y": 0.0,
+  "width": 46.0,
+  "height": 46.0
+}

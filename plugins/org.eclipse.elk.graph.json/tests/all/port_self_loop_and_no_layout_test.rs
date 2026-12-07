@@ -182,7 +182,10 @@ fn assert_unsupported_graph(input: &str, edge_id: &str) {
         error.contains("org.eclipse.elk.core.UnsupportedGraphException"),
         "{error}"
     );
-    assert!(error.contains(&format!("edge {edge_id} ")), "{error}");
+    assert!(
+        error.contains(&format!("edge ElkEdge \"{edge_id}\" ")),
+        "{error}"
+    );
 }
 
 // ---------------------------------------------------------------------------------------

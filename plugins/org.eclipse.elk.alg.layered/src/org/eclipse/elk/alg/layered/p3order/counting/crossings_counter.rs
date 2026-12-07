@@ -13,6 +13,7 @@ use crate::org::eclipse::elk::alg::layered::p3order::counting::{
     in_north_south_east_west_order, BinaryIndexedTree,
 };
 use crate::org::eclipse::elk::alg::layered::p3order::cross_min_snapshot::CrossMinSnapshot;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::elk_mutex::Mutex;
 
 pub struct CrossingsCounter {
     port_positions: Vec<i32>,
@@ -20,9 +21,11 @@ pub struct CrossingsCounter {
     ends: VecDeque<i32>,
     node_cardinalities: Vec<i32>,
     snapshot: Option<Arc<CrossMinSnapshot>>,
+    /// The graph has an edge end that the counts do not index
+    /// (`CrossMinSnapshot::reads_stale_port_positions`): write `port_positions` exactly as
+    /// Java does and fail like Java for a position outside the index tree.
+    java_port_positions: bool,
     arena_sync: Option<Arc<ArenaSync>>,
-    /// Reusable scratch buffer for port deduplication (replaces per-call BTreeSet)
-    scratch_seen: Vec<usize>,
     /// Reusable scratch buffer for edge collection
     scratch_edge_buf: Vec<LEdgeRef>,
     /// Reusable scratch buffer for snapshot port IDs across crossing count calls
@@ -45,8 +48,8 @@ impl CrossingsCounter {
             ends: VecDeque::new(),
             node_cardinalities: Vec::new(),
             snapshot: None,
+            java_port_positions: false,
             arena_sync: None,
-            scratch_seen: Vec::new(),
             scratch_edge_buf: Vec::new(),
             scratch_port_ids: Vec::new(),
             scratch_filtered: Vec::new(),
@@ -61,11 +64,27 @@ impl CrossingsCounter {
         if self.port_positions.len() < n_ports {
             self.port_positions.resize(n_ports, 0);
         }
+        self.java_port_positions = snapshot.reads_stale_port_positions();
+        self.index_tree
+            .set_fail_outside_tree(self.java_port_positions);
         self.snapshot = Some(snapshot);
     }
 
     pub fn set_arena_sync(&mut self, sync: Arc<ArenaSync>) {
         self.arena_sync = Some(sync);
+    }
+
+    /// Java indexes its arrays with every position it reads and ends with an
+    /// `ArrayIndexOutOfBoundsException` for one outside the index tree. A counter whose
+    /// position array holds exactly what Java's holds ends at the same place.
+    pub(crate) fn set_fail_outside_tree(&mut self, fail: bool) {
+        self.index_tree.set_fail_outside_tree(fail);
+    }
+
+    /// The position array. Java's `AllCrossingsCounter` gives one array to
+    /// `HyperedgeCrossingsCounter` and `CrossingsCounter`.
+    pub(crate) fn port_positions_mut(&mut self) -> &mut Vec<i32> {
+        &mut self.port_positions
     }
 
     #[inline]
@@ -99,7 +118,12 @@ impl CrossingsCounter {
             if !left_layer.is_empty() && !right_layer.is_empty() {
                 let left_l = snap.node_layer_index(&left_layer[0]) as usize;
                 let right_l = snap.node_layer_index(&right_layer[0]) as usize;
-                if right_l == left_l + 1 && snap.is_layer_pair_pure_bipartite(left_l) {
+                // The fast count numbers the ports of the right layer from zero and does not
+                // write the positions of the left layer.
+                if right_l == left_l + 1
+                    && snap.is_layer_pair_pure_bipartite(left_l)
+                    && !self.java_port_positions
+                {
                     return self.count_crossings_pure_bipartite_snap(snap, left_layer, right_layer);
                 }
             }
@@ -427,7 +451,9 @@ impl CrossingsCounter {
         let snap = self.snapshot.clone();
         if let Some(ref snap) = snap {
             let layer_idx = snap.node_layer_index(&nodes[0]) as usize;
-            if !snap.layer_side_has_in_layer_edges(layer_idx, side) {
+            // Java writes the positions and the node cardinalities also when there is nothing
+            // to count.
+            if !snap.layer_side_has_in_layer_edges(layer_idx, side) && !self.java_port_positions {
                 return 0;
             }
             let mut port_ids = std::mem::take(&mut self.scratch_port_ids);
@@ -870,8 +896,7 @@ impl CrossingsCounter {
         lower_node: &LNodeRef,
         side: PortSide,
     ) -> Vec<LPortRef> {
-        let mut ports: Vec<LPortRef> = Vec::new();
-        self.scratch_seen.clear();
+        let mut ports: Vec<(i32, LPortRef)> = Vec::new();
         self.scratch_edge_buf.clear();
         for node in [upper_node, lower_node] {
             for port in in_north_south_east_west_order(node, side) {
@@ -882,24 +907,15 @@ impl CrossingsCounter {
                     {
                         continue;
                     }
-                    let pid = port_ptr_id(&port);
-                    if !self.scratch_seen.contains(&pid) {
-                        self.scratch_seen.push(pid);
-                        ports.push(port.clone());
-                    }
+                    add_by_position(&mut ports, self.position_of(&port), &port);
                     if is_in_layer(edge) {
                         let other = other_end_of(edge, &port);
-                        let oid = port_ptr_id(&other);
-                        if !self.scratch_seen.contains(&oid) {
-                            self.scratch_seen.push(oid);
-                            ports.push(other);
-                        }
+                        add_by_position(&mut ports, self.position_of(&other), &other);
                     }
                 }
             }
         }
-        ports.sort_by_key(|port| self.position_of(port));
-        ports
+        sorted_by_position(ports)
     }
 
     fn connected_ports_sorted_by_position(
@@ -907,30 +923,20 @@ impl CrossingsCounter {
         upper_port: &LPortRef,
         lower_port: &LPortRef,
     ) -> Vec<LPortRef> {
-        let mut ports: Vec<LPortRef> = Vec::new();
-        self.scratch_seen.clear();
+        let mut ports: Vec<(i32, LPortRef)> = Vec::new();
         self.scratch_edge_buf.clear();
         for port in [upper_port, lower_port] {
-            let pid = port_ptr_id(port);
-            if !self.scratch_seen.contains(&pid) {
-                self.scratch_seen.push(pid);
-                ports.push(port.clone());
-            }
+            add_by_position(&mut ports, self.position_of(port), port);
             collect_connected_edges(port, &mut self.scratch_edge_buf);
             for edge in &self.scratch_edge_buf {
                 if is_port_self_loop(edge) {
                     continue;
                 }
                 let other = other_end_of(edge, port);
-                let oid = port_ptr_id(&other);
-                if !self.scratch_seen.contains(&oid) {
-                    self.scratch_seen.push(oid);
-                    ports.push(other);
-                }
+                add_by_position(&mut ports, self.position_of(&other), &other);
             }
         }
-        ports.sort_by_key(|port| self.position_of(port));
-        ports
+        sorted_by_position(ports)
     }
 
     fn count_crossings_on_ports(&mut self, ports: &[LPortRef]) -> i32 {
@@ -1591,35 +1597,22 @@ impl CrossingsCounter {
         upper_port: &LPortRef,
         lower_port: &LPortRef,
     ) -> Vec<u32> {
-        let mut ports: Vec<u32> = Vec::new();
-        let mut seen: Vec<u32> = Vec::new();
+        let mut ports: Vec<(i32, u32)> = Vec::new();
         for port in [upper_port, lower_port] {
             let pid = snap.port_id(port);
-            if !seen.contains(&pid) {
-                seen.push(pid);
-                ports.push(pid);
-            }
-            for &other_pid in snap.port_predecessors(pid) {
+            add_by_position(&mut ports, self.position_of_id(pid), &pid);
+            for &other_pid in snap
+                .port_predecessors(pid)
+                .iter()
+                .chain(snap.port_successors(pid))
+            {
                 if other_pid == pid {
                     continue;
                 }
-                if !seen.contains(&other_pid) {
-                    seen.push(other_pid);
-                    ports.push(other_pid);
-                }
-            }
-            for &other_pid in snap.port_successors(pid) {
-                if other_pid == pid {
-                    continue;
-                }
-                if !seen.contains(&other_pid) {
-                    seen.push(other_pid);
-                    ports.push(other_pid);
-                }
+                add_by_position(&mut ports, self.position_of_id(other_pid), &other_pid);
             }
         }
-        ports.sort_by_key(|&pid| *self.port_positions.get(pid as usize).unwrap_or(&0));
-        ports
+        sorted_by_position(ports)
     }
 
     fn connected_in_layer_ports_sorted_by_position_snap(
@@ -1629,8 +1622,7 @@ impl CrossingsCounter {
         lower_node: &LNodeRef,
         side: PortSide,
     ) -> Vec<u32> {
-        let mut ports: Vec<u32> = Vec::new();
-        let mut seen: Vec<u32> = Vec::new();
+        let mut ports: Vec<(i32, u32)> = Vec::new();
         for node in [upper_node, lower_node] {
             let node_ports = self.nsew_ports_snap(snap, node, side);
             for pid in node_ports {
@@ -1642,26 +1634,68 @@ impl CrossingsCounter {
                     if snap.port_owner_flat(pid) == snap.port_owner_flat(other_pid) {
                         continue;
                     }
-                    if !seen.contains(&pid) {
-                        seen.push(pid);
-                        ports.push(pid);
-                    }
-                    if snap.port_owner_layer(pid) == snap.port_owner_layer(other_pid)
-                        && !seen.contains(&other_pid)
-                    {
-                        seen.push(other_pid);
-                        ports.push(other_pid);
+                    add_by_position(&mut ports, self.position_of_id(pid), &pid);
+                    if snap.port_owner_layer(pid) == snap.port_owner_layer(other_pid) {
+                        add_by_position(&mut ports, self.position_of_id(other_pid), &other_pid);
                     }
                 }
             }
         }
-        ports.sort_by_key(|&pid| *self.port_positions.get(pid as usize).unwrap_or(&0));
-        ports
+        sorted_by_position(ports)
+    }
+
+    #[inline]
+    fn position_of_id(&self, pid: u32) -> i32 {
+        self.port_positions.get(pid as usize).copied().unwrap_or(0)
     }
 
     fn position_of(&self, port: &LPortRef) -> i32 {
         let pid = self.port_id_of(port);
         *self.port_positions.get(pid).unwrap_or(&0)
+    }
+}
+
+/// Java collects the ports to count on in a `TreeSet` ordered by position, so a port whose
+/// position equals that of a port already in the set is not added. Positions are distinct
+/// unless a port has one that the count did not write
+/// (`CrossMinSnapshot::reads_stale_port_positions`).
+fn add_by_position<T: Clone>(ports: &mut Vec<(i32, T)>, position: i32, port: &T) {
+    ports.push((position, port.clone()));
+}
+
+/// The ports in the order of a Java `TreeSet` by position: of the ports with one position,
+/// the set keeps the one that was added first.
+fn sorted_by_position<T>(mut ports: Vec<(i32, T)>) -> Vec<T> {
+    // Stable, so the first port that was added leads the ports of its position.
+    ports.sort_by_key(|(position, _)| *position);
+    ports.dedup_by_key(|(position, _)| *position);
+    ports.into_iter().map(|(_, port)| port).collect()
+}
+
+/// A `portPositions` array that several [`CrossingsCounter`]s write. Java hands one `int[]` to
+/// the two in-layer counters of every `SwitchDecider` of a `GreedySwitchHeuristic`, and the
+/// array of the parent graph's `GraphInfoHolder` to the parent counter of every
+/// `SwitchDecider` of its nested graphs. What one counter leaves in the array is what the
+/// next one reads for a port it did not index.
+#[derive(Clone, Default)]
+pub struct SharedPortPositions(Arc<Mutex<Vec<i32>>>);
+
+impl SharedPortPositions {
+    pub fn new(port_count: usize) -> Self {
+        SharedPortPositions(Arc::new(Mutex::new(vec![0; port_count])))
+    }
+
+    /// Runs `f` with this array as the position array of `counter`.
+    pub fn with<R>(
+        &self,
+        counter: &mut CrossingsCounter,
+        f: impl FnOnce(&mut CrossingsCounter) -> R,
+    ) -> R {
+        let mut positions = self.0.lock();
+        std::mem::swap(&mut counter.port_positions, &mut *positions);
+        let result = f(counter);
+        std::mem::swap(&mut counter.port_positions, &mut *positions);
+        result
     }
 }
 
@@ -1731,10 +1765,6 @@ fn is_port_self_loop(edge: &LEdgeRef) -> bool {
         (Some(source), Some(target)) => Arc::ptr_eq(&source, &target),
         _ => false,
     }
-}
-
-fn port_ptr_id(port: &LPortRef) -> usize {
-    Arc::as_ptr(port) as usize
 }
 
 fn port_has_property<T: Clone + Send + Sync + 'static>(

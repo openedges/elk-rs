@@ -171,11 +171,10 @@ impl GraphConfigurator {
         }
 
         if favor_straightness.is_none() {
-            // Java layered metadata defaults edge routing to ORTHOGONAL for this algorithm.
-            // In Rust, missing values are often still read as Undefined from copied graph properties,
-            // while phase selection already falls back to Orthogonal for Undefined.
-            // Treat Undefined as Orthogonal here as well so the BK favor-straight default is consistent.
-            let favor = matches!(edge_routing, EdgeRouting::Orthogonal | EdgeRouting::Undefined);
+            // Java: `edgeRouting == ORTHOGONAL`. A graph without the option reads ORTHOGONAL,
+            // the default of the layered algorithm; one that sets UNDEFINED does not favour
+            // straight edges.
+            let favor = edge_routing == EdgeRouting::Orthogonal;
             {
                 let mut graph_guard = graph.lock();
                 graph_guard.set_property(

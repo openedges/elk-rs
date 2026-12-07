@@ -1,7 +1,6 @@
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_phase::ILayoutPhase;
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::layout_processor_configuration::LayoutProcessorConfiguration;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::IElkProgressMonitor;
-use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ElkGraphUtil;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef;
 
 use crate::org::eclipse::elk::alg::vertiflex::vertiflex_layout_phases::VertiFlexLayoutPhases;
@@ -77,21 +76,11 @@ impl ILayoutPhase<VertiFlexLayoutPhases, ElkNodeRef> for AbsoluteXPlacer {
 
 fn outgoing_children(node: &ElkNodeRef) -> Vec<ElkNodeRef> {
     let mut children = Vec::new();
-    for edge in ElkGraphUtil::all_outgoing_edges(node) {
-        if let Some(child) = edge_target_node(&edge) {
-            children.push(child);
-        }
+    // Java: (ElkNode) tree.getOutgoingEdges().get(i).getTargets().get(0)
+    for edge in VertiFlexUtil::outgoing_edges(node) {
+        children.push(VertiFlexUtil::target_node(&edge));
     }
     children
-}
-
-fn edge_target_node(
-    edge: &org_eclipse_elk_graph::org::eclipse::elk::graph::ElkEdgeRef,
-) -> Option<ElkNodeRef> {
-    let edge_borrow = edge.borrow();
-    let target = edge_borrow.targets_ro().get(0)?;
-    drop(edge_borrow);
-    ElkGraphUtil::connectable_shape_to_node(&target)
 }
 
 fn node_x(node: &ElkNodeRef) -> f64 {

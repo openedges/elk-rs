@@ -1,4 +1,8 @@
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::{
+    guava_fuzzy_compare, guava_fuzzy_equals,
+};
 use std::cmp::Ordering;
+use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::hash::BuildHasher;
@@ -6,7 +10,6 @@ use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use org_eclipse_elk_core::org::eclipse::elk::core::math::KVector;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::core_options::CoreOptions;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ElkGraphUtil;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::{ElkConnectableShapeRef, ElkNodeRef};
@@ -246,10 +249,26 @@ impl RadialUtil {
         if let Some(&space) = wedge_cache.get(&key) {
             return space;
         }
+        // Java: IAnnulusWedgeCriteria.calculateWedgeSpace (called first by
+        // EadesRadial.positionNodes) follows the successors without a visited set and ends
+        // with a StackOverflowError when they lead back to a node. A node with an entry in
+        // the successor cache and none in the wedge cache is still being computed.
+        match successor_cache.entry(key) {
+            Entry::Occupied(_) => panic!(
+                "org.eclipse.elk.core.UnsupportedGraphException: The edges that can be reached \
+                 from the root node form a cycle, the radial layout algorithm can only lay out \
+                 a tree."
+            ),
+            Entry::Vacant(entry) => {
+                entry.insert(Vec::new());
+            }
+        }
         let successors = Self::get_successors(node);
         let child_space = successors
             .iter()
-            .map(|child| Self::build_caches_recursive(child, wedge_criteria, successor_cache, wedge_cache))
+            .map(|child| {
+                Self::build_caches_recursive(child, wedge_criteria, successor_cache, wedge_cache)
+            })
             .sum();
         let space = match wedge_criteria {
             AnnulusWedgeCriteria::LeafNumber if successors.is_empty() => 1.0,
@@ -258,7 +277,9 @@ impl RadialUtil {
                 AnnulusWedgeByNodeSpace::combine_wedge_space(node, child_space)
             }
         };
-        successor_cache.insert(key, successors);
+        if let Some(cached) = successor_cache.get_mut(&key) {
+            *cached = successors;
+        }
         wedge_cache.insert(key, space);
         space
     }
@@ -401,7 +422,14 @@ impl RadialUtil {
                 .properties_mut()
                 .get_property(CoreOptions::POSITION)
         }
-        .unwrap_or_else(KVector::new);
+        // Java: the comparator reads `position1.x` (NullPointerException without a position).
+        .unwrap_or_else(|| {
+            panic!(
+                "org.eclipse.elk.core.UnsupportedGraphException: A node has no position \
+                 (elk.position), which the sorter POLAR_COORDINATE needs to order the nodes \
+                 below a common parent."
+            )
+        });
 
         let x_pos = position.x;
         let y_pos = position.y + node_offset_y;
@@ -418,17 +446,11 @@ impl RadialUtil {
 }
 
 fn fuzzy_compare(a: f64, b: f64, epsilon: f64) -> Ordering {
-    if (a - b).abs() <= epsilon {
-        Ordering::Equal
-    } else if a < b {
-        Ordering::Less
-    } else {
-        Ordering::Greater
-    }
+    guava_fuzzy_compare(a, b, epsilon).cmp(&0)
 }
 
 fn fuzzy_equals(a: f64, b: f64, epsilon: f64) -> bool {
-    (a - b).abs() <= epsilon
+    guava_fuzzy_equals(a, b, epsilon)
 }
 
 fn node_key(node: &ElkNodeRef) -> usize {

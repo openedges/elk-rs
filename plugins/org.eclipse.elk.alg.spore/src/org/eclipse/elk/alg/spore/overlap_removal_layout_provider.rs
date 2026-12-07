@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::sync::Arc;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::util::elk_mutex::Mutex;
 
@@ -12,6 +11,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::alg::algorithm_assembler::{
 };
 use org_eclipse_elk_core::org::eclipse::elk::core::data::LayoutMetaDataService;
 use org_eclipse_elk_core::org::eclipse::elk::core::graph_layout_engine::IGraphLayoutEngine;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_hash_set::JavaHashSet;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::{ElkUtil, IElkProgressMonitor};
 use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::Property;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef;
@@ -106,7 +106,8 @@ impl IGraphLayoutEngine for OverlapRemovalLayoutProvider {
             None
         };
 
-        let overlap_edges: Arc<Mutex<HashSet<TEdge>>> = Arc::new(Mutex::new(HashSet::new()));
+        let overlap_edges: Arc<Mutex<JavaHashSet<TEdge>>> =
+            Arc::new(Mutex::new(JavaHashSet::new()));
         let mut graph_importer = ElkGraphImporter::new();
         let mut graph = graph_importer.import_graph(layout_graph);
 
@@ -114,6 +115,7 @@ impl IGraphLayoutEngine for OverlapRemovalLayoutProvider {
         let mut iteration = 0usize;
 
         while iteration < max_iterations && overlaps_existed {
+            let mut overlap_edges_in_graph = false;
             if property(
                 layout_graph,
                 SporeOverlapRemovalOptions::OVERLAP_REMOVAL_RUN_SCANLINE,
@@ -136,12 +138,15 @@ impl IGraphLayoutEngine for OverlapRemovalLayoutProvider {
                 let mut scanline = ScanlineOverlapCheck::new(handler, svg);
                 scanline.sweep(&graph.vertices);
 
-                let edges = overlap_edges
-                    .lock().clone();
-                if edges.is_empty() {
+                if overlap_edges.lock().is_empty() {
                     break;
                 }
-                graph.t_edges = Some(edges);
+                // Java: `graph.tEdges = overlapEdges`. The triangulation adds its edges to
+                // this very set, and `overlapEdges.clear()` of the next round keeps the size
+                // of its hash table, so the set is handed to the graph here and taken back
+                // after the phases.
+                graph.t_edges = Some(std::mem::take(&mut *overlap_edges.lock()));
+                overlap_edges_in_graph = true;
             }
 
             self.algorithm_assembler.reset();
@@ -177,6 +182,11 @@ impl IGraphLayoutEngine for OverlapRemovalLayoutProvider {
                 }
             }
 
+            if overlap_edges_in_graph {
+                if let Some(edges) = graph.t_edges.take() {
+                    *overlap_edges.lock() = edges;
+                }
+            }
             graph.sync_vertices_from_tree();
             graph_importer.update_graph(&mut graph);
             overlaps_existed = graph

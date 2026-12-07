@@ -206,8 +206,16 @@ fn restore_hidden_nodes(
                 let edge_guard = hidden_edge.lock();
                 edge_guard.get_property(InternalProperties::ORIGINAL_OPPOSITE_PORT).and_then(|port| port.upgrade())
             };
-            let Some(opposite) = opposite else {
-                continue;
+            // The opposite node can be gone from the graph: a label dummy between two hidden
+            // nodes has no edges while the nodes are hidden, and the model order layerers do
+            // not place such a node in a layer, so it is dropped with the layerless nodes.
+            // Java connects the edge to that node all the same and fails later, in whichever
+            // processor first reads the layer of the node. (An opposite node that is hidden as
+            // well can still be without a layer here: it gets one when it is restored.)
+            let Some(opposite) = opposite.filter(|port| port.lock().node().is_some()) else {
+                panic!(
+                    "org.eclipse.elk.core.UnsupportedGraphException: An edge of a node with the layer constraint FIRST_SEPARATE or LAST_SEPARATE leads to a node that was not placed in a layer."
+                );
             };
             if is_outgoing {
                 LEdge::set_target(&hidden_edge, Some(opposite));
@@ -235,7 +243,7 @@ fn throw_up_unless_no_incoming_edges(node: &LNodeRef) {
             panic!(
                 "{}",
                 UnsupportedConfigurationException::new(format!(
-                    "Node '{}' has its layer constraint set to FIRST, but has at least one incoming edge that does not come from a FIRST_SEPARATE node. That must not happen.",
+                    "Node '{}' has its layer constraint set to FIRST, but has at least one incoming edge that  does not come from a FIRST_SEPARATE node. That must not happen.",
                     designation
                 ))
             );
@@ -260,7 +268,7 @@ fn throw_up_unless_no_outgoing_edges(node: &LNodeRef) {
             panic!(
                 "{}",
                 UnsupportedConfigurationException::new(format!(
-                    "Node '{}' has its layer constraint set to LAST, but has at least one outgoing edge that does not go to a LAST_SEPARATE node. That must not happen.",
+                    "Node '{}' has its layer constraint set to LAST, but has at least one outgoing edge that  does not go to a LAST_SEPARATE node. That must not happen.",
                     designation
                 ))
             );

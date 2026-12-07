@@ -9,6 +9,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::util::elk_trace::ElkTrace;
 
 use serde_json::{Map, Value};
 
+use org_eclipse_elk_alg_layered::org::eclipse::elk::alg::layered::options::InternalProperties;
 use org_eclipse_elk_core::org::eclipse::elk::core::data::{
     LayoutMetaDataService, LayoutOptionData, LayoutOptionType,
 };
@@ -1264,15 +1265,15 @@ impl JsonImporter {
         let id_value = json_obj.get("id").ok_or_else(|| {
             JsonImportError::from(JsonImportException::new("Every element must have an id."))
         })?;
-        let node = self
-            .node_id_map
-            .get_value(id_value)?
-            .cloned()
-            .ok_or_else(|| {
-                JsonImportError::from(JsonImportException::new(
-                    "Unable to find elk node for json object. Panic!",
-                ))
-            })?;
+        let node = match self.node_id_map.get_value(id_value)?.cloned() {
+            Some(node) => node,
+            None => {
+                return Err(JsonImportError::from(JsonImportException::new(format!(
+                    "Unable to find elk node for json object '{}' Panic!",
+                    id_save_text(json_obj)?
+                ))));
+            }
+        };
         let node_path = self
             .node_ptr_map
             .get(&node_key(&node))
@@ -1328,20 +1329,22 @@ impl JsonImporter {
             edge.borrow_mut().element().set_identifier(Some(identifier));
         }
 
-        let source_id_value = json_edge
-            .get("source")
-            .ok_or_else(|| JsonImportException::new("An edge must have a source node."))?;
+        // Java reads the id of the source node (a missing one is the id `null`, which fails) and
+        // of the source port before it checks them.
         let source_node = self
             .node_id_map
-            .get_value(source_id_value)?
-            .cloned()
-            .ok_or_else(|| {
-                JsonImportError::from(JsonImportException::new("An edge must have a source node."))
-            })?;
+            .get_value(json_edge.get("source").unwrap_or(&Value::Null))?
+            .cloned();
         let source_port = if let Some(port_value) = json_edge.get("sourcePort") {
             self.port_id_map.get_value(port_value)?.cloned()
         } else {
             None
+        };
+        let Some(source_node) = source_node else {
+            return Err(edge_import_error(
+                "An edge must have a source node",
+                json_edge,
+            ));
         };
 
         if let Some(port) = source_port.as_ref() {
@@ -1351,29 +1354,30 @@ impl JsonImporter {
                 .map(|p| !Rc::ptr_eq(&p, &source_node))
                 .unwrap_or(true)
             {
-                return Err(JsonImportError::from(JsonImportException::new(
-                    "The source port of an edge must be a port of the edge's source node.",
-                )));
+                return Err(edge_import_error(
+                    "The source port of an edge must be a port of the edge's source node",
+                    json_edge,
+                ));
             }
             ElkEdge::add_source(&edge, ElkConnectableShapeRef::Port(port.clone()));
         } else {
             ElkEdge::add_source(&edge, ElkConnectableShapeRef::Node(source_node.clone()));
         }
 
-        let target_id_value = json_edge
-            .get("target")
-            .ok_or_else(|| JsonImportException::new("An edge must have a target node."))?;
         let target_node = self
             .node_id_map
-            .get_value(target_id_value)?
-            .cloned()
-            .ok_or_else(|| {
-                JsonImportError::from(JsonImportException::new("An edge must have a target node."))
-            })?;
+            .get_value(json_edge.get("target").unwrap_or(&Value::Null))?
+            .cloned();
         let target_port = if let Some(port_value) = json_edge.get("targetPort") {
             self.port_id_map.get_value(port_value)?.cloned()
         } else {
             None
+        };
+        let Some(target_node) = target_node else {
+            return Err(edge_import_error(
+                "An edge must have a target node",
+                json_edge,
+            ));
         };
 
         if let Some(port) = target_port.as_ref() {
@@ -1383,9 +1387,10 @@ impl JsonImporter {
                 .map(|p| !Rc::ptr_eq(&p, &target_node))
                 .unwrap_or(true)
             {
-                return Err(JsonImportError::from(JsonImportException::new(
-                    "The target port of an edge must be a port of the edge's target node.",
-                )));
+                return Err(edge_import_error(
+                    "The target port of an edge must be a port of the edge's target node",
+                    json_edge,
+                ));
             }
             ElkEdge::add_target(&edge, ElkConnectableShapeRef::Port(port.clone()));
         } else {
@@ -1393,9 +1398,10 @@ impl JsonImporter {
         }
 
         if edge.borrow().sources_ro().is_empty() || edge.borrow().targets_ro().is_empty() {
-            return Err(JsonImportError::from(JsonImportException::new(
-                "An edge must have at least one source and one target.",
-            )));
+            return Err(edge_import_error(
+                "An edge must have at least one source and one target",
+                json_edge,
+            ));
         }
 
         with_edge_properties_mut(&edge, |props| self.transform_properties(json_edge, props))?;
@@ -1484,9 +1490,10 @@ impl JsonImporter {
         {
             let mut edge_mut = edge.borrow_mut();
             if edge_mut.sources_ro().is_empty() || edge_mut.targets_ro().is_empty() {
-                return Err(JsonImportError::from(JsonImportException::new(
-                    "An edge must have at least one source and one target.",
-                )));
+                return Err(edge_import_error(
+                    "An edge must have at least one source and one target",
+                    json_edge,
+                ));
             }
             self.transform_properties(json_edge, edge_mut.element().properties_mut())?;
         }
@@ -1565,9 +1572,10 @@ impl JsonImporter {
         for (section, ids) in incoming_identifiers {
             for id in ids {
                 let referenced = self.edge_section_id_map.get(&id).ok_or_else(|| {
-                    JsonImportError::from(JsonImportException::new(
-                        "Referenced edge section does not exist.",
-                    ))
+                    edge_import_error(
+                        &format!("Referenced edge section does not exist: {}", id.as_string()),
+                        json_edge,
+                    )
                 })?;
                 ElkEdgeSection::add_incoming_section(&section, referenced);
             }
@@ -1576,9 +1584,10 @@ impl JsonImporter {
         for (section, ids) in outgoing_identifiers {
             for id in ids {
                 let referenced = self.edge_section_id_map.get(&id).ok_or_else(|| {
-                    JsonImportError::from(JsonImportException::new(
-                        "Referenced edge section does not exist.",
-                    ))
+                    edge_import_error(
+                        &format!("Referenced edge section does not exist: {}", id.as_string()),
+                        json_edge,
+                    )
                 })?;
                 ElkEdgeSection::add_outgoing_section(&section, referenced);
             }
@@ -1664,9 +1673,18 @@ impl JsonImporter {
         properties: &mut MapPropertyHolder,
     ) -> JsonResult<()> {
         if let Some(defaults) = &self.defaults {
-            defaults.visit_effective(json_obj, |key, value| {
+            defaults.visit_effective(json_obj, |key, value, is_default| {
                 let value_str = JsonAdapter::string_val(value)?;
                 self.set_option(properties, key, &value_str);
+                if is_default && defaults.is_crossing_minimization_group_id(key) {
+                    // elkjs parses a global option once and gives every element the same
+                    // value object. `ModelOrderBarycenterHeuristic` tells groups apart by
+                    // the identity of that object.
+                    properties.set_property(
+                        InternalProperties::CROSSING_MINIMIZATION_GROUP_ID_IS_SHARED,
+                        Some(true),
+                    );
+                }
                 Ok(())
             })
         } else {
@@ -2368,7 +2386,7 @@ impl JsonImporter {
                 };
                 if side == PortSide::East {
                     if let Some(x) = json_obj.get("x").and_then(Value::as_f64) {
-                        json_obj.insert("x".to_string(), Value::Number(f64_to_number(x - delta)));
+                        json_obj.insert("x".to_string(), f64_to_json(x - delta));
                         self.shifted_east_port_x_delta.insert(pkey, delta);
                     }
                 }
@@ -2386,7 +2404,7 @@ impl JsonImporter {
                 };
                 if side == PortSide::South {
                     if let Some(y) = json_obj.get("y").and_then(Value::as_f64) {
-                        json_obj.insert("y".to_string(), Value::Number(f64_to_number(y - delta)));
+                        json_obj.insert("y".to_string(), f64_to_json(y - delta));
                         self.shifted_south_port_y_delta.insert(pkey, delta);
                     }
                 }
@@ -2766,10 +2784,7 @@ impl JsonImporter {
                 continue;
             };
             if candidate_width > 0.0 && candidate_width + 1e-9 < current_width {
-                parent_obj.insert(
-                    "width".to_string(),
-                    Value::Number(f64_to_number(candidate_width)),
-                );
+                parent_obj.insert("width".to_string(), f64_to_json(candidate_width));
             }
         }
 
@@ -2836,10 +2851,8 @@ impl JsonImporter {
             for (index, original_y, delta) in ordered_children {
                 if cumulative_shift.abs() > 1e-9 {
                     if let Some(child_obj) = children[index].as_object_mut() {
-                        child_obj.insert(
-                            "y".to_string(),
-                            Value::Number(f64_to_number(original_y - cumulative_shift)),
-                        );
+                        child_obj
+                            .insert("y".to_string(), f64_to_json(original_y - cumulative_shift));
                     }
                 }
                 if delta > 0.0 {
@@ -2852,7 +2865,7 @@ impl JsonImporter {
                 if let Some(current_height) = parent_obj.get("height").and_then(Value::as_f64) {
                     parent_obj.insert(
                         "height".to_string(),
-                        Value::Number(f64_to_number((current_height - total_shift).max(0.0))),
+                        f64_to_json((current_height - total_shift).max(0.0)),
                     );
                 }
             }
@@ -3139,6 +3152,22 @@ fn double_value_valid(value: Option<f64>) -> f64 {
     }
 }
 
+/// Java `jsonObj.idSave` in a message: the id as text, or `null`.
+fn id_save_text(json_obj: &Map<String, Value>) -> JsonResult<String> {
+    Ok(JsonAdapter::id_save(json_obj)?.unwrap_or_else(|| "null".to_string()))
+}
+
+/// A Java `JsonImporter` error about an edge: the message followed by `(edge id: '<id>').`
+fn edge_import_error(message: &str, json_edge: &Map<String, Value>) -> JsonImportError {
+    let id = match id_save_text(json_edge) {
+        Ok(id) => id,
+        Err(err) => return err,
+    };
+    JsonImportError::from(JsonImportException::new(format!(
+        "{message} (edge id: '{id}')."
+    )))
+}
+
 fn node_key(node: &ElkNodeRef) -> usize {
     Rc::as_ptr(node) as usize
 }
@@ -3181,7 +3210,7 @@ fn apply_edge_x(adj: &EdgeAdjust, x: f64) -> f64 {
 
 #[inline]
 fn set_json_number(obj: &mut Map<String, Value>, key: &str, value: f64) {
-    let num = Value::Number(f64_to_number(value));
+    let num = f64_to_json(value);
     if let Some(slot) = obj.get_mut(key) {
         *slot = num;
     } else {
@@ -3319,24 +3348,158 @@ pub(crate) fn write_i64(out: &mut Vec<u8>, v: i64) {
     write_u64(out, v.unsigned_abs());
 }
 
+/// 2^53: every whole `f64` of a smaller magnitude has exactly the digits of the integer, which
+/// is what JavaScript writes for it.
+const SAFE_INTEGER_LIMIT: f64 = 9_007_199_254_740_992.0;
+
+/// Writes `value` as `JSON.stringify` writes a JavaScript number, so that the output has the
+/// text that elkjs gives: `null` for a value that is not finite, `0` for `-0`, and otherwise
+/// the shortest digits that read back as the same `f64` (the digits that Java writes too),
+/// without an exponent from `1e-6` to below `1e21`.
 #[inline]
 pub(crate) fn write_json_f64(out: &mut Vec<u8>, value: f64) {
-    if value.is_finite() {
-        let rounded = value.round();
-        if (value - rounded).abs() <= 1e-6 {
-            if rounded >= 0.0 && rounded <= u64::MAX as f64 {
-                write_u64(out, rounded as u64);
-                return;
-            }
-            if rounded >= i64::MIN as f64 && rounded <= i64::MAX as f64 {
-                write_i64(out, rounded as i64);
-                return;
-            }
-        }
-        let _ = serde_json::to_writer(&mut *out, &value);
-        return;
+    if !value.is_finite() {
+        out.extend_from_slice(b"null");
+    } else if value == value.trunc() && value.abs() <= SAFE_INTEGER_LIMIT {
+        write_i64(out, value as i64);
+    } else {
+        let mut text = [0u8; JS_NUMBER_CAPACITY];
+        let len = format_js_number(value, &mut text);
+        out.extend_from_slice(&text[..len]);
     }
-    out.push(b'0');
+}
+
+/// Enough for a sign, 17 digits, 20 zeros of padding and a point, or for the exponent form.
+const JS_NUMBER_CAPACITY: usize = 48;
+
+/// The text of JavaScript `Number.prototype.toString` for a finite `value` other than `-0`.
+fn format_js_number(value: f64, text: &mut [u8; JS_NUMBER_CAPACITY]) -> usize {
+    let mut buffer = zmij::Buffer::new();
+    let shortest = buffer.format_finite(value).as_bytes();
+    let (negative, shortest) = match shortest.split_first() {
+        Some((b'-', rest)) => (true, rest),
+        _ => (false, shortest),
+    };
+    let (mantissa, exponent) = match shortest.iter().position(|&byte| byte == b'e') {
+        Some(index) => {
+            let exponent = std::str::from_utf8(&shortest[index + 1..])
+                .ok()
+                .and_then(|exponent| exponent.trim_start_matches('+').parse::<i32>().ok())
+                .unwrap_or(0);
+            (&shortest[..index], exponent)
+        }
+        None => (shortest, 0),
+    };
+
+    // The digits without the point, and `point`: the position of the decimal point counted
+    // from the first significant digit (JavaScript's `n`).
+    let mut digits = [0u8; JS_NUMBER_CAPACITY];
+    let mut count = 0;
+    let mut integer_digits = None;
+    for &byte in mantissa {
+        if byte == b'.' {
+            integer_digits = Some(count);
+        } else if count < digits.len() {
+            digits[count] = byte;
+            count += 1;
+        }
+    }
+    let mut point = integer_digits.unwrap_or(count) as i32 + exponent;
+    let mut first = 0;
+    while first + 1 < count && digits[first] == b'0' {
+        first += 1;
+        point -= 1;
+    }
+    let mut last = count;
+    while last > first + 1 && digits[last - 1] == b'0' {
+        last -= 1;
+    }
+    let digits = &digits[first..last];
+    let k = digits.len() as i32;
+
+    let mut len = 0;
+    let mut push = |byte: u8| {
+        text[len] = byte;
+        len += 1;
+    };
+    if negative {
+        push(b'-');
+    }
+    if k <= point && point <= 21 {
+        digits.iter().for_each(|&digit| push(digit));
+        (0..point - k).for_each(|_| push(b'0'));
+    } else if 0 < point && point <= 21 {
+        let (integer, fraction) = digits.split_at(point as usize);
+        integer.iter().for_each(|&digit| push(digit));
+        push(b'.');
+        fraction.iter().for_each(|&digit| push(digit));
+    } else if -6 < point && point <= 0 {
+        push(b'0');
+        push(b'.');
+        (0..-point).for_each(|_| push(b'0'));
+        digits.iter().for_each(|&digit| push(digit));
+    } else {
+        push(digits[0]);
+        if k > 1 {
+            push(b'.');
+            digits[1..].iter().for_each(|&digit| push(digit));
+        }
+        push(b'e');
+        let exponent = point - 1;
+        push(if exponent < 0 { b'-' } else { b'+' });
+        let (exponent_digits, first_digit) = itoa_buffer(exponent.unsigned_abs());
+        exponent_digits[first_digit..]
+            .iter()
+            .for_each(|&digit| push(digit));
+    }
+    len
+}
+
+/// The decimal digits of `value`, right-aligned, with the index of the first one.
+fn itoa_buffer(mut value: u32) -> ([u8; 10], usize) {
+    let mut buffer = [0u8; 10];
+    let mut index = buffer.len();
+    loop {
+        index -= 1;
+        buffer[index] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            return (buffer, index);
+        }
+    }
+}
+
+/// A `serde_json` formatter that writes the numbers of a `Value` like [`write_json_f64`].
+pub(crate) struct JsNumberFormatter;
+
+impl serde_json::ser::Formatter for JsNumberFormatter {
+    fn write_f64<W: ?Sized + std::io::Write>(
+        &mut self,
+        writer: &mut W,
+        value: f64,
+    ) -> std::io::Result<()> {
+        let mut out = [0u8; JS_NUMBER_CAPACITY];
+        if !value.is_finite() {
+            writer.write_all(b"null")
+        } else if value == value.trunc() && value.abs() <= SAFE_INTEGER_LIMIT {
+            write!(writer, "{}", value as i64)
+        } else {
+            let len = format_js_number(value, &mut out);
+            writer.write_all(&out[..len])
+        }
+    }
+}
+
+/// Writes `value` with the numbers of [`write_json_f64`].
+pub(crate) fn write_json_value_js<W: std::io::Write>(
+    writer: W,
+    value: &Value,
+) -> serde_json::Result<()> {
+    use serde::Serialize;
+    value.serialize(&mut serde_json::Serializer::with_formatter(
+        writer,
+        JsNumberFormatter,
+    ))
 }
 
 #[inline]
@@ -3385,7 +3548,7 @@ fn write_json_value(out: &mut Vec<u8>, v: &Value) {
             out.push(b']');
         }
         Value::Number(_) | Value::Object(_) => {
-            let _ = serde_json::to_writer(&mut *out, v);
+            let _ = write_json_value_js(&mut *out, v);
         }
     }
 }
@@ -3446,8 +3609,8 @@ fn json_object_clone(root: &Value, path: &JsonPath) -> Option<Map<String, Value>
 
 fn point_object(x: f64, y: f64) -> Value {
     let mut obj = Map::new();
-    obj.insert("x".to_string(), Value::Number(f64_to_number(x)));
-    obj.insert("y".to_string(), Value::Number(f64_to_number(y)));
+    obj.insert("x".to_string(), f64_to_json(x));
+    obj.insert("y".to_string(), f64_to_json(y));
     Value::Object(obj)
 }
 
@@ -3458,19 +3621,12 @@ fn json_id_value(id: &JsonId) -> Value {
     }
 }
 
-fn f64_to_number(value: f64) -> serde_json::Number {
-    if value.is_finite() {
-        let rounded = value.round();
-        if (value - rounded).abs() <= 1e-6 {
-            if rounded >= 0.0 && rounded <= u64::MAX as f64 {
-                return serde_json::Number::from(rounded as u64);
-            }
-            if rounded >= i64::MIN as f64 && rounded <= i64::MAX as f64 {
-                return serde_json::Number::from(rounded as i64);
-            }
-        }
+/// `value` as a JSON value: `null` if it is not finite (see `write_json_f64`).
+fn f64_to_json(value: f64) -> Value {
+    if value.is_finite() && value == value.trunc() && value.abs() <= SAFE_INTEGER_LIMIT {
+        return Value::Number(serde_json::Number::from(value as i64));
     }
-    serde_json::Number::from_f64(value).unwrap_or_else(|| serde_json::Number::from(0))
+    serde_json::Number::from_f64(value).map_or(Value::Null, Value::Number)
 }
 
 fn create_edge_section(edge: &ElkEdgeRef) -> ElkEdgeSectionRef {
@@ -3920,5 +4076,62 @@ mod metadata_cache_tests {
             .transform(serde_json::json!({"id": "next"}))
             .unwrap();
         assert!(importer.option_data.borrow().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod number_text_tests {
+    use super::{write_json_f64, write_json_value_js};
+
+    /// `JSON.stringify` of each value in Node.js.
+    const CASES: &[(f64, &str)] = &[
+        (f64::NAN, "null"),
+        (f64::INFINITY, "null"),
+        (f64::NEG_INFINITY, "null"),
+        (-0.0, "0"),
+        (0.0, "0"),
+        (1.0, "1"),
+        (-1.0, "-1"),
+        (0.5, "0.5"),
+        (91.99999999999999, "91.99999999999999"),
+        (0.30000000000000004, "0.30000000000000004"),
+        (12.000000000000002, "12.000000000000002"),
+        (9_007_199_254_740_992.0, "9007199254740992"),
+        (9_007_199_254_740_994.0, "9007199254740994"),
+        (1.152921504606847e18, "1152921504606847000"),
+        (-9.223372036854776e18, "-9223372036854776000"),
+        (1.8446744073709552e19, "18446744073709552000"),
+        (1.2345678901234568e20, "123456789012345680000"),
+        (1e21, "1e+21"),
+        (-1e21, "-1e+21"),
+        (1.5e300, "1.5e+300"),
+        (1.7976931348623157e308, "1.7976931348623157e+308"),
+        (1e-6, "0.000001"),
+        (-1.234e-6, "-0.000001234"),
+        (1e-7, "1e-7"),
+        (1.5e-7, "1.5e-7"),
+        (5e-324, "5e-324"),
+    ];
+
+    #[test]
+    fn numbers_have_the_text_of_elkjs() {
+        for &(value, expected) in CASES {
+            let mut out = Vec::new();
+            write_json_f64(&mut out, value);
+            assert_eq!(String::from_utf8(out).unwrap(), expected, "{value:e}");
+
+            // The DOM output path writes the numbers of a `Value` the same way.
+            let json = match serde_json::Number::from_f64(value) {
+                Some(number) => serde_json::Value::Number(number),
+                None => serde_json::Value::Null,
+            };
+            let mut out = Vec::new();
+            write_json_value_js(&mut out, &json).unwrap();
+            assert_eq!(
+                String::from_utf8(out).unwrap(),
+                expected,
+                "{value:e} (value)"
+            );
+        }
     }
 }

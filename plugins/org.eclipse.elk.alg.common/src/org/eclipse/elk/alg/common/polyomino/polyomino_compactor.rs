@@ -34,9 +34,13 @@ impl PolyominoCompactor {
 
         {
             let polys = poly_holder.get_polyominoes_mut();
+            // Java: polys.sort(new MinPerimeterComparator...().reversed()), the largest
+            // polyomino first
             match low_level {
-                LowLevelSortingCriterion::BySize => polys.sort_by(min_perimeter_cmp),
-                LowLevelSortingCriterion::BySizeAndShape => polys.sort_by(min_perimeter_shape_cmp),
+                LowLevelSortingCriterion::BySize => polys.sort_by(|a, b| min_perimeter_cmp(b, a)),
+                LowLevelSortingCriterion::BySizeAndShape => {
+                    polys.sort_by(|a, b| min_perimeter_shape_cmp(b, a))
+                }
             }
 
             match high_level {

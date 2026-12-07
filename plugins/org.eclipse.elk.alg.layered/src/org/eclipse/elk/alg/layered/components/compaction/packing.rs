@@ -10,6 +10,7 @@ use org_eclipse_elk_alg_common::org::eclipse::elk::alg::common::compaction::oned
 };
 use org_eclipse_elk_core::org::eclipse::elk::core::math::KVector;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::{Direction, PortSide};
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::{java_max, java_min};
 use org_eclipse_elk_core::org::eclipse::elk::core::util::EnumSet;
 use rustc_hash::FxHashMap;
 
@@ -33,16 +34,16 @@ struct Spacing {
 
 impl ISpacingsHandler for Spacing {
     fn get_horizontal_spacing(&self, a: &CNodeRef, b: &CNodeRef) -> f64 {
-        self.individual
-            .get(&key(a))
-            .copied()
-            .unwrap_or(self.default)
-            .min(
-                self.individual
-                    .get(&key(b))
-                    .copied()
-                    .unwrap_or(self.default),
-            )
+        java_min(
+            self.individual
+                .get(&key(a))
+                .copied()
+                .unwrap_or(self.default),
+            self.individual
+                .get(&key(b))
+                .copied()
+                .unwrap_or(self.default),
+        )
     }
     fn get_vertical_spacing(&self, a: &CNodeRef, b: &CNodeRef) -> f64 {
         self.get_horizontal_spacing(a, b)
@@ -167,8 +168,8 @@ pub(super) fn pack(components: &[Component], spacing: f64) -> (Vec<KVector>, KVe
     let mut top_left = KVector::with_values(f64::INFINITY, f64::INFINITY);
     for node in &graph.borrow().c_nodes {
         let rect = node.borrow().hitbox;
-        top_left.x = top_left.x.min(rect.x);
-        top_left.y = top_left.y.min(rect.y);
+        top_left.x = java_min(top_left.x, rect.x);
+        top_left.y = java_min(top_left.y, rect.y);
     }
     let mut compactor = OneDimensionalCompactor::new(graph.clone());
     compactor.set_spacings_handler(Box::new(spacings));
@@ -210,10 +211,10 @@ pub(super) fn pack(components: &[Component], spacing: f64) -> (Vec<KVector>, KVe
         .chain(extensions.iter().map(|e| &e.placeholder))
     {
         let rect = node.borrow().hitbox;
-        min.x = min.x.min(rect.x);
-        min.y = min.y.min(rect.y);
-        max.x = max.x.max(rect.x + rect.width);
-        max.y = max.y.max(rect.y + rect.height);
+        min.x = java_min(min.x, rect.x);
+        min.y = java_min(min.y, rect.y);
+        max.x = java_max(max.x, rect.x + rect.width);
+        max.y = java_max(max.y, rect.y + rect.height);
     }
     let offsets = references
         .iter()
@@ -369,19 +370,19 @@ fn compact_round(
                 match extension.side {
                     PortSide::West => {
                         rect.x = top_left.x;
-                        rect.width = (rect.width + movement).max(1.0);
+                        rect.width = java_max(1.0, rect.width + movement);
                     }
                     PortSide::East => {
                         rect.x += movement;
-                        rect.width = (rect.width - movement).max(1.0);
+                        rect.width = java_max(1.0, rect.width - movement);
                     }
                     PortSide::North => {
                         rect.y = top_left.y;
-                        rect.height = (rect.height + movement).max(1.0);
+                        rect.height = java_max(1.0, rect.height + movement);
                     }
                     PortSide::South => {
                         rect.y += movement;
-                        rect.height = (rect.height - movement).max(1.0);
+                        rect.height = java_max(1.0, rect.height - movement);
                     }
                     PortSide::Undefined => unreachable!(),
                 }

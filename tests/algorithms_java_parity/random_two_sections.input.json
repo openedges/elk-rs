@@ -1,0 +1,60 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "random",
+    "elk.randomSeed": 1
+  },
+  "children": [
+    {
+      "id": "a",
+      "width": 30,
+      "height": 30
+    },
+    {
+      "id": "b",
+      "width": 30,
+      "height": 30
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "a"
+      ],
+      "targets": [
+        "b"
+      ],
+      "sections": [
+        {
+          "id": "s0",
+          "startPoint": {
+            "x": 30,
+            "y": 15
+          },
+          "endPoint": {
+            "x": 40,
+            "y": 15
+          },
+          "outgoingSections": [
+            "s1"
+          ]
+        },
+        {
+          "id": "s1",
+          "startPoint": {
+            "x": 40,
+            "y": 15
+          },
+          "endPoint": {
+            "x": 50,
+            "y": 15
+          },
+          "incomingSections": [
+            "s0"
+          ]
+        }
+      ]
+    }
+  ]
+}

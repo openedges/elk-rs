@@ -1,3 +1,4 @@
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::guava_fuzzy_compare;
 use std::cmp::Ordering;
 use std::f64::consts::PI;
 
@@ -24,6 +25,10 @@ pub struct PolarCoordinateSorter {
 impl PolarCoordinateSorter {
     /// Pre-compute polar arcs for all nodes, then sort by pre-computed keys (zero borrows in comparator).
     fn sort_with_offset(nodes: &mut [ElkNodeRef], offset: f64) {
+        // Java: the comparator of RadialUtil.createPolarComparator reads `position1.x`, which
+        // ends with a NullPointerException for a node without a position. List.sort calls the
+        // comparator only when there are two or more nodes.
+        let needs_position = nodes.len() >= 2;
         // Pre-extract polar arcs — one borrow per node
         let arcs: Vec<f64> = nodes
             .iter()
@@ -36,7 +41,16 @@ impl PolarCoordinateSorter {
                     .properties_mut();
                 let position = props
                     .get_property(org_eclipse_elk_core::org::eclipse::elk::core::options::core_options::CoreOptions::POSITION)
-                    .unwrap_or_else(org_eclipse_elk_core::org::eclipse::elk::core::math::KVector::new);
+                    .unwrap_or_else(|| {
+                        if needs_position {
+                            panic!(
+                                "org.eclipse.elk.core.UnsupportedGraphException: A node has no \
+                                 position (elk.position), which the sorter POLAR_COORDINATE \
+                                 needs to order the nodes below a common parent."
+                            );
+                        }
+                        org_eclipse_elk_core::org::eclipse::elk::core::math::KVector::new()
+                    });
                 let x_pos = position.x;
                 let y_pos = position.y;
                 let mut arc = y_pos.atan2(x_pos);
@@ -162,11 +176,5 @@ impl IRadialSorter for PolarCoordinateSorter {
 }
 
 fn fuzzy_compare(a: f64, b: f64) -> Ordering {
-    if (a - b).abs() <= EPSILON {
-        Ordering::Equal
-    } else if a < b {
-        Ordering::Less
-    } else {
-        Ordering::Greater
-    }
+    guava_fuzzy_compare(a, b, EPSILON).cmp(&0)
 }

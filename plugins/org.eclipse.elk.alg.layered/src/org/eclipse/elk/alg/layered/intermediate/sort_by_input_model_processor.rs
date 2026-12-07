@@ -7,10 +7,10 @@ use org_eclipse_elk_core::org::eclipse::elk::core::options::port_constraints::Po
 use org_eclipse_elk_core::org::eclipse::elk::core::util::java_tim_sort::java_tim_sort;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::IElkProgressMonitor;
 
-use crate::org::eclipse::elk::alg::layered::graph::{LEdgeRef, LGraph, LGraphRef};
+use crate::org::eclipse::elk::alg::layered::graph::{LEdgeRef, LGraph};
 use crate::org::eclipse::elk::alg::layered::graph::{LNodeRef, LPortRef, NodeRefKey, NodeType};
 use crate::org::eclipse::elk::alg::layered::intermediate::preserveorder::{
-    ModelOrderNodeComparator, ModelOrderPortComparator,
+    ModelOrderGraphOptions, ModelOrderNodeComparator, ModelOrderPortComparator,
 };
 use crate::org::eclipse::elk::alg::layered::options::{
     GroupOrderStrategy, InternalProperties, LayeredOptions, LongEdgeOrderingStrategy,
@@ -41,9 +41,9 @@ impl ILayoutProcessor<LGraph> for SortByInputModelProcessor {
         let port_model_order = graph
             .get_property(LayeredOptions::CONSIDER_MODEL_ORDER_PORT_MODEL_ORDER)
             .unwrap_or(false);
-        let comparator_graph = build_ordering_context_graph(graph);
+        let model_order_options = ModelOrderGraphOptions::of(graph);
         let mut pre_ports_node_comparator = ModelOrderNodeComparator::new(
-            comparator_graph.clone(),
+            model_order_options.clone(),
             Vec::new(),
             ordering_strategy,
             long_edge_strategy,
@@ -51,7 +51,7 @@ impl ILayoutProcessor<LGraph> for SortByInputModelProcessor {
             true,
         );
         let mut post_ports_node_comparator = ModelOrderNodeComparator::new(
-            comparator_graph.clone(),
+            model_order_options.clone(),
             Vec::new(),
             ordering_strategy,
             long_edge_strategy,
@@ -59,7 +59,7 @@ impl ILayoutProcessor<LGraph> for SortByInputModelProcessor {
             false,
         );
         let mut port_comparator = ModelOrderPortComparator::new(
-            comparator_graph.clone(),
+            model_order_options.clone(),
             Vec::new(),
             ordering_strategy,
             None,
@@ -180,14 +180,12 @@ impl SortByInputModelProcessor {
             };
 
             let target_node = get_target_node_from_edge(first_edge.clone());
+            // Java sets the property also when there is no target node, which removes it.
+            port.lock().set_property(
+                InternalProperties::LONG_EDGE_TARGET_NODE,
+                target_node.clone(),
+            );
             if let Some(target_node) = &target_node {
-                {
-                    let mut port_guard = port.lock();
-                    port_guard.set_property(
-                        InternalProperties::LONG_EDGE_TARGET_NODE,
-                        Some(target_node.clone()),
-                    );
-                }
                 let target_node_key = NodeRefKey(target_node.clone());
                 let prev_order = target_node_model_order
                     .get(&target_node_key)
@@ -199,12 +197,17 @@ impl SortByInputModelProcessor {
                         edge_guard
                             .get_property(InternalProperties::REVERSED)
                             .unwrap_or(false),
-                        edge_guard
-                            .get_property(InternalProperties::MODEL_ORDER)
-                            .unwrap_or(i32::MAX),
+                        edge_guard.get_property(InternalProperties::MODEL_ORDER),
                     )
                 };
                 if !reversed {
+                    // Java unboxes the model order of the edge in `Math.min`.
+                    let Some(model_order) = model_order else {
+                        panic!(
+                            "org.eclipse.elk.core.UnsupportedGraphException: The model order of \
+                             the ports found an outgoing edge without a model order."
+                        );
+                    };
                     target_node_model_order.insert(target_node_key, prev_order.min(model_order));
                 }
             }
@@ -255,36 +258,4 @@ fn get_target_node_from_edge(mut edge: LEdgeRef) -> Option<LNodeRef> {
 
         return Some(target_node);
     }
-}
-
-fn build_ordering_context_graph(graph: &mut LGraph) -> LGraphRef {
-    let context = LGraph::new();
-    {
-        let mut context_guard = context.lock();
-        if let Some(max_model_order_nodes) =
-            graph.get_property(InternalProperties::MAX_MODEL_ORDER_NODES)
-        {
-            context_guard.set_property(
-                InternalProperties::MAX_MODEL_ORDER_NODES,
-                Some(max_model_order_nodes),
-            );
-        }
-        if let Some(group_order_strategy) =
-            graph.get_property(LayeredOptions::GROUP_MODEL_ORDER_CM_GROUP_ORDER_STRATEGY)
-        {
-            context_guard.set_property(
-                LayeredOptions::GROUP_MODEL_ORDER_CM_GROUP_ORDER_STRATEGY,
-                Some(group_order_strategy),
-            );
-        }
-        if let Some(enforced_group_orders) =
-            graph.get_property(LayeredOptions::GROUP_MODEL_ORDER_CM_ENFORCED_GROUP_ORDERS)
-        {
-            context_guard.set_property(
-                LayeredOptions::GROUP_MODEL_ORDER_CM_ENFORCED_GROUP_ORDERS,
-                Some(enforced_group_orders),
-            );
-        }
-    }
-    context
 }

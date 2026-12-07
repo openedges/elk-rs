@@ -1,0 +1,52 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "radial",
+    "elk.radial.optimizationCriteria": "EDGE_LENGTH"
+  },
+  "children": [
+    {
+      "id": "n0",
+      "width": 30.0,
+      "height": 30.0,
+      "x": 12.0,
+      "y": 41.406830507847495
+    },
+    {
+      "id": "n1",
+      "width": 60.0,
+      "height": 30.0,
+      "x": 57.29293755891091,
+      "y": 12.0
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n1"
+      ],
+      "sections": [
+        {
+          "id": "e1_s0",
+          "startPoint": {
+            "x": 42.0,
+            "y": 49.09084167935957
+          },
+          "endPoint": {
+            "x": 57.29293755891091,
+            "y": 41.63197765697586
+          }
+        }
+      ],
+      "container": "root"
+    }
+  ],
+  "x": 0.0,
+  "y": 0.0,
+  "width": 129.29293755891092,
+  "height": 83.4068305078475
+}

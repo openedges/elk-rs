@@ -3,6 +3,7 @@ use std::sync::OnceLock;
 use org_eclipse_elk_alg_layered::org::eclipse::elk::alg::layered::graph::{
     LEdge, LGraph, LGraphRef, LNode, LNodeRef, LPort, Layer, LayerRef, NodeType,
 };
+use org_eclipse_elk_alg_layered::org::eclipse::elk::alg::layered::intermediate::ModelOrderGraphOptions;
 use org_eclipse_elk_alg_layered::org::eclipse::elk::alg::layered::options::{
     GroupOrderStrategy, InternalProperties, LayerConstraint, LayeredMetaDataProvider, LayeredOptions,
     OrderingStrategy,
@@ -197,7 +198,7 @@ fn create_heuristic(node_order: &[Vec<LNodeRef>], _seed: u64) -> ModelOrderBaryc
         constraint_resolver,
         Box::new(port_distributor),
         true,
-        0,
+        ModelOrderGraphOptions::default(),
         GroupOrderStrategy::OnlyWithinGroup,
     );
     let mut heuristic_initializable: [&mut dyn IInitializable; 1] = [&mut heuristic];

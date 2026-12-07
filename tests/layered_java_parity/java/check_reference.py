@@ -9,6 +9,9 @@ graph.json, alg.common, alg.layered) and their dependencies (Gson, Guava, EMF, X
 Without --write, the script fails if a Java result differs from `<name>.expected.json` or
 from the entry of the case in `references.json`. With --write, it writes both for every
 `<name>.input.json` in the directory.
+
+ELK Java writes a coordinate that is not finite as `NaN` or `Infinity`. The expected files have
+`null` there, which is what elkjs (`JSON.stringify`) and elk-rs write.
 """
 
 import argparse
@@ -76,7 +79,7 @@ def main():
                 failures.append(f"{name}: ELK Java reports {references[name]!r}, recorded {recorded.get(name)!r}")
         else:
             references[name] = "layout"
-            layout = json.loads(line)
+            layout = json.loads(line, parse_constant=lambda constant: None)
             if arguments.write:
                 write_json(expected_path, layout)
             elif recorded.get(name) != "layout" or json.loads(expected_path.read_text()) != layout:

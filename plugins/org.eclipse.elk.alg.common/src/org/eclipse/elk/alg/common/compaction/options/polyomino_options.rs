@@ -60,6 +60,44 @@ impl ILayoutMetaDataProvider for PolyominoOptions {
 
 const TARGET_PARENTS: [LayoutOptionTarget; 1] = [LayoutOptionTarget::Parents];
 
+const TRAVERSAL_STRATEGIES: [(&str, TraversalStrategy); 9] = [
+    ("SPIRAL", TraversalStrategy::Spiral),
+    ("LINE_BY_LINE", TraversalStrategy::LineByLine),
+    ("MANHATTAN", TraversalStrategy::Manhattan),
+    ("JITTER", TraversalStrategy::Jitter),
+    (
+        "QUADRANTS_LINE_BY_LINE",
+        TraversalStrategy::QuadrantsLineByLine,
+    ),
+    ("QUADRANTS_MANHATTAN", TraversalStrategy::QuadrantsManhattan),
+    ("QUADRANTS_JITTER", TraversalStrategy::QuadrantsJitter),
+    (
+        "COMBINE_LINE_BY_LINE_MANHATTAN",
+        TraversalStrategy::CombineLineByLineManhattan,
+    ),
+    (
+        "COMBINE_JITTER_MANHATTAN",
+        TraversalStrategy::CombineJitterManhattan,
+    ),
+];
+const LOW_LEVEL_SORTING_CRITERIA: [(&str, LowLevelSortingCriterion); 2] = [
+    ("BY_SIZE", LowLevelSortingCriterion::BySize),
+    (
+        "BY_SIZE_AND_SHAPE",
+        LowLevelSortingCriterion::BySizeAndShape,
+    ),
+];
+const HIGH_LEVEL_SORTING_CRITERIA: [(&str, HighLevelSortingCriterion); 2] = [
+    (
+        "NUM_OF_EXTERNAL_SIDES_THAN_NUM_OF_EXTENSIONS_LAST",
+        HighLevelSortingCriterion::NumOfExternalSidesThanNumOfExtensionsLast,
+    ),
+    (
+        "CORNER_CASES_THAN_SINGLE_SIDE_LAST",
+        HighLevelSortingCriterion::CornerCasesThanSingleSideLast,
+    ),
+];
+
 fn register_options(registry: &mut dyn LayoutMetaDataRegistry) {
     register_option(
         registry,
@@ -135,6 +173,14 @@ fn register_option<T: Clone + Send + Sync + 'static>(
         .value_type_id(TypeId::of::<T>());
     if let Some(group) = group {
         builder = builder.group(group);
+    }
+    // Java: the option class of an enumeration option (`LayoutOptionData.enumForString`).
+    if TypeId::of::<T>() == TypeId::of::<TraversalStrategy>() {
+        builder = builder.enum_constants(&TRAVERSAL_STRATEGIES);
+    } else if TypeId::of::<T>() == TypeId::of::<LowLevelSortingCriterion>() {
+        builder = builder.enum_constants(&LOW_LEVEL_SORTING_CRITERIA);
+    } else if TypeId::of::<T>() == TypeId::of::<HighLevelSortingCriterion>() {
+        builder = builder.enum_constants(&HIGH_LEVEL_SORTING_CRITERIA);
     }
     registry.register_option(builder.create());
 }

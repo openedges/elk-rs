@@ -1,0 +1,121 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.layered.considerModelOrder.strategy": "PREFER_EDGES",
+    "elk.layered.considerModelOrder.groupModelOrder.cmGroupOrderStrategy": "ENFORCED",
+    "elk.layered.considerModelOrder.crossingCounterNodeInfluence": 0.1,
+    "elk.hierarchyHandling": "INCLUDE_CHILDREN"
+  },
+  "children": [
+    {
+      "id": "n0",
+      "width": 21,
+      "height": 30,
+      "ports": [
+        {
+          "id": "n0p0",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "n1",
+      "width": 46,
+      "height": 41
+    },
+    {
+      "id": "n2",
+      "width": 24,
+      "height": 28
+    },
+    {
+      "id": "n3",
+      "width": 34,
+      "height": 46,
+      "ports": [
+        {
+          "id": "n3p0",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 0
+          }
+        },
+        {
+          "id": "n3p1",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 7
+          }
+        },
+        {
+          "id": "n3p2",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 0
+          }
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "ne0",
+      "sources": [
+        "n2"
+      ],
+      "targets": [
+        "n0"
+      ]
+    },
+    {
+      "id": "ne1",
+      "sources": [
+        "n1"
+      ],
+      "targets": [
+        "n3"
+      ],
+      "layoutOptions": {
+        "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 7
+      }
+    },
+    {
+      "id": "ne2",
+      "sources": [
+        "n0p0"
+      ],
+      "targets": [
+        "n3"
+      ],
+      "layoutOptions": {
+        "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 6
+      }
+    },
+    {
+      "id": "ne3",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n3p1"
+      ]
+    },
+    {
+      "id": "ne4",
+      "sources": [
+        "n2"
+      ],
+      "targets": [
+        "n3p2"
+      ]
+    }
+  ]
+}

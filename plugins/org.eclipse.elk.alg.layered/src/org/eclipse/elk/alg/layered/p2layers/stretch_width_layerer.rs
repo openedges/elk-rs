@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_phase::ILayoutPhase;
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::layout_processor_configuration::LayoutProcessorConfiguration;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::{java_max, java_min};
 use org_eclipse_elk_core::org::eclipse::elk::core::util::IElkProgressMonitor;
 
 use crate::org::eclipse::elk::alg::layered::graph::{
@@ -29,6 +30,8 @@ pub struct StretchWidthLayerer {
     maximum_node_size: f64,
     norm_size: Vec<f64>,
     dummy_size: f64,
+    /// See [`StretchWidthLayerer::compute_reset_bound`].
+    reset_bound: f64,
 }
 
 impl StretchWidthLayerer {
@@ -50,6 +53,7 @@ impl StretchWidthLayerer {
             maximum_node_size: f64::NEG_INFINITY,
             norm_size: Vec::new(),
             dummy_size: 0.0,
+            reset_bound: f64::INFINITY,
         }
     }
 
@@ -126,8 +130,8 @@ impl StretchWidthLayerer {
             }
             let size = node
                 .lock().shape().size_ref().y;
-            self.minimum_node_size = self.minimum_node_size.min(size);
-            self.maximum_node_size = self.maximum_node_size.max(size);
+            self.minimum_node_size = java_min(self.minimum_node_size, size);
+            self.maximum_node_size = java_max(self.maximum_node_size, size);
         }
     }
 
@@ -142,18 +146,47 @@ impl StretchWidthLayerer {
         }
     }
 
+    /// Java computes the average in `float`.
     fn get_average_out_degree(&self, graph: &LGraph) -> f64 {
         let nodes = graph.layerless_nodes();
-        if nodes.is_empty() {
-            return 0.0;
-        }
-        let mut total_out = 0.0;
+        let mut all_out = 0.0_f32;
         for node in nodes {
-            let out_count = node
-                .lock().outgoing_edges().len() as f64;
-            total_out += out_count;
+            all_out += node.lock().outgoing_edges().len() as f32;
         }
-        total_out / nodes.len() as f64
+        f64::from(all_out / nodes.len() as f32)
+    }
+
+    /// The `max_width` above which `condition_go_up` gives the same answers for every larger
+    /// `max_width`.
+    ///
+    /// Both of its comparisons have a left side that is a sum of normalized sizes and dummy
+    /// sizes of the nodes; where that sum is finite, it is less than `total` in magnitude. The
+    /// right sides are `max_width` and `max_width` times a factor. Above the returned value a
+    /// comparison with a finite left side has the answer that it keeps for every larger
+    /// `max_width`, and a left side that is infinite or NaN gives one answer anyway. A layering
+    /// that resets with such a `max_width` therefore resets again after every reset.
+    fn compute_reset_bound(&self) -> f64 {
+        let degrees: i64 = self
+            .in_degree
+            .iter()
+            .chain(&self.out_degree)
+            .map(|degree| i64::from(*degree))
+            .sum();
+        let sizes: f64 = self
+            .norm_size
+            .iter()
+            .filter(|size| size.is_finite())
+            .map(|size| size.abs())
+            .sum();
+        let total = 4.0 * (degrees as f64 * self.dummy_size.abs() + sizes) + 1.0;
+        // Divide by the two factors one after the other: their product can round to 0 while
+        // `max_width` times them does not (a subnormal edge spacing). An infinite bound never
+        // stops the layering, like Java.
+        if self.upper_layer_influence != 0.0 && self.dummy_size != 0.0 {
+            total.max(total / self.upper_layer_influence.abs() / self.dummy_size.abs())
+        } else {
+            total
+        }
     }
 
     fn condition_go_up(&self, node: &LNodeRef) -> bool {
@@ -227,12 +260,13 @@ impl ILayoutPhase<LayeredPhases, LGraph> for StretchWidthLayerer {
         self.compute_degrees();
         self.min_max_node_size();
         self.compute_normalized_size();
-        self.minimum_node_size = self.minimum_node_size.max(1.0);
-        self.maximum_node_size = self.maximum_node_size.max(1.0);
+        self.minimum_node_size = java_max(1.0, self.minimum_node_size);
+        self.maximum_node_size = java_max(1.0, self.maximum_node_size);
 
         self.dummy_size /= self.minimum_node_size;
         self.max_width = self.maximum_node_size / self.minimum_node_size;
         self.upper_layer_influence = self.get_average_out_degree(graph);
+        self.reset_bound = self.compute_reset_bound();
 
         let graph_ref = self
             .sorted_layerless_nodes
@@ -250,6 +284,15 @@ impl ILayoutPhase<LayeredPhases, LGraph> for StretchWidthLayerer {
 
         while !self.temp_layerless_nodes.is_empty() {
             let selected_node = self.select_node();
+            if selected_node.is_none() && self.already_placed_nodes.is_empty() {
+                // No node can be placed and the current layer is empty, so going to the next
+                // layer changes nothing: Java adds empty layers until it runs out of memory. This
+                // happens when the constraints form a cycle, for example a partition order
+                // against an edge that the cycle breaker keeps.
+                panic!(
+                    "org.eclipse.elk.core.UnsupportedGraphException: The stretch width layerer cannot place the remaining nodes because their constraints form a cycle."
+                );
+            }
             if selected_node.is_none()
                 || (selected_node
                     .as_ref()
@@ -267,6 +310,15 @@ impl ILayoutPhase<LayeredPhases, LGraph> for StretchWidthLayerer {
                 self.width_up = 0.0;
             } else if let Some(selected_node) = selected_node {
                 if self.condition_go_up(&selected_node) {
+                    if self.max_width > self.reset_bound {
+                        // Java resets and widens the layers forever (see
+                        // `compute_reset_bound`). This happens when a node has no height: the
+                        // normalized size of the other nodes is then infinite, and a node with
+                        // an infinite size never fits into a layer.
+                        panic!(
+                            "org.eclipse.elk.core.UnsupportedGraphException: The stretch width layerer cannot place the remaining nodes with any layer width."
+                        );
+                    }
                     graph.layers_mut().clear();
                     current_layer = Layer::new(&graph_ref);
                     graph.layers_mut().push(current_layer.clone());

@@ -25,6 +25,7 @@ use org_eclipse_elk_graph::org::eclipse::elk::graph::{
 };
 use std::rc::Rc;
 
+use super::internal::NodeContext;
 use super::node_label_and_size_calculator::NodeLabelAndSizeCalculator;
 use super::node_margin_calculator::NodeMarginCalculator;
 
@@ -73,6 +74,25 @@ struct HorizontalStackConfig {
 }
 
 impl NodeDimensionCalculation {
+    /// Java `NodeLabelAndSizeCalculator.process` starts with a `NodeContext` for every node,
+    /// which rejects an invalid port or node label placement. The paths here that size a node
+    /// without one check the placements first.
+    fn check_label_placements<T, N>(node: &N)
+    where
+        N: NodeAdapter<T>,
+    {
+        NodeContext::check_port_label_placement(
+            &node
+                .get_property(CoreOptions::PORT_LABELS_PLACEMENT)
+                .unwrap_or_default(),
+        );
+        NodeContext::check_node_label_placement(
+            &node
+                .get_property(CoreOptions::NODE_LABELS_PLACEMENT)
+                .unwrap_or_default(),
+        );
+    }
+
     pub fn calculate_label_and_node_sizes<T, G>(adapter: &G)
     where
         T: 'static,
@@ -105,6 +125,7 @@ impl NodeDimensionCalculation {
         let use_full_process_for_fixed = *NODE_DIM_FULL_FOR_FIXED;
         let trace_sizing = ElkTrace::global().sizing || ElkTrace::global().sizing_labels;
         for node in adapter.get_nodes() {
+            Self::check_label_placements(&node);
             let (skip_all, has_ports) = {
                 let element = node.element();
                 let mut node_mut = element.borrow_mut();
@@ -151,6 +172,21 @@ impl NodeDimensionCalculation {
             };
             if skip_all {
                 continue;
+            }
+
+            // Java: NodeLabelAndSizeCalculator.process creates the port contexts of every node
+            // first (PortContextCreator.createPortContexts), which rejects a port without a
+            // side. The steps below do not create port contexts.
+            if has_ports
+                && node
+                    .get_ports()
+                    .iter()
+                    .any(|port| port.get_side() == PortSide::Undefined)
+            {
+                panic!(
+                    "Label and node size calculator can only be used with ports that \
+                     have port sides assigned."
+                );
             }
 
             let placement = node
@@ -521,6 +557,7 @@ impl NodeDimensionCalculation {
             .get_property(CoreOptions::DIRECTION)
             .unwrap_or(Direction::Undefined);
         for node in adapter.get_nodes() {
+            Self::check_label_placements(&node);
             NodeLabelAndSizeCalculator::process_node(&node, layout_direction);
 
             let placement = node

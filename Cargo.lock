@@ -429,6 +429,7 @@ version = "0.12.5"
 dependencies = [
  "json5",
  "mimalloc",
+ "org-eclipse-elk-alg-common",
  "org-eclipse-elk-alg-disco",
  "org-eclipse-elk-alg-force",
  "org-eclipse-elk-alg-layered",
@@ -436,12 +437,14 @@ dependencies = [
  "org-eclipse-elk-alg-radial",
  "org-eclipse-elk-alg-rectpacking",
  "org-eclipse-elk-alg-spore",
+ "org-eclipse-elk-alg-topdownpacking",
  "org-eclipse-elk-alg-vertiflex",
  "org-eclipse-elk-core",
  "org-eclipse-elk-graph",
  "rustc-hash",
  "serde",
  "serde_json",
+ "zmij",
 ]
 
 [[package]]

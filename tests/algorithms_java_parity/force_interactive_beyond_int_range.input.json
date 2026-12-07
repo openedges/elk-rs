@@ -1,0 +1,16 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "force",
+    "elk.interactive": true
+  },
+  "children": [
+    {
+      "id": "a",
+      "x": 3000000000.0,
+      "y": 4000000000.0,
+      "width": 30,
+      "height": 30
+    }
+  ]
+}

@@ -31,6 +31,11 @@ use org_eclipse_elk_core::org::eclipse::elk::core::util::elk_trace::ElkTrace;
 static TRACE_HYPER_CALLS: AtomicUsize = AtomicUsize::new(0);
 
 impl HyperedgeCrossingsCounter {
+    /// The position array, for `AllCrossingsCounter::count_hyperedge_crossings`.
+    pub(crate) fn port_positions_mut(&mut self) -> &mut Vec<i32> {
+        &mut self.port_positions
+    }
+
     pub fn new(
         _in_layer_edge_count: &[i32],
         _has_north_south_ports: &[bool],

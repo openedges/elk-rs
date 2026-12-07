@@ -103,7 +103,9 @@ fn assert_refused(root: &ElkNodeRef, layerer: &str) {
         "unexpected message: {message}"
     );
     assert!(
-        message.contains(LayeredOptions::CYCLE_BREAKING_STRATEGY.id()),
+        message.contains(&LayeredOptions::java_id(
+            LayeredOptions::CYCLE_BREAKING_STRATEGY.id()
+        )),
         "expected cycleBreaking.strategy in message: {message}"
     );
 }

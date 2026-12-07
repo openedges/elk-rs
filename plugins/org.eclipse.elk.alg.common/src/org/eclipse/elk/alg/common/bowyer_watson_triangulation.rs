@@ -1,6 +1,5 @@
-use std::collections::HashSet;
-
 use org_eclipse_elk_core::org::eclipse::elk::core::math::KVector;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_hash_set::JavaHashSet;
 
 use crate::org::eclipse::elk::alg::common::t_edge::TEdge;
 use crate::org::eclipse::elk::alg::common::t_triangle::TTriangle;
@@ -9,7 +8,13 @@ use crate::org::eclipse::elk::alg::common::utils::SVGImage;
 pub struct BowyerWatsonTriangulation;
 
 impl BowyerWatsonTriangulation {
-    pub fn triangulate(vertices: &[KVector], debug_output_file: Option<&str>) -> HashSet<TEdge> {
+    /// The triangles and the edges are kept in sets with the iteration order of Java's
+    /// `HashSet`: the order of the returned edges decides between edges of equal cost when a
+    /// spanning tree is built from them (`NaiveMinST`).
+    pub fn triangulate(
+        vertices: &[KVector],
+        debug_output_file: Option<&str>,
+    ) -> JavaHashSet<TEdge> {
         let mut svg = SVGImage::new(debug_output_file);
         svg.add_groups(&["invalid", "tri", "bndry", "done", "new"]);
 
@@ -52,7 +57,7 @@ impl BowyerWatsonTriangulation {
         svg.isave();
         svg.remove_group("bb");
 
-        let mut triangulation: HashSet<TTriangle> = HashSet::new();
+        let mut triangulation: JavaHashSet<TTriangle> = JavaHashSet::new();
         let mut invalid_triangles: Vec<TTriangle> = Vec::new();
         let mut boundary: Vec<TEdge> = Vec::new();
         triangulation.insert(super_triangle.clone());
@@ -144,7 +149,7 @@ impl BowyerWatsonTriangulation {
             svg.clear_group("tri");
         }
 
-        let mut t_edges: HashSet<TEdge> = HashSet::new();
+        let mut t_edges: JavaHashSet<TEdge> = JavaHashSet::new();
         for triangle in &triangulation {
             for edge in &triangle.t_edges {
                 t_edges.insert(edge.clone());
@@ -169,7 +174,7 @@ impl BowyerWatsonTriangulation {
         t_edges
     }
 
-    pub fn triangulate_without_debug(vertices: &[KVector]) -> HashSet<TEdge> {
+    pub fn triangulate_without_debug(vertices: &[KVector]) -> JavaHashSet<TEdge> {
         Self::triangulate(vertices, None)
     }
 }

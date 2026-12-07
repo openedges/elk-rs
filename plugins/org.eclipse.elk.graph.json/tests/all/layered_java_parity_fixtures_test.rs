@@ -63,6 +63,56 @@
 //! 30. An edge with two sources or two targets (Java fails: the flat import with the
 //!     message of `ElkGraphUtil.getSourceNode`, the import with `INCLUDE_CHILDREN` with
 //!     `Hyperedges are not supported.`).
+//! 31. The label of a self loop at a port of a node with fixed port positions.
+//! 32. `BKNodePlacer`: Java adds the position of a node and the anchor of a port to a sum one
+//!     after the other. With the other order a coordinate differs in its last digits, and a
+//!     junction point of two edges that meet there is missing.
+//! 33. A port with incoming and outgoing edges on a node with free port sides. The crossing
+//!     counter reads a position for the port that it did not write: the value that an
+//!     earlier count left in the array, which all counters of a graph share. Java fails in
+//!     `BinaryIndexedTree` where that value is outside the tree (also with
+//!     `INCLUDE_CHILDREN`), and lays the other graphs out with the order that the stale
+//!     values give.
+//! 34. The greedy switch of such a graph: the two in-layer counters of every pair of layers
+//!     share one array of positions, and `GreedyPortDistributor` swaps two ports of a node
+//!     and leaves the others where they are. The layout of one case used to block.
+//! 35. `nodePlacement.strategy: LINEAR_SEGMENTS` after `crossingMinimization.strategy: NONE`,
+//!     which does not number the layers: Java reads the index of a layer from the list of
+//!     layers.
+//! 36. `greedySwitch.type: ONE_SIDED` after a crossing minimization that kept the initial
+//!     order of `considerModelOrder.strategy`: the flag of the first try stays on the graph,
+//!     and the greedy switch keeps the order too.
+//! 37. A hierarchical edge at a compound node with `portConstraints: FIXED_RATIO` and
+//!     `INCLUDE_CHILDREN` (Java fails: the dummy node of the port gets no node size).
+//! 38. Node promotion (`layering.nodePromotion.strategy`) with each strategy of Java
+//!     `NodePromotion`. The model order strategies used to block on two graphs. Java fails
+//!     with `NoSuchElementException` where the model order strategies read the first incoming
+//!     or outgoing edge of a node without one, and in `BinaryIndexedTree` where the greedy
+//!     switch counts the crossings of an in-layer edge that the promotion creates.
+//! 39. `SortByInputModelProcessor` at a node with an in-layer edge (the layout used to block),
+//!     and the order of the nodes in a layer of `COFFMAN_GRAHAM`, also with
+//!     `coffmanGraham.layerBound`.
+//! 40. The `DF_MODEL_ORDER` and `BF_MODEL_ORDER` layerers: a label dummy node without an
+//!     incoming edge (Java fails with `NoSuchElementException`), and an edge against the
+//!     model order, where the message names the nodes like Java.
+//! 41. `STRETCH_WIDTH` with partitions whose edges form a cycle (Java runs out of memory, the
+//!     layout used to block).
+//! 42. A node with `FIRST_SEPARATE` whose edge leads to a node without a layer when the model
+//!     order node comparator runs (Java fails with a `NullPointerException`).
+//! 43. `BKNodePlacer` with fixed port sides: a junction point that depends on the order of
+//!     the additions.
+//! 44. An external port on the north or south side with incoming and outgoing edges in
+//!     interactive layout (Java fails with the message of `InteractiveExternalPortPositioner`).
+//! 45. A cycle that the cycle breaker leaves: the longest path, longest path source and
+//!     Coffman-Graham layerers reach a node again (Java fails with `StackOverflowError`).
+//! 46. The messages of the layer constraint processors, which name the node like Java.
+//! 47. Option values of the option sweep: `alignment: CENTER`, `edgeRouting: UNDEFINED`,
+//!     `portConstraints: FIXED_RATIO` with port labels, a self loop label with
+//!     `portAlignment.north: CENTER`, `linearSegments.deflectionDampening`, the cycle breaker
+//!     `SCC_NODE_TYPE`, and graph wrapping with `correctionFactor: 0` and
+//!     `validify.strategy: LOOK_BACK`.
+//! 48. `MEDIAN_LAYER_SWEEP` with `INCLUDE_CHILDREN`, and `SINGLE_EDGE` wrapping with
+//!     `additionalEdgeSpacing` (Java fails in both).
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -151,11 +201,52 @@ const LAYOUT_CASES: &[&str] = &[
     "network_simplex_fixed_pos_port_negative_half",
     "force_node_model_order_group_id_outside_integer_cache",
     "force_node_model_order_group_id_inside_integer_cache",
+    "fixed_pos_self_loop_label",
+    "bk_node_placer_junction_point",
+    "free_port_both_directions",
+    "free_port_both_directions_node_order",
+    "greedy_switch_free_port_both_directions",
+    "crossing_minimization_none_free_port_both_directions",
+    "crossing_minimization_none_fixed_order_south_port",
+    "linear_segments_parallel_edges_without_crossing_minimization",
+    "linear_segments_fixed_side_port_without_crossing_minimization",
+    "linear_segments_unconnected_node_without_crossing_minimization",
+    "one_sided_greedy_switch_model_order",
+    "node_promotion_nikolov",
+    "node_promotion_nikolov_pixel",
+    "node_promotion_nikolov_improved_pixel",
+    "node_promotion_dummy_node_percentage",
+    "node_promotion_node_count_percentage_include_children",
+    "node_promotion_model_order_left_to_right_port",
+    "node_promotion_model_order_right_to_left_two_nodes",
+    "node_promotion_model_order_right_to_left",
+    "node_promotion_float_order",
+    "sort_by_input_model_in_layer_edge",
+    "coffman_graham_in_layer_order",
+    "coffman_graham_layer_bound",
+    "bk_node_placer_junction_point_fixed_side",
+    "alignment_center_float",
+    "edge_routing_undefined",
+    "edge_routing_undefined_include_children",
+    "fixed_ratio_port_labels",
+    "self_loop_label_north_port_alignment_center",
+    "linear_segments_deflection_dampening",
+    "linear_segments_deflection_dampening_far_junction_point",
+    "scc_node_type_cycle_breaker",
+    "wrapping_correction_factor_zero",
+    "wrapping_look_back",
+    "model_order_enforced_group_crossing_count",
+    "model_order_enforced_group_force_node_model_order",
+    "model_order_enforced_group_include_children",
+    "fixed_ratio_port_compound_without_size",
+    "root_ports_without_edges_fixed_side",
+    "root_ports_without_edges_fixed_side_include_children",
+    "root_ports_without_edges_east_and_north",
 ];
 
 /// The cases that ELK Java does not lay out, with a part of the error that the layout must
-/// report. The first two errors and `UNDEFINED_PORT_SIDE_ERROR` have the message of the Java
-/// exception.
+/// report. The first two errors, `UNDEFINED_PORT_SIDE_ERROR`, `NOT_SIMPLE_EDGE_ERROR` and
+/// `INTERACTIVE_EXTERNAL_PORT_ERROR` have the message of the Java exception.
 const ERROR_CASES: &[(&str, &str)] = &[
     (
         "post_compaction_port_self_loop",
@@ -192,7 +283,9 @@ const ERROR_CASES: &[(&str, &str)] = &[
     ),
     (
         "include_children_no_layout_compound_edge",
-        "org.eclipse.elk.core.UnsupportedGraphException: The source of edge e could not be found",
+        "org.eclipse.elk.core.UnsupportedGraphException: The source or the target of edge \
+         ElkEdge \"e\" ElkNode \"x\" (0.0,0.0 | 30.0,30.0) -> ElkNode \"y\" (0.0,0.0 | 30.0,30.0) \
+         could not be found.",
     ),
     (
         "self_loop_ports_without_side_fixed_side",
@@ -213,7 +306,155 @@ const ERROR_CASES: &[(&str, &str)] = &[
         "include_children_hyperedge_two_sources",
         "org.eclipse.elk.core.UnsupportedGraphException: Hyperedges are not supported.",
     ),
+    (
+        "free_port_both_directions_crossing_counter",
+        CROSSING_COUNTER_PORT_ERROR,
+    ),
+    (
+        "include_children_free_port_both_directions",
+        CROSSING_COUNTER_PORT_ERROR,
+    ),
+    (
+        "include_children_nested_free_port_both_directions",
+        CROSSING_COUNTER_PORT_ERROR,
+    ),
+    (
+        "include_children_fixed_ratio_compound",
+        "org.eclipse.elk.core.UnsupportedGraphException: An edge that crosses the border of a \
+         node with children is not supported when the node has the port constraints FIXED_RATIO",
+    ),
+    (
+        "node_promotion_model_order_left_to_right_no_incoming_edge",
+        NODE_PROMOTION_EDGE_ERROR,
+    ),
+    (
+        "node_promotion_model_order_right_to_left_no_outgoing_edge",
+        NODE_PROMOTION_EDGE_ERROR,
+    ),
+    (
+        "node_promotion_in_layer_edge_crossing_counter",
+        CROSSING_COUNTER_PORT_ERROR,
+    ),
+    (
+        "df_model_order_layerer_label_dummy",
+        "org.eclipse.elk.core.UnsupportedGraphException: The DF model order layer assigner \
+         found a label dummy node without an incoming edge.",
+    ),
+    (
+        "bf_model_order_layerer_label_dummy",
+        "org.eclipse.elk.core.UnsupportedGraphException: The BF model order layer assigner \
+         found a label dummy node without an incoming edge.",
+    ),
+    (
+        "df_model_order_layerer_edge_against_model_order",
+        "org.eclipse.elk.core.UnsupportedGraphException: The DF model order layer assigner \
+         placed the edge from n_root.n5 to n_root.n0 in the same or an earlier layer.",
+    ),
+    (
+        "bf_model_order_layerer_edge_against_model_order",
+        "org.eclipse.elk.core.UnsupportedGraphException: The BF model order layer assigner \
+         placed the edge from n_root.c to n_root.n5 in the same or an earlier layer.",
+    ),
+    (
+        "stretch_width_layerer_partition_cycle",
+        "org.eclipse.elk.core.UnsupportedGraphException: The stretch width layerer cannot place \
+         the remaining nodes because their constraints form a cycle.",
+    ),
+    (
+        "model_order_node_comparator_first_separate_node",
+        "org.eclipse.elk.core.UnsupportedGraphException: An edge of a node with the layer \
+         constraint FIRST_SEPARATE or LAST_SEPARATE leads to a node that was not placed in a \
+         layer.",
+    ),
+    (
+        "interactive_external_port_north_both_directions",
+        INTERACTIVE_EXTERNAL_PORT_ERROR,
+    ),
+    (
+        "interactive_external_port_south_both_directions",
+        INTERACTIVE_EXTERNAL_PORT_ERROR,
+    ),
+    (
+        "longest_path_layerer_cycle",
+        "org.eclipse.elk.core.UnsupportedGraphException: The longest path layerer found a cycle",
+    ),
+    (
+        "longest_path_source_layerer_cycle",
+        "org.eclipse.elk.core.UnsupportedGraphException: The longest path source layerer found \
+         a cycle",
+    ),
+    (
+        "coffman_graham_layerer_cycle",
+        "org.eclipse.elk.core.UnsupportedGraphException: The Coffman-Graham layerer found a \
+         cycle",
+    ),
+    (
+        "layer_constraint_last_separate_outgoing_edge",
+        "org.eclipse.elk.core.UnsupportedConfigurationException: Node 'root.n0' has its layer \
+         constraint set to LAST_SEPARATE",
+    ),
+    (
+        "layer_constraint_last_outgoing_edge",
+        "org.eclipse.elk.core.UnsupportedConfigurationException: Node 'root.n11' has its layer \
+         constraint set to LAST",
+    ),
+    (
+        "median_layer_sweep_include_children",
+        "org.eclipse.elk.core.UnsupportedGraphException: The median heuristic found a node \
+         without a weight.",
+    ),
+    (
+        "single_edge_wrapping_long_edge_joiner",
+        "org.eclipse.elk.core.UnsupportedGraphException: A long edge dummy node has more \
+         incoming than outgoing edges.",
+    ),
+    ("root_port_connected_to_child", ROOT_EXTERNAL_PORT_ERROR),
+    (
+        "root_port_connected_to_child_include_children",
+        ROOT_EXTERNAL_PORT_ERROR,
+    ),
+    ("root_port_inside_label", ROOT_EXTERNAL_PORT_ERROR),
+    (
+        "json_import_edge_without_source",
+        "org.eclipse.elk.graph.json.JsonImportException: An edge must have at least one source \
+         and one target (edge id: 'h').",
+    ),
+    (
+        "json_import_primitive_edge_without_source",
+        "org.eclipse.elk.graph.json.JsonImportException: Id must be a string or an integer: \
+         'null'.",
+    ),
+    (
+        "json_import_primitive_edge_port_of_another_node",
+        "org.eclipse.elk.graph.json.JsonImportException: The source port of an edge must be a \
+         port of the edge's source node (edge id: 'h').",
+    ),
+    (
+        "json_import_missing_incoming_section",
+        "org.eclipse.elk.graph.json.JsonImportException: Referenced edge section does not \
+         exist: zz (edge id: 'h').",
+    ),
 ];
+
+/// The error where ELK Java fails with `NullPointerException` in
+/// `ElkGraphImporter.transformExternalPort` for an external port of the root graph.
+const ROOT_EXTERNAL_PORT_ERROR: &str =
+    "org.eclipse.elk.core.UnsupportedGraphException: The root graph has an external port";
+
+/// The error where ELK Java fails with `NoSuchElementException` in the model order node
+/// promotion.
+const NODE_PROMOTION_EDGE_ERROR: &str =
+    "org.eclipse.elk.core.UnsupportedGraphException: The model order node promotion needs an \
+     edge that a node does not have.";
+
+/// The message of the Java `IllegalStateException` in `InteractiveExternalPortPositioner`.
+const INTERACTIVE_EXTERNAL_PORT_ERROR: &str =
+    "Interactive layout does not support NORTH/SOUTH ports with incoming _and_ outgoing edges.";
+
+/// The error where ELK Java fails in `BinaryIndexedTree` with an index outside the tree.
+const CROSSING_COUNTER_PORT_ERROR: &str =
+    "org.eclipse.elk.core.UnsupportedGraphException: The crossing counter has no position for \
+     the port at the other end of an edge.";
 
 /// The message of the Java `IllegalArgumentException` in `ElkGraphUtil.getSourceNode`.
 const NOT_SIMPLE_EDGE_ERROR: &str = "Passed edge is not 'simple'.";
@@ -298,15 +539,27 @@ fn try_layout_via_api(input: &str) -> Result<Value, String> {
 /// the root to the element, followed by the name of the value.
 type Geometry = BTreeMap<String, Vec<f64>>;
 
+/// A number of the layout; `null` is a value that is not finite (NaN here).
+fn number(value: &Value) -> f64 {
+    if value.is_null() {
+        f64::NAN
+    } else {
+        value.as_f64().expect("a number")
+    }
+}
+
 fn point(value: &Value, target: &mut Vec<f64>) {
-    target.push(value["x"].as_f64().expect("x of a point"));
-    target.push(value["y"].as_f64().expect("y of a point"));
+    target.push(number(&value["x"]));
+    target.push(number(&value["y"]));
 }
 
 fn collect_geometry(element: &Value, path: &str, geometry: &mut Geometry) {
     for key in ["x", "y", "width", "height"] {
-        if let Some(number) = element.get(key).and_then(Value::as_f64) {
-            geometry.insert(format!("{path}/{key}"), vec![number]);
+        if let Some(value) = element
+            .get(key)
+            .filter(|value| value.is_number() || value.is_null())
+        {
+            geometry.insert(format!("{path}/{key}"), vec![number(value)]);
         }
     }
 
@@ -376,7 +629,8 @@ fn assert_same_geometry(expected: &Value, actual: &Value, label: &str) {
         );
         for (expected_value, actual_value) in expected_values.iter().zip(actual_values) {
             assert!(
-                (expected_value - actual_value).abs() <= EPSILON,
+                (expected_value - actual_value).abs() <= EPSILON
+                    || (expected_value.is_nan() && actual_value.is_nan()),
                 "{label} {key}: expected {expected_values:?}, got {actual_values:?}"
             );
         }
@@ -473,6 +727,47 @@ java_layout_cases!(
     network_simplex_fixed_pos_port_negative_half,
     force_node_model_order_group_id_outside_integer_cache,
     force_node_model_order_group_id_inside_integer_cache,
+    fixed_pos_self_loop_label,
+    bk_node_placer_junction_point,
+    free_port_both_directions,
+    free_port_both_directions_node_order,
+    greedy_switch_free_port_both_directions,
+    crossing_minimization_none_free_port_both_directions,
+    crossing_minimization_none_fixed_order_south_port,
+    linear_segments_parallel_edges_without_crossing_minimization,
+    linear_segments_fixed_side_port_without_crossing_minimization,
+    linear_segments_unconnected_node_without_crossing_minimization,
+    one_sided_greedy_switch_model_order,
+    node_promotion_nikolov,
+    node_promotion_nikolov_pixel,
+    node_promotion_nikolov_improved_pixel,
+    node_promotion_dummy_node_percentage,
+    node_promotion_node_count_percentage_include_children,
+    node_promotion_model_order_left_to_right_port,
+    node_promotion_model_order_right_to_left_two_nodes,
+    node_promotion_model_order_right_to_left,
+    node_promotion_float_order,
+    sort_by_input_model_in_layer_edge,
+    coffman_graham_in_layer_order,
+    coffman_graham_layer_bound,
+    bk_node_placer_junction_point_fixed_side,
+    alignment_center_float,
+    edge_routing_undefined,
+    edge_routing_undefined_include_children,
+    fixed_ratio_port_labels,
+    self_loop_label_north_port_alignment_center,
+    linear_segments_deflection_dampening,
+    linear_segments_deflection_dampening_far_junction_point,
+    scc_node_type_cycle_breaker,
+    wrapping_correction_factor_zero,
+    wrapping_look_back,
+    model_order_enforced_group_crossing_count,
+    model_order_enforced_group_force_node_model_order,
+    model_order_enforced_group_include_children,
+    fixed_ratio_port_compound_without_size,
+    root_ports_without_edges_fixed_side,
+    root_ports_without_edges_fixed_side_include_children,
+    root_ports_without_edges_east_and_north,
 );
 
 #[test]
@@ -485,7 +780,8 @@ fn graphs_that_java_does_not_lay_out_are_rejected() {
             Err(error) => error,
         };
         assert!(
-            error.starts_with("org.eclipse.elk.core."),
+            error.starts_with("org.eclipse.elk.core.")
+                || error.starts_with("org.eclipse.elk.graph.json."),
             "{name}: {error}"
         );
         assert!(error.contains(expected_error), "{name}: {error}");
@@ -495,7 +791,10 @@ fn graphs_that_java_does_not_lay_out_are_rejected() {
             .as_str()
             .unwrap_or_else(|| panic!("{name}: missing in references.json"));
         assert!(
-            java.starts_with("java.lang.") || java.starts_with("org.eclipse.elk.core."),
+            java.starts_with("java.lang.")
+                || java.starts_with("java.util.")
+                || java.starts_with("org.eclipse.elk.core.")
+                || java.starts_with("org.eclipse.elk.graph.json."),
             "{name}: {java}"
         );
     }
@@ -589,6 +888,14 @@ fn errors_of_internal_java_failures_keep_the_java_message() {
             "hyperedge_two_targets",
             "java.lang.IllegalArgumentException: ",
         ),
+        (
+            "interactive_external_port_north_both_directions",
+            "java.lang.IllegalStateException: ",
+        ),
+        (
+            "interactive_external_port_south_both_directions",
+            "java.lang.IllegalStateException: ",
+        ),
     ] {
         let java = results["results"][name].as_str().unwrap();
         let message = java
@@ -602,6 +909,26 @@ fn errors_of_internal_java_failures_keep_the_java_message() {
             "{name}"
         );
     }
+}
+
+#[test]
+fn elk_exceptions_of_java_have_the_same_message() {
+    // Where ELK Java throws one of its own exceptions, the layout reports the same exception
+    // with the same message, including the names of the nodes and edges in it. This includes
+    // the `JsonImportException` of the JSON importer, which elkjs reports with the same text.
+    let results = java_results();
+    let mut checked = 0;
+    for (name, _) in ERROR_CASES {
+        let java = results["results"][name].as_str().unwrap();
+        if !java.starts_with("org.eclipse.elk.") {
+            continue;
+        }
+        let error = try_layout_via_api(&read_fixture(&format!("{name}.input.json")))
+            .expect_err("expected an error");
+        assert_eq!(error, java, "{name}");
+        checked += 1;
+    }
+    assert_eq!(checked, 10);
 }
 
 #[test]
@@ -632,6 +959,72 @@ fn root_port_edge_sets_the_side_of_the_source_port() {
             "{label}: the edge between the root ports is not routed"
         );
     }
+}
+
+#[test]
+fn stretch_width_layering_of_a_node_without_height_fails() {
+    // ELK Java does not end for this graph, so it is not a fixture with a Java result. The node
+    // `z` has no height, which makes the normalized size of `n` infinite. Java resets the
+    // layering and widens the layers forever; Rust reports that no width can place the nodes.
+    let input = r#"{
+        "id": "root",
+        "layoutOptions": {
+            "elk.algorithm": "layered",
+            "elk.layered.layering.strategy": "STRETCH_WIDTH"
+        },
+        "children": [
+            { "id": "z", "width": 30, "height": 0 },
+            { "id": "n", "width": 30, "height": 30 }
+        ],
+        "edges": [{ "id": "e", "sources": ["z"], "targets": ["n"] }]
+    }"#;
+    let error = try_layout_via_api(input).expect_err("expected an error");
+    assert!(
+        error.starts_with("org.eclipse.elk.core.UnsupportedGraphException: The stretch width layerer cannot place the remaining nodes with any layer width."),
+        "{error}"
+    );
+
+    // A node without height and without edges does not stretch a layer; Java lays this out.
+    let input = input.replace(
+        r#"[{ "id": "e", "sources": ["z"], "targets": ["n"] }]"#,
+        "[]",
+    );
+    try_layout_via_api(&input).expect("a layout");
+}
+
+#[test]
+fn node_promotion_with_an_unplaced_label_dummy_fails() {
+    // ELK Java does not end for this graph either. `BF_MODEL_ORDER` leaves the label dummy of
+    // the edge against the model order without a layer. In Java the dummy stays connected and
+    // keeps the id of its target, so `NodePromotion` promotes the target by one layer in every
+    // iteration and never stops; Rust drops the dummy and reports the edge without an end.
+    let input = r#"{
+        "id": "root",
+        "layoutOptions": {
+            "elk.algorithm": "layered",
+            "elk.layered.layering.strategy": "BF_MODEL_ORDER",
+            "elk.layered.cycleBreaking.strategy": "GREEDY",
+            "elk.direction": "DOWN",
+            "elk.layered.layering.nodePromotion.strategy": "NIKOLOV_PIXEL"
+        },
+        "children": [
+            { "id": "n0", "width": 39, "height": 38 },
+            { "id": "n1", "width": 43, "height": 30 }
+        ],
+        "edges": [{
+            "id": "e3", "sources": ["n1"], "targets": ["n0"],
+            "labels": [{
+                "id": "e3l", "text": "x", "width": 15, "height": 10,
+                "layoutOptions": { "elk.edgeLabels.placement": "CENTER" }
+            }]
+        }]
+    }"#;
+    let error = try_layout_via_api(input).expect_err("expected an error");
+    assert_eq!(
+        error,
+        "org.eclipse.elk.core.UnsupportedGraphException: The node promotion found an edge \
+         without a source or a target node."
+    );
 }
 
 #[test]

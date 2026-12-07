@@ -32,6 +32,9 @@ static BASELINE_PROCESSING_CONFIGURATION: LazyLock<
     config
 });
 
+const LABEL_DUMMY_WITHOUT_INCOMING_EDGE: &str = "org.eclipse.elk.core.UnsupportedGraphException: \
+     The DF model order layer assigner found a label dummy node without an incoming edge.";
+
 pub struct DepthFirstModelOrderLayerer {
     current_layer: Option<LayerRef>,
     current_layer_id: i32,
@@ -103,18 +106,21 @@ impl DepthFirstModelOrderLayerer {
                 }
 
                 if source_type == NodeType::Label {
-                    let label_incoming = source_node
-                        .lock().incoming_edges();
-                    if let Some(label_edge) = label_incoming.first() {
-                        if let Some(label_source) = label_edge
-                            .lock().source()
-                            .and_then(|port| {
-                                port.lock().node()
-                            })
-                        {
-                            connected_via_label_dummy =
-                                node_id(&label_source) == self.current_layer_id;
-                        }
+                    // Java reads `getIncomingEdges().iterator().next()` of the label dummy node
+                    // here without checking it, which fails with a `NoSuchElementException`
+                    // when the dummy node has no incoming edge.
+                    let label_edge = source_node
+                        .lock()
+                        .incoming_edges()
+                        .first()
+                        .cloned()
+                        .unwrap_or_else(|| panic!("{LABEL_DUMMY_WITHOUT_INCOMING_EDGE}"));
+                    let label_source = label_edge
+                        .lock()
+                        .source()
+                        .and_then(|port| port.lock().node());
+                    if let Some(label_source) = label_source {
+                        connected_via_label_dummy = node_id(&label_source) == self.current_layer_id;
                     }
                 }
             }
@@ -224,9 +230,17 @@ impl DepthFirstModelOrderLayerer {
                 }
                 graph.layers_mut().push(new_layer);
             }
-            if let Some(layer) = graph.layers().get(desired_layer as usize).cloned() {
-                LNode::set_layer(node_to_place, Some(layer));
-            }
+            // Java `layeredGraph.getLayers().get(nodeToPlace.id)` fails with an
+            // `IndexOutOfBoundsException` for an id beyond the layers that it just added.
+            let layer = usize::try_from(desired_layer)
+                .ok()
+                .and_then(|index| graph.layers().get(index).cloned())
+                .unwrap_or_else(|| {
+                    panic!(
+                        "org.eclipse.elk.core.UnsupportedGraphException: The DF model order layer assigner computed a layer outside of the layering."
+                    )
+                });
+            LNode::set_layer(node_to_place, Some(layer));
         }
     }
 }
@@ -429,13 +443,14 @@ fn check_edges_point_to_later_layers(graph: &LGraph) {
                     .map(|target_layer| target_layer.lock().graph_element().id);
                 if let Some(target_layer_id) = target_layer_id {
                     if target_layer_id <= layer_id {
-                        let node_name = node.lock().designation();
-                        let target_name = target.lock().designation();
+                        // Java concatenates the nodes, so their `toString()`: `n_<designation>`.
+                        let node_name = node.lock().to_string();
+                        let target_name = target.lock().to_string();
                         panic!(
                             "org.eclipse.elk.core.UnsupportedGraphException: The DF model order layer assigner placed the edge from {} to {} in the same or an earlier layer. It requires edges that follow the model order, which the cycle breaking strategy MODEL_ORDER ({}) ensures.",
                             node_name,
                             target_name,
-                            LayeredOptions::CYCLE_BREAKING_STRATEGY.id()
+                            LayeredOptions::java_id(LayeredOptions::CYCLE_BREAKING_STRATEGY.id())
                         );
                     }
                 }

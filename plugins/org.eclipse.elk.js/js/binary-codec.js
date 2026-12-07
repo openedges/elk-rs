@@ -1030,6 +1030,13 @@ function copyOptField(dst, src, optField) {
   }
 }
 
+// The layout writes a coordinate that is not finite as NaN; the JSON output has `null`
+// there, which is what `JSON.stringify` writes for such a number in elkjs.
+function readNumber(dv, off) {
+  var value = dv.getFloat64(off, true);
+  return value === value ? value : null;
+}
+
 function decodeBinaryResponse(dv, baseOffset, byteLength) {
   if (baseOffset < 0 || byteLength < 4 || baseOffset + byteLength > dv.byteLength) {
     throw new Error('Truncated binary layout response.');
@@ -1066,10 +1073,10 @@ function decodeBinaryResponse(dv, baseOffset, byteLength) {
     var orig = nodes[i];
     var outNode = {
       id: nodeIds[i],
-      x: dv.getFloat64(off, true),
-      y: dv.getFloat64(off + 8, true),
-      width: dv.getFloat64(off + 16, true),
-      height: dv.getFloat64(off + 24, true),
+      x: readNumber(dv, off),
+      y: readNumber(dv, off + 8),
+      width: readNumber(dv, off + 16),
+      height: readNumber(dv, off + 24),
     };
     off += 32;
     if (pool.nodeOptField[i] !== 0) {
@@ -1103,10 +1110,10 @@ function decodeBinaryResponse(dv, baseOffset, byteLength) {
     var orig = ports[i];
     var outPort = {
       id: portIds[i],
-      x: dv.getFloat64(off, true),
-      y: dv.getFloat64(off + 8, true),
-      width: dv.getFloat64(off + 16, true),
-      height: dv.getFloat64(off + 24, true),
+      x: readNumber(dv, off),
+      y: readNumber(dv, off + 8),
+      width: readNumber(dv, off + 16),
+      height: readNumber(dv, off + 24),
     };
     off += 32;
     if (pool.portOptField[i] !== 0) {
@@ -1127,10 +1134,10 @@ function decodeBinaryResponse(dv, baseOffset, byteLength) {
   for (var i = 0; i < labelCount; i++) {
     var orig = labels[i];
     var outLabel = {
-      x: dv.getFloat64(off, true),
-      y: dv.getFloat64(off + 8, true),
-      width: dv.getFloat64(off + 16, true),
-      height: dv.getFloat64(off + 24, true),
+      x: readNumber(dv, off),
+      y: readNumber(dv, off + 8),
+      width: readNumber(dv, off + 16),
+      height: readNumber(dv, off + 24),
     };
     off += 32;
     if (hasOwn.call(orig, 'id')) {
@@ -1183,10 +1190,10 @@ function decodeBinaryResponse(dv, baseOffset, byteLength) {
         if (off + 44 > end) {
           throw new Error('Truncated binary edge section header.');
         }
-        var sx = dv.getFloat64(off, true);
-        var sy = dv.getFloat64(off + 8, true);
-        var ex = dv.getFloat64(off + 16, true);
-        var ey = dv.getFloat64(off + 24, true);
+        var sx = readNumber(dv, off);
+        var sy = readNumber(dv, off + 8);
+        var ex = readNumber(dv, off + 16);
+        var ey = readNumber(dv, off + 24);
         var incTagged = dv.getUint32(off + 32, true);
         var outTagged = dv.getUint32(off + 36, true);
         var bendCount = dv.getUint32(off + 40, true);
@@ -1204,8 +1211,8 @@ function decodeBinaryResponse(dv, baseOffset, byteLength) {
           var bends = new Array(bendCount);
           for (var b = 0; b < bendCount; b++) {
             bends[b] = {
-              x: dv.getFloat64(off, true),
-              y: dv.getFloat64(off + 8, true),
+              x: readNumber(dv, off),
+              y: readNumber(dv, off + 8),
             };
             off += 16;
           }
@@ -1250,8 +1257,8 @@ function decodeBinaryResponse(dv, baseOffset, byteLength) {
       var jps = new Array(jpCount);
       for (var j = 0; j < jpCount; j++) {
         jps[j] = {
-          x: dv.getFloat64(off, true),
-          y: dv.getFloat64(off + 8, true),
+          x: readNumber(dv, off),
+          y: readNumber(dv, off + 8),
         };
         off += 16;
       }

@@ -369,7 +369,7 @@ impl CompoundGraphPreprocessor {
                                 port_constraints,
                                 port_side,
                                 -port_net_flow,
-                                &port_node_size,
+                                Some(&port_node_size),
                                 &port_position,
                                 &port_size,
                                 direction,
@@ -1083,7 +1083,7 @@ impl CompoundGraphPreprocessor {
             port_constraints,
             port_side,
             net_flow,
-            node_size,
+            Some(node_size),
             &port_position,
             &port_size,
             direction,
@@ -1304,7 +1304,6 @@ impl CompoundGraphPreprocessor {
                     .unwrap_or(PortConstraints::Undefined)
             };
             let net_flow = self.calculate_net_flow(&outside_port);
-            let port_node_size = KVector::new();
             let (port_position, port_size) = {
                 let mut port_guard = outside_port.lock();
                 (
@@ -1318,7 +1317,8 @@ impl CompoundGraphPreprocessor {
                 port_constraints,
                 port_side,
                 net_flow,
-                &port_node_size,
+                // Java passes `null` for the size of the port's node.
+                None,
                 &port_position,
                 &port_size,
                 layout_direction,
@@ -1340,7 +1340,6 @@ impl CompoundGraphPreprocessor {
                     .unwrap_or(PortConstraints::Undefined)
             };
             let net_flow = if port_type == PortType::Input { -1 } else { 1 };
-            let port_node_size = KVector::new();
             let port_position = KVector::new();
             let port_size = KVector::new();
             let mut props = create_external_port_properties(graph);
@@ -1349,7 +1348,8 @@ impl CompoundGraphPreprocessor {
                 port_constraints,
                 port_side,
                 net_flow,
-                &port_node_size,
+                // Java passes `null` for the size of the port's node.
+                None,
                 &port_position,
                 &port_size,
                 layout_direction,

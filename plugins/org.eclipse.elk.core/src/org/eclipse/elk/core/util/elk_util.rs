@@ -226,10 +226,11 @@ impl ElkUtil {
         };
 
         let mut new_size = Self::effective_min_size_constraint_for(node);
-        if new_width > new_size.x {
+        // Java `Math.max(newSize.x, newWidth)`, which is NaN for a NaN width.
+        if new_width > new_size.x || new_width.is_nan() {
             new_size.x = new_width;
         }
-        if new_height > new_size.y {
+        if new_height > new_size.y || new_height.is_nan() {
             new_size.y = new_height;
         }
 

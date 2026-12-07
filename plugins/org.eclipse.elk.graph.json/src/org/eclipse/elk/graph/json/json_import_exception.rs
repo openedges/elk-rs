@@ -18,9 +18,15 @@ impl JsonImportException {
     }
 }
 
+/// Like `Throwable.toString()` of the Java exception, which elkjs reports: the class name and
+/// the message.
 impl fmt::Display for JsonImportException {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.message)
+        write!(
+            f,
+            "org.eclipse.elk.graph.json.JsonImportException: {}",
+            self.message
+        )
     }
 }
 

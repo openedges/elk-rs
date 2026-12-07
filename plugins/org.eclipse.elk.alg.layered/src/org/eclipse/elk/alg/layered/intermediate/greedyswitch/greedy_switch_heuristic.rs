@@ -8,19 +8,22 @@ use crate::org::eclipse::elk::alg::layered::intermediate::greedyswitch::crossing
 use crate::org::eclipse::elk::alg::layered::intermediate::greedyswitch::switch_decider::{
     CrossingCountSide, ParentCrossingContext, SwitchDecider,
 };
-use crate::org::eclipse::elk::alg::layered::p3order::counting::IInitializable;
+use crate::org::eclipse::elk::alg::layered::p3order::counting::{
+    IInitializable, SharedPortPositions,
+};
 use crate::org::eclipse::elk::alg::layered::p3order::i_crossing_minimization_heuristic::ICrossingMinimizationHeuristic;
 use crate::org::eclipse::elk::alg::layered::p3order::layer_sweep_crossing_minimizer::CrossMinType;
 
 pub struct ParentContext {
     parent_node_order: Vec<Vec<LNodeRef>>,
-    parent_port_positions: Vec<i32>,
+    parent_port_positions: SharedPortPositions,
     parent_node: LNodeRef,
 }
 
 pub struct GreedySwitchHeuristic {
     greedy_switch_type: CrossMinType,
-    port_positions: Vec<i32>,
+    /// Java `portPositions`: one array for the in-layer counters of every `SwitchDecider`.
+    port_positions: SharedPortPositions,
     n_ports: usize,
     has_parent: bool,
     dont_sweep_into: bool,
@@ -31,7 +34,7 @@ impl GreedySwitchHeuristic {
     pub fn new(greedy_type: CrossMinType, has_parent: bool) -> Self {
         GreedySwitchHeuristic {
             greedy_switch_type: greedy_type,
-            port_positions: Vec::new(),
+            port_positions: SharedPortPositions::default(),
             n_ports: 0,
             has_parent,
             dont_sweep_into: false,
@@ -46,7 +49,7 @@ impl GreedySwitchHeuristic {
     pub fn update_parent_context(
         &mut self,
         parent_node_order: Vec<Vec<LNodeRef>>,
-        parent_port_positions: Vec<i32>,
+        parent_port_positions: SharedPortPositions,
         parent_node: LNodeRef,
     ) {
         self.parent_context = Some(ParentContext {
@@ -107,7 +110,7 @@ impl GreedySwitchHeuristic {
         Some(SwitchDecider::new(
             free_layer,
             crossing_matrix_filler,
-            &self.port_positions,
+            self.port_positions.clone(),
             parent_context,
             count_parent_crossings,
         ))
@@ -288,7 +291,7 @@ impl IInitializable for GreedySwitchHeuristic {
     }
 
     fn init_after_traversal(&mut self) {
-        self.port_positions = vec![0; self.n_ports];
+        self.port_positions = SharedPortPositions::new(self.n_ports);
     }
 }
 

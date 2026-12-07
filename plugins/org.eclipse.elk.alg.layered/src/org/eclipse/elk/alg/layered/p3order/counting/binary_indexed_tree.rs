@@ -4,6 +4,22 @@ pub struct BinaryIndexedTree {
     nums_per_index: Vec<i32>,
     size: i32,
     max_num: usize,
+    /// End with Java's failure for an index outside the tree instead of ignoring it. See
+    /// [`BinaryIndexedTree::set_fail_outside_tree`].
+    fail_outside_tree: bool,
+}
+
+/// Java ends with an `ArrayIndexOutOfBoundsException` in `BinaryIndexedTree` here.
+pub(crate) const POSITION_OUTSIDE_TREE_MESSAGE: &str =
+    "org.eclipse.elk.core.UnsupportedGraphException: The crossing counter has no position for \
+     the port at the other end of an edge. The port is not on the side of its node that faces \
+     the edge, as with a port that has incoming and outgoing edges on a node with free port \
+     sides.";
+
+#[cold]
+#[inline(never)]
+fn fail_outside_tree() -> ! {
+    panic!("{}", POSITION_OUTSIDE_TREE_MESSAGE);
 }
 
 impl BinaryIndexedTree {
@@ -13,13 +29,26 @@ impl BinaryIndexedTree {
             nums_per_index: vec![0; max_num],
             size: 0,
             max_num,
+            fail_outside_tree: false,
         }
+    }
+
+    /// Java indexes its arrays with every position it is given and ends with an
+    /// `ArrayIndexOutOfBoundsException` for one outside the tree. Only a position that a count
+    /// did not write itself can be outside the tree
+    /// (`CrossMinSnapshot::reads_stale_port_positions`), and only a counter that keeps the
+    /// positions exactly as Java does can tell when Java fails, so the failure is opt-in.
+    pub fn set_fail_outside_tree(&mut self, fail: bool) {
+        self.fail_outside_tree = fail;
     }
 
     #[inline]
     pub fn add(&mut self, index: usize) {
         self.size += 1;
         if index >= self.nums_per_index.len() {
+            if self.fail_outside_tree {
+                fail_outside_tree();
+            }
             return;
         }
         self.nums_per_index[index] += 1;
@@ -46,6 +75,9 @@ impl BinaryIndexedTree {
 
     #[inline]
     pub fn rank(&self, index: usize) -> i32 {
+        if self.fail_outside_tree && index >= self.binary_sums.len() {
+            fail_outside_tree();
+        }
         let mut i = index.min(self.binary_sums.len().saturating_sub(1));
         let mut sum = 0;
         while i > 0 {
@@ -64,6 +96,9 @@ impl BinaryIndexedTree {
     #[inline]
     pub fn remove_all(&mut self, index: usize) {
         if index >= self.nums_per_index.len() {
+            if self.fail_outside_tree {
+                fail_outside_tree();
+            }
             return;
         }
         let num_entries = self.nums_per_index[index];

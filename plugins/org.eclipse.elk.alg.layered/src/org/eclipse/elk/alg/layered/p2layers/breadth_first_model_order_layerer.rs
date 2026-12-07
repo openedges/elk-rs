@@ -32,6 +32,9 @@ static BASELINE_PROCESSING_CONFIGURATION: LazyLock<
     config
 });
 
+const LABEL_DUMMY_WITHOUT_INCOMING_EDGE: &str = "org.eclipse.elk.core.UnsupportedGraphException: \
+     The BF model order layer assigner found a label dummy node without an incoming edge.";
+
 pub struct BreadthFirstModelOrderLayerer;
 
 impl BreadthFirstModelOrderLayerer {
@@ -116,21 +119,24 @@ impl ILayoutPhase<LayeredPhases, LGraph> for BreadthFirstModelOrderLayerer {
                         }
                     }
                 } else if source_type == NodeType::Label {
-                    let label_incoming = source_node
-                        .lock().incoming_edges();
-                    if let Some(label_edge) = label_incoming.first() {
-                        let label_source_layer = label_edge
-                            .lock().source()
-                            .and_then(|port| {
-                                port.lock().node()
-                            })
-                            .and_then(|node| {
-                                node.lock().layer()
-                            });
-                        if let Some(label_source_layer) = label_source_layer {
-                            if Arc::ptr_eq(&label_source_layer, &current_layer) {
-                                connected = true;
-                            }
+                    // Java reads `getIncomingEdges().iterator().next()` of the label dummy node,
+                    // which fails with a `NoSuchElementException` when the dummy node has no
+                    // incoming edge, for example when the edge goes to a node of a separate
+                    // first or last layer.
+                    let label_edge = source_node
+                        .lock()
+                        .incoming_edges()
+                        .first()
+                        .cloned()
+                        .unwrap_or_else(|| panic!("{LABEL_DUMMY_WITHOUT_INCOMING_EDGE}"));
+                    let label_source_layer = label_edge
+                        .lock()
+                        .source()
+                        .and_then(|port| port.lock().node())
+                        .and_then(|node| node.lock().layer());
+                    if let Some(label_source_layer) = label_source_layer {
+                        if Arc::ptr_eq(&label_source_layer, &current_layer) {
+                            connected = true;
                         }
                     }
                 }
@@ -160,11 +166,11 @@ impl ILayoutPhase<LayeredPhases, LGraph> for BreadthFirstModelOrderLayerer {
                         .lock().layer()
                         .is_none()
                 {
-                    let dummy_layer = current_dummy_layer
-                        .as_ref()
-                        .expect("dummy layer missing for label dummy placement")
-                        .clone();
-                    LNode::set_layer(&source_node, Some(dummy_layer));
+                    // Java calls `setLayer(currentDummyLayer)`, which does nothing while there
+                    // is no dummy layer yet.
+                    if let Some(dummy_layer) = current_dummy_layer.clone() {
+                        LNode::set_layer(&source_node, Some(dummy_layer));
+                    }
                 }
             }
 
@@ -221,13 +227,14 @@ fn check_edges_point_to_later_layers(graph: &LGraph) {
                     .map(|target_layer| target_layer.lock().graph_element().id);
                 if let Some(target_layer_id) = target_layer_id {
                     if target_layer_id <= layer_id {
-                        let node_name = node.lock().designation();
-                        let target_name = target.lock().designation();
+                        // Java concatenates the nodes, so their `toString()`: `n_<designation>`.
+                        let node_name = node.lock().to_string();
+                        let target_name = target.lock().to_string();
                         panic!(
                             "org.eclipse.elk.core.UnsupportedGraphException: The BF model order layer assigner placed the edge from {} to {} in the same or an earlier layer. It requires edges that follow the model order, which the cycle breaking strategy MODEL_ORDER ({}) ensures.",
                             node_name,
                             target_name,
-                            LayeredOptions::CYCLE_BREAKING_STRATEGY.id()
+                            LayeredOptions::java_id(LayeredOptions::CYCLE_BREAKING_STRATEGY.id())
                         );
                     }
                 }

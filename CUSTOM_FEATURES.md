@@ -4,7 +4,7 @@
 
 This document describes the **edgeless-port-layout-fix** custom feature: switching the LGraph-level node sizing from the simplified `process_node()` path to Java's full 7-phase CellSystem `process()` pipeline. This change resolves 70 diffs in the QA customer model (OAD) while maintaining 1988/1989 model parity with Java ELK.
 
-The switch uncovered and fixed three latent bugs in the previously untested `process()` code path.
+The switch uncovered and fixed latent bugs in the previously untested `process()` code path. A third change of this feature, which placed the ports of the root graph as external ports, was removed on 2026-12-07 (see Bug 3).
 
 ## Branch and Version
 
@@ -57,7 +57,7 @@ Set `ELK_NODE_DIM_SKIP_FULL_PROCESS=1` to revert to the previous `process_node()
 
 ## Bug Fixes
 
-Three latent bugs were discovered in the `process()` code path, which had never been the default and therefore had zero test coverage.
+Latent bugs were discovered in the `process()` code path, which had never been the default and therefore had zero test coverage.
 
 ### Bug 1: Multi-Label Cell Overwrite (NodeLabelCellCreator)
 
@@ -94,17 +94,9 @@ Java:        height=88
 
 **Fix**: Collect `label_positions` alongside `label_sizes` from port contexts and pass the real positions to `compute_inside_part()`.
 
-### Bug 3: Edgeless Root Ports Not Treated as External (ElkGraphImporter)
+### Bug 3 (removed 2026-12-07): Edgeless Root Ports Treated as External
 
-**File**: `plugins/.../layered/graph/transform/elk_graph_importer.rs`
-
-**Root cause**: `check_external_ports()` only recognized ports with edges as external ports. Root-level ports with no edges to internal nodes were never converted to external port dummies.
-
-**Symptom**: Root-level edgeless ports were not positioned by the layered pipeline, remaining at their input coordinates. This caused the 70-diff regression in the QA OAD model.
-
-**Note**: This is not a Rust porting bug — Java ELK has the identical limitation. It was never discovered because no standard test model has root-level edgeless ports.
-
-**Fix**: Added a fallback check: when no edge-based external ports are found, treat all root ports as external if `portConstraints >= FIXED_SIDE`. (Identical to `custom/external-port` branch fix.)
+This change treated every port of the root graph as an external port when the root graph had `portConstraints` of `FIXED_SIDE` or stricter and no port with an edge to a child, so the layered algorithm placed those ports. ELK Java `0.12.2` and elkjs leave such ports where the input puts them. For an external port of the root graph (a port with an edge to a child, or with labels placed inside), they fail with a `NullPointerException` (`TypeError` in elkjs) in `ElkGraphImporter.transformExternalPort`; elk-rs laid such graphs out as well. To match ELK Java, the change was removed: edgeless root ports keep their input positions, and an external port of the root graph fails with `UnsupportedGraphException`. The `root_port*` cases of `tests/layered_java_parity/` check the Java behaviour; `root_external_ports_test.rs` was removed.
 
 ---
 
@@ -115,11 +107,10 @@ Java:        height=88
 | `.../nodespacing/node_dimension_calculation.rs` | Flag flip: `ELK_NODE_DIM_USE_FULL_PROCESS` (opt-in) → `ELK_NODE_DIM_SKIP_FULL_PROCESS` (opt-out) |
 | `.../nodespacing/internal/algorithm/node_label_cell_creator.rs` | Bug 1 fix: container-based cell existence check |
 | `.../nodespacing/internal/algorithm/node_label_and_size_utilities.rs` | Bug 2 fix: real label positions in `compute_inside_part()` |
-| `.../layered/graph/transform/elk_graph_importer.rs` | Bug 3 fix: edgeless root port external port treatment + compound minimum size guard comment |
+| `.../layered/graph/transform/elk_graph_importer.rs` | Compound minimum size guard comment (the Bug 3 change was removed on 2026-12-07) |
 | `.../layered/intermediate/label_and_node_size_processor.rs` | Step 2 disabled when full process active; self-loop node handling |
 | `.../layered/tests/.../port_label_placement_variants_test.rs` | Test relaxation: directional assert → no-overlap assert |
 | `.../graph.json/tests/all/edge_coords_test.rs` | Expected port label y-coordinates updated |
-| `.../graph.json/tests/all/root_external_ports_test.rs` | 9 edgeless root port tests (from `custom/external-port`) |
 | `.../graph.json/tests/all/edgeless_hierarchy_integration_test.rs` | 6 integration tests for edgeless hierarchical model |
 | `.../alg.common/tests/all/cellsystem_process_test.rs` | 2 new CellSystem bug regression tests |
 
@@ -132,20 +123,6 @@ Java:        height=88
 | `cellsystem_multi_label_same_location_not_overwritten` | #1 | Two labels at same position both placed, second below first |
 | `cellsystem_fixed_port_label_inside_part_uses_real_position` | #2 | Node height accommodates north port label extension |
 
-### Edgeless Root Port Tests (`root_external_ports_test.rs`)
-
-| Test | Bug | Verification |
-|------|-----|-------------|
-| `root_ext_ports_west_distributed` | #3 | WEST ports Y coords distinct |
-| `root_ext_ports_south_distributed` | #3 | SOUTH ports X coords distinct |
-| `root_ext_ports_north_distributed` | #3 | NORTH ports X coords distinct |
-| `root_ext_ports_east_centered` | #3 | EAST port Y within bounds |
-| `root_ext_ports_all_four_sides` | #3 | All 4 sides distributed |
-| `root_ext_ports_with_domain_edges` | #3 | Works with child edges present |
-| `root_ext_ports_fixed_order` | #3 | Order preserved |
-| `root_ext_ports_multiple_children` | #3 | Works with multiple children |
-| `root_ext_ports_single_per_side` | #3 | Single port per side OK |
-
 ### Edgeless Hierarchy Integration Tests (`edgeless_hierarchy_integration_test.rs`)
 
 | Test | Bug | Verification |
@@ -153,14 +130,13 @@ Java:        height=88
 | `edgeless_hierarchy_layout_completes` | All | Edgeless hierarchical model layouts without panic |
 | `edgeless_hierarchy_domain_node_sized` | All | Domain compound node has reasonable dimensions |
 | `edgeless_hierarchy_multi_label_leaf_positioned` | #1 | Two labels at same location both positioned, second below first |
-| `edgeless_hierarchy_domain_ports_distributed` | #3 | WEST/SOUTH ports distributed along their sides |
+| `edgeless_hierarchy_domain_ports_distributed` | All | WEST/SOUTH ports of the nested domain node distributed along their sides |
 | `edgeless_hierarchy_leaf_nodes_have_distinct_positions` | All | Leaf nodes placed at distinct positions |
 | `edgeless_hierarchy_deterministic` | All | Layout produces identical output across runs |
 
 ```bash
 # Run bug regression tests
 cargo test -p org-eclipse-elk-alg-common cellsystem_process
-cargo test -p org-eclipse-elk-graph-json root_external_ports
 cargo test -p org-eclipse-elk-graph-json edgeless_hierarchy
 
 # Full verification
@@ -178,7 +154,7 @@ The `process()` CellSystem code path had **zero test coverage**:
 - `process()` was opt-in via environment variable and never enabled during CI or parity testing
 - The existing models were sufficient to expose the bugs — they just never ran through the `process()` path
 
-The QA customer OAD model triggered the switch to `process()` because `process_node()` could not resolve the 70-diff port sizing issue. This immediately revealed the three latent bugs.
+The QA customer OAD model triggered the switch to `process()` because `process_node()` could not resolve the 70-diff port sizing issue. This immediately revealed these latent bugs.
 
 ---
 
@@ -486,7 +462,7 @@ Build-time version injection: `__APP_VERSION__` is defined from `package.json` v
 
 This document describes the **edgeless-port-layout-fix** custom feature: switching the LGraph-level node sizing from the simplified `process_node()` path to Java's full 7-phase CellSystem `process()` pipeline. This change resolves 70 diffs in the QA customer model (OAD) while maintaining 1988/1989 model parity with Java ELK.
 
-The switch uncovered and fixed three latent bugs in the previously untested `process()` code path.
+The switch uncovered and fixed latent bugs in the previously untested `process()` code path. A third change of this feature, which placed the ports of the root graph as external ports, was removed on 2026-12-07 (see Bug 3).
 
 ## Branch and Version
 
@@ -539,7 +515,7 @@ Set `ELK_NODE_DIM_SKIP_FULL_PROCESS=1` to revert to the previous `process_node()
 
 ## Bug Fixes
 
-Three latent bugs were discovered in the `process()` code path, which had never been the default and therefore had zero test coverage.
+Latent bugs were discovered in the `process()` code path, which had never been the default and therefore had zero test coverage.
 
 ### Bug 1: Multi-Label Cell Overwrite (NodeLabelCellCreator)
 
@@ -576,17 +552,9 @@ Java:        height=88
 
 **Fix**: Collect `label_positions` alongside `label_sizes` from port contexts and pass the real positions to `compute_inside_part()`.
 
-### Bug 3: Edgeless Root Ports Not Treated as External (ElkGraphImporter)
+### Bug 3 (removed 2026-12-07): Edgeless Root Ports Treated as External
 
-**File**: `plugins/.../layered/graph/transform/elk_graph_importer.rs`
-
-**Root cause**: `check_external_ports()` only recognized ports with edges as external ports. Root-level ports with no edges to internal nodes were never converted to external port dummies.
-
-**Symptom**: Root-level edgeless ports were not positioned by the layered pipeline, remaining at their input coordinates. This caused the 70-diff regression in the QA OAD model.
-
-**Note**: This is not a Rust porting bug — Java ELK has the identical limitation. It was never discovered because no standard test model has root-level edgeless ports.
-
-**Fix**: Added a fallback check: when no edge-based external ports are found, treat all root ports as external if `portConstraints >= FIXED_SIDE`. (Identical to `custom/external-port` branch fix.)
+This change treated every port of the root graph as an external port when the root graph had `portConstraints` of `FIXED_SIDE` or stricter and no port with an edge to a child, so the layered algorithm placed those ports. ELK Java `0.12.2` and elkjs leave such ports where the input puts them. For an external port of the root graph (a port with an edge to a child, or with labels placed inside), they fail with a `NullPointerException` (`TypeError` in elkjs) in `ElkGraphImporter.transformExternalPort`; elk-rs laid such graphs out as well. To match ELK Java, the change was removed: edgeless root ports keep their input positions, and an external port of the root graph fails with `UnsupportedGraphException`. The `root_port*` cases of `tests/layered_java_parity/` check the Java behaviour; `root_external_ports_test.rs` was removed.
 
 ---
 
@@ -597,11 +565,10 @@ Java:        height=88
 | `.../nodespacing/node_dimension_calculation.rs` | Flag flip: `ELK_NODE_DIM_USE_FULL_PROCESS` (opt-in) → `ELK_NODE_DIM_SKIP_FULL_PROCESS` (opt-out) |
 | `.../nodespacing/internal/algorithm/node_label_cell_creator.rs` | Bug 1 fix: container-based cell existence check |
 | `.../nodespacing/internal/algorithm/node_label_and_size_utilities.rs` | Bug 2 fix: real label positions in `compute_inside_part()` |
-| `.../layered/graph/transform/elk_graph_importer.rs` | Bug 3 fix: edgeless root port external port treatment + compound minimum size guard comment |
+| `.../layered/graph/transform/elk_graph_importer.rs` | Compound minimum size guard comment (the Bug 3 change was removed on 2026-12-07) |
 | `.../layered/intermediate/label_and_node_size_processor.rs` | Step 2 disabled when full process active; self-loop node handling |
 | `.../layered/tests/.../port_label_placement_variants_test.rs` | Test relaxation: directional assert → no-overlap assert |
 | `.../graph.json/tests/all/edge_coords_test.rs` | Expected port label y-coordinates updated |
-| `.../graph.json/tests/all/root_external_ports_test.rs` | 9 edgeless root port tests (from `custom/external-port`) |
 | `.../graph.json/tests/all/edgeless_hierarchy_integration_test.rs` | 6 integration tests for edgeless hierarchical model |
 | `.../alg.common/tests/all/cellsystem_process_test.rs` | 2 new CellSystem bug regression tests |
 
@@ -614,20 +581,6 @@ Java:        height=88
 | `cellsystem_multi_label_same_location_not_overwritten` | #1 | Two labels at same position both placed, second below first |
 | `cellsystem_fixed_port_label_inside_part_uses_real_position` | #2 | Node height accommodates north port label extension |
 
-### Edgeless Root Port Tests (`root_external_ports_test.rs`)
-
-| Test | Bug | Verification |
-|------|-----|-------------|
-| `root_ext_ports_west_distributed` | #3 | WEST ports Y coords distinct |
-| `root_ext_ports_south_distributed` | #3 | SOUTH ports X coords distinct |
-| `root_ext_ports_north_distributed` | #3 | NORTH ports X coords distinct |
-| `root_ext_ports_east_centered` | #3 | EAST port Y within bounds |
-| `root_ext_ports_all_four_sides` | #3 | All 4 sides distributed |
-| `root_ext_ports_with_domain_edges` | #3 | Works with child edges present |
-| `root_ext_ports_fixed_order` | #3 | Order preserved |
-| `root_ext_ports_multiple_children` | #3 | Works with multiple children |
-| `root_ext_ports_single_per_side` | #3 | Single port per side OK |
-
 ### Edgeless Hierarchy Integration Tests (`edgeless_hierarchy_integration_test.rs`)
 
 | Test | Bug | Verification |
@@ -635,14 +588,13 @@ Java:        height=88
 | `edgeless_hierarchy_layout_completes` | All | Edgeless hierarchical model layouts without panic |
 | `edgeless_hierarchy_domain_node_sized` | All | Domain compound node has reasonable dimensions |
 | `edgeless_hierarchy_multi_label_leaf_positioned` | #1 | Two labels at same location both positioned, second below first |
-| `edgeless_hierarchy_domain_ports_distributed` | #3 | WEST/SOUTH ports distributed along their sides |
+| `edgeless_hierarchy_domain_ports_distributed` | All | WEST/SOUTH ports of the nested domain node distributed along their sides |
 | `edgeless_hierarchy_leaf_nodes_have_distinct_positions` | All | Leaf nodes placed at distinct positions |
 | `edgeless_hierarchy_deterministic` | All | Layout produces identical output across runs |
 
 ```bash
 # Run bug regression tests
 cargo test -p org-eclipse-elk-alg-common cellsystem_process
-cargo test -p org-eclipse-elk-graph-json root_external_ports
 cargo test -p org-eclipse-elk-graph-json edgeless_hierarchy
 
 # Full verification
@@ -660,4 +612,4 @@ The `process()` CellSystem code path had **zero test coverage**:
 - `process()` was opt-in via environment variable and never enabled during CI or parity testing
 - The existing models were sufficient to expose the bugs — they just never ran through the `process()` path
 
-The QA customer OAD model triggered the switch to `process()` because `process_node()` could not resolve the 70-diff port sizing issue. This immediately revealed the three latent bugs.
+The QA customer OAD model triggered the switch to `process()` because `process_node()` could not resolve the 70-diff port sizing issue. This immediately revealed these latent bugs.

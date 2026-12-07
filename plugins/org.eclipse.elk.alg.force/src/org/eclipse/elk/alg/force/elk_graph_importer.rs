@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::{java_max, java_min};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use org_eclipse_elk_core::org::eclipse::elk::core::math::elk_padding::ElkPadding;
@@ -9,7 +10,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::options::port_constraints::Po
 use org_eclipse_elk_core::org::eclipse::elk::core::util::ElkUtil;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ElkGraphUtil;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::{
-    ElkBendPoint, ElkEdgeRef, ElkEdgeSection, ElkGraphFactory, ElkLabelRef, ElkNodeRef,
+    ElkBendPoint, ElkEdgeRef, ElkEdgeSection, ElkLabelRef, ElkNodeRef,
 };
 
 use crate::org::eclipse::elk::alg::force::graph::{FGraph, FNodeId};
@@ -17,7 +18,6 @@ use crate::org::eclipse::elk::alg::force::i_graph_importer::IGraphImporter;
 use crate::org::eclipse::elk::alg::force::options::{
     ForceOptions, InternalProperties, Origin, OriginId,
 };
-use org_eclipse_elk_core::org::eclipse::elk::core::UnsupportedGraphException;
 
 pub struct ElkGraphImporter {
     nodes: Vec<ElkNodeRef>,
@@ -53,31 +53,6 @@ impl ElkGraphImporter {
         let id = self.labels.len();
         self.labels.push(label);
         id
-    }
-
-    fn ensure_single_section(
-        edge: &ElkEdgeRef,
-    ) -> Option<org_eclipse_elk_graph::org::eclipse::elk::graph::ElkEdgeSectionRef> {
-        let mut edge_mut = edge.borrow_mut();
-        let sections = edge_mut.sections();
-        if sections.is_empty() {
-            let section = ElkGraphFactory::instance().create_elk_edge_section();
-            sections.add(section.clone());
-            return Some(section);
-        }
-        if sections.len() > 1 {
-            sections.retain_last();
-        }
-        let section = sections.get(0)?;
-        {
-            let mut section_mut = section.borrow_mut();
-            section_mut.bend_points().clear();
-            section_mut.set_start_x(0.0);
-            section_mut.set_start_y(0.0);
-            section_mut.set_end_x(0.0);
-            section_mut.set_end_y(0.0);
-        }
-        Some(section)
     }
 
     fn create_bend_point(section: &mut ElkEdgeSection, x: f64, y: f64) {
@@ -172,10 +147,12 @@ impl IGraphImporter<ElkNodeRef> for ElkGraphImporter {
             for elkedge in ElkGraphUtil::all_outgoing_edges(elknode) {
                 let target_node = {
                     let edge_guard = elkedge.borrow();
+                    // We don't support hyperedges
+                    // Java: throw new UnsupportedGraphException("Graph must not contain hyperedges.")
                     if edge_guard.is_hyperedge() {
                         panic!(
-                            "{}",
-                            UnsupportedGraphException::new("Graph must not contain hyperedges.")
+                            "org.eclipse.elk.core.UnsupportedGraphException: \
+                             Graph must not contain hyperedges."
                         );
                     }
                     if edge_guard.is_hierarchical() || edge_guard.is_selfloop() {
@@ -256,26 +233,26 @@ impl IGraphImporter<ElkNodeRef> for ElkGraphImporter {
             return;
         };
 
-        let mut min_x = f64::MAX;
-        let mut min_y = f64::MAX;
-        let mut max_x = f64::MIN;
-        let mut max_y = f64::MIN;
+        let mut min_x = JAVA_INT_MAX;
+        let mut min_y = JAVA_INT_MAX;
+        let mut max_x = JAVA_INT_MIN;
+        let mut max_y = JAVA_INT_MIN;
 
         for &nid in &fgraph.nodes {
             let pos = &fgraph.arena.node_position[nid.0];
             let size = &fgraph.arena.node_size[nid.0];
-            min_x = min_x.min(pos.x - size.x / 2.0);
-            min_y = min_y.min(pos.y - size.y / 2.0);
-            max_x = max_x.max(pos.x + size.x / 2.0);
-            max_y = max_y.max(pos.y + size.y / 2.0);
+            min_x = java_min(min_x, pos.x - size.x / 2.0);
+            min_y = java_min(min_y, pos.y - size.y / 2.0);
+            max_x = java_max(max_x, pos.x + size.x / 2.0);
+            max_y = java_max(max_y, pos.y + size.y / 2.0);
         }
         for &bid in &fgraph.bendpoints {
             let pos = &fgraph.arena.bend_position[bid.0];
             let size = &fgraph.arena.bend_size[bid.0];
-            min_x = min_x.min(pos.x - size.x / 2.0);
-            min_y = min_y.min(pos.y - size.y / 2.0);
-            max_x = max_x.max(pos.x + size.x / 2.0);
-            max_y = max_y.max(pos.y + size.y / 2.0);
+            min_x = java_min(min_x, pos.x - size.x / 2.0);
+            min_y = java_min(min_y, pos.y - size.y / 2.0);
+            max_x = java_max(max_x, pos.x + size.x / 2.0);
+            max_y = java_max(max_y, pos.y + size.y / 2.0);
         }
 
         let padding = {
@@ -318,9 +295,7 @@ impl IGraphImporter<ElkNodeRef> for ElkGraphImporter {
                 continue;
             };
 
-            let Some(section) = Self::ensure_single_section(elkedge) else {
-                continue;
-            };
+            let section = ElkGraphUtil::first_edge_section(elkedge, true, true);
             let mut section_mut = section.borrow_mut();
 
             if let Some(mut start_location) = fgraph.edge_source_point(eid) {
@@ -394,3 +369,8 @@ impl IGraphImporter<ElkNodeRef> for ElkGraphImporter {
         }
     }
 }
+
+/// Java starts the bounds with `Integer.MAX_VALUE` and `Integer.MIN_VALUE` (as `double`)
+/// and takes them with `Math.min` and `Math.max`.
+const JAVA_INT_MAX: f64 = i32::MAX as f64;
+const JAVA_INT_MIN: f64 = i32::MIN as f64;

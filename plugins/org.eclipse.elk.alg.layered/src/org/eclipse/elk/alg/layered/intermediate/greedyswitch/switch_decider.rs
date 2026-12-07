@@ -3,7 +3,7 @@ use crate::org::eclipse::elk::alg::layered::graph::{LNodeRef, LPortRef, NodeType
 use crate::org::eclipse::elk::alg::layered::intermediate::greedyswitch::crossing_matrix_filler::CrossingMatrixFiller;
 use crate::org::eclipse::elk::alg::layered::intermediate::greedyswitch::north_south_edge_neighbouring_node_crossings_counter::NorthSouthEdgeNeighbouringNodeCrossingsCounter;
 use crate::org::eclipse::elk::alg::layered::options::{InternalProperties, Origin};
-use crate::org::eclipse::elk::alg::layered::p3order::counting::CrossingsCounter;
+use crate::org::eclipse::elk::alg::layered::p3order::counting::{CrossingsCounter, SharedPortPositions};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CrossingCountSide {
@@ -13,7 +13,7 @@ pub enum CrossingCountSide {
 
 pub struct ParentCrossingContext {
     parent_node_order: Vec<Vec<LNodeRef>>,
-    parent_port_positions: Vec<i32>,
+    parent_port_positions: SharedPortPositions,
     parent_layer_index: usize,
     right_most_layer: bool,
 }
@@ -21,7 +21,7 @@ pub struct ParentCrossingContext {
 impl ParentCrossingContext {
     pub fn new(
         parent_node_order: Vec<Vec<LNodeRef>>,
-        parent_port_positions: Vec<i32>,
+        parent_port_positions: SharedPortPositions,
         parent_layer_index: usize,
         right_most_layer: bool,
     ) -> Self {
@@ -35,33 +35,49 @@ impl ParentCrossingContext {
 }
 
 pub struct SwitchDecider {
+    /// Java gives `leftInLayerCounter` and `rightInLayerCounter` the `portPositions` array of
+    /// the `GreedySwitchHeuristic`: both write it, and it outlives the `SwitchDecider`.
+    port_positions: SharedPortPositions,
     left_in_layer_counter: CrossingsCounter,
     right_in_layer_counter: CrossingsCounter,
     north_south_counter: NorthSouthEdgeNeighbouringNodeCrossingsCounter,
     crossing_matrix_filler: CrossingMatrixFiller,
-    parent_cross_counter: Option<CrossingsCounter>,
+    /// Java gives `parentCrossCounter` the `portPositions` array of the parent graph's
+    /// `GraphInfoHolder`.
+    parent_cross_counter: Option<(CrossingsCounter, SharedPortPositions)>,
     count_crossings_caused_by_port_switch: bool,
+}
+
+/// A counter for a shared position array. Its positions are exactly Java's, so it ends where
+/// Java ends with an `ArrayIndexOutOfBoundsException`.
+fn new_counter() -> CrossingsCounter {
+    let mut counter = CrossingsCounter::new(Vec::new());
+    counter.set_fail_outside_tree(true);
+    counter
 }
 
 impl SwitchDecider {
     pub fn new(
         free_layer: &[LNodeRef],
         crossing_matrix_filler: CrossingMatrixFiller,
-        port_positions: &[i32],
+        port_positions: SharedPortPositions,
         parent_context: Option<ParentCrossingContext>,
         count_crossings_caused_by_port_switch: bool,
     ) -> Self {
-        let mut left_in_layer_counter = CrossingsCounter::new(port_positions.to_vec());
-        left_in_layer_counter
-            .init_port_positions_for_in_layer_crossings(free_layer, PortSide::West);
-        let mut right_in_layer_counter = CrossingsCounter::new(port_positions.to_vec());
-        right_in_layer_counter
-            .init_port_positions_for_in_layer_crossings(free_layer, PortSide::East);
+        let mut left_in_layer_counter = new_counter();
+        port_positions.with(&mut left_in_layer_counter, |counter| {
+            counter.init_port_positions_for_in_layer_crossings(free_layer, PortSide::West);
+        });
+        let mut right_in_layer_counter = new_counter();
+        port_positions.with(&mut right_in_layer_counter, |counter| {
+            counter.init_port_positions_for_in_layer_crossings(free_layer, PortSide::East);
+        });
         let north_south_counter = NorthSouthEdgeNeighbouringNodeCrossingsCounter::new(free_layer);
 
         let parent_cross_counter = if count_crossings_caused_by_port_switch {
             parent_context.map(|context| {
-                let mut counter = CrossingsCounter::new(context.parent_port_positions);
+                let mut counter = new_counter();
+                let parent_port_positions = context.parent_port_positions;
                 let parent_layers = context.parent_node_order;
                 let left_layer = if context.parent_layer_index > 0 {
                     parent_layers
@@ -83,18 +99,21 @@ impl SwitchDecider {
                 } else {
                     Vec::new()
                 };
-                if context.right_most_layer {
-                    counter.init_for_counting_between(&middle_layer, &right_layer);
-                } else {
-                    counter.init_for_counting_between(&left_layer, &middle_layer);
-                }
-                counter
+                parent_port_positions.with(&mut counter, |counter| {
+                    if context.right_most_layer {
+                        counter.init_for_counting_between(&middle_layer, &right_layer);
+                    } else {
+                        counter.init_for_counting_between(&left_layer, &middle_layer);
+                    }
+                });
+                (counter, parent_port_positions)
             })
         } else {
             None
         };
 
         SwitchDecider {
+            port_positions,
             left_in_layer_counter,
             right_in_layer_counter,
             north_south_counter,
@@ -105,16 +124,22 @@ impl SwitchDecider {
     }
 
     pub fn notify_of_switch(&mut self, upper_node: &LNodeRef, lower_node: &LNodeRef) {
-        self.left_in_layer_counter
-            .switch_nodes(upper_node, lower_node, PortSide::West);
-        self.right_in_layer_counter
-            .switch_nodes(upper_node, lower_node, PortSide::East);
+        self.port_positions
+            .with(&mut self.left_in_layer_counter, |counter| {
+                counter.switch_nodes(upper_node, lower_node, PortSide::West)
+            });
+        self.port_positions
+            .with(&mut self.right_in_layer_counter, |counter| {
+                counter.switch_nodes(upper_node, lower_node, PortSide::East)
+            });
         if self.count_crossings_caused_by_port_switch {
             if let (Some(upper_port), Some(lower_port)) =
                 (origin_port_of(upper_node), origin_port_of(lower_node))
             {
-                if let Some(counter) = self.parent_cross_counter.as_mut() {
-                    counter.switch_ports(&upper_port, &lower_port);
+                if let Some((counter, positions)) = self.parent_cross_counter.as_mut() {
+                    positions.with(counter, |counter| {
+                        counter.switch_ports(&upper_port, &lower_port)
+                    });
                 }
             }
         }
@@ -130,19 +155,23 @@ impl SwitchDecider {
         }
 
         let left_in_layer = self
-            .left_in_layer_counter
-            .count_in_layer_crossings_between_nodes_in_both_orders(
-                upper_node,
-                lower_node,
-                PortSide::West,
-            );
-        let right_in_layer = self
-            .right_in_layer_counter
-            .count_in_layer_crossings_between_nodes_in_both_orders(
-                upper_node,
-                lower_node,
-                PortSide::East,
-            );
+            .port_positions
+            .with(&mut self.left_in_layer_counter, |counter| {
+                counter.count_in_layer_crossings_between_nodes_in_both_orders(
+                    upper_node,
+                    lower_node,
+                    PortSide::West,
+                )
+            });
+        let right_in_layer =
+            self.port_positions
+                .with(&mut self.right_in_layer_counter, |counter| {
+                    counter.count_in_layer_crossings_between_nodes_in_both_orders(
+                        upper_node,
+                        lower_node,
+                        PortSide::East,
+                    )
+                });
         self.north_south_counter
             .count_crossings(upper_node, lower_node);
 
@@ -166,9 +195,11 @@ impl SwitchDecider {
             if let (Some(upper_port), Some(lower_port)) =
                 (origin_port_of(upper_node), origin_port_of(lower_node))
             {
-                if let Some(counter) = self.parent_cross_counter.as_mut() {
-                    let crossing_numbers = counter
-                        .count_crossings_between_ports_in_both_orders(&upper_port, &lower_port);
+                if let Some((counter, positions)) = self.parent_cross_counter.as_mut() {
+                    let crossing_numbers = positions.with(counter, |counter| {
+                        counter
+                            .count_crossings_between_ports_in_both_orders(&upper_port, &lower_port)
+                    });
                     upper_lower_crossings += *crossing_numbers.first();
                     lower_upper_crossings += *crossing_numbers.second();
                 }

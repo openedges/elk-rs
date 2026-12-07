@@ -107,9 +107,7 @@ impl<'a> OptVal<'a> {
             OptVal::Str(s) => write_json_str(out, s),
             OptVal::Int(v) => write_i64(out, *v),
             OptVal::UInt(v) => write_u64(out, *v),
-            OptVal::Float(v) => {
-                let _ = serde_json::to_writer(&mut *out, v);
-            }
+            OptVal::Float(v) => write_json_f64(out, *v),
             OptVal::Bool(true) => out.extend_from_slice(b"true"),
             OptVal::Bool(false) => out.extend_from_slice(b"false"),
             OptVal::Null => out.extend_from_slice(b"null"),

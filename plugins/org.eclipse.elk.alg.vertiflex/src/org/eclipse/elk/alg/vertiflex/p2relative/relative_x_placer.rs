@@ -4,13 +4,14 @@ use org_eclipse_elk_core::org::eclipse::elk::core::options::core_options::CoreOp
 use org_eclipse_elk_core::org::eclipse::elk::core::util::IElkProgressMonitor;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::Pair;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::Property;
-use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ElkGraphUtil;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef;
 
 use crate::org::eclipse::elk::alg::vertiflex::edge_routing_strategy::EdgeRoutingStrategy;
 use crate::org::eclipse::elk::alg::vertiflex::internal_properties::InternalProperties;
 use crate::org::eclipse::elk::alg::vertiflex::options::VertiFlexOptions;
-use crate::org::eclipse::elk::alg::vertiflex::p2relative::node_comparator::NodeComparator;
+use crate::org::eclipse::elk::alg::vertiflex::p2relative::node_comparator::{
+    node_model_order, NodeComparator,
+};
 use crate::org::eclipse::elk::alg::vertiflex::p2relative::outline_node::OutlineNode;
 use crate::org::eclipse::elk::alg::vertiflex::vertiflex_layout_phases::VertiFlexLayoutPhases;
 use crate::org::eclipse::elk::alg::vertiflex::vertiflex_util::VertiFlexUtil;
@@ -115,17 +116,17 @@ impl RelativeXPlacer {
     fn recursive_straightline_placement(&self, graph: &ElkNodeRef) {
         self.make_simple_outlines(graph);
 
-        let outgoing = ElkGraphUtil::all_outgoing_edges(graph);
+        // Java: graph.getOutgoingEdges() and (ElkNode) ...getTargets().get(0)
+        let outgoing = VertiFlexUtil::outgoing_edges(graph);
         if outgoing.is_empty() {
             return;
         }
 
         let mut children = Vec::new();
         for edge in outgoing {
-            if let Some(child) = edge_target_node(&edge) {
-                self.recursive_straightline_placement(&child);
-                children.push(child);
-            }
+            let child = VertiFlexUtil::target_node(&edge);
+            self.recursive_straightline_placement(&child);
+            children.push(child);
         }
 
         self.sort_subtrees(&mut children);
@@ -155,7 +156,11 @@ impl RelativeXPlacer {
                 - node_width(graph) / 2.0;
         }
 
-        if !self.consider_node_model_order {
+        // Java: `if (!graph.getProperty(VertiFlexOptions.CONSIDER_NODE_MODEL_ORDER))`. `graph`
+        // is the node whose children are placed, not the graph that is laid out, so the option
+        // of the layout graph has no effect here (the order of the children in sortSubTrees
+        // does follow the option of the layout graph).
+        if !node_get_property(graph, VertiFlexOptions::CONSIDER_NODE_MODEL_ORDER).unwrap_or(true) {
             let mut better_move_root = (node_x(&children[0])
                 + node_x(children.last().unwrap())
                 + node_width(children.last().unwrap())
@@ -296,17 +301,17 @@ impl RelativeXPlacer {
     fn recursive_bentline_placement(&self, graph: &ElkNodeRef) {
         self.make_simple_outlines(graph);
 
-        let outgoing = ElkGraphUtil::all_outgoing_edges(graph);
+        // Java: graph.getOutgoingEdges() and (ElkNode) ...getTargets().get(0)
+        let outgoing = VertiFlexUtil::outgoing_edges(graph);
         if outgoing.is_empty() {
             return;
         }
 
         let mut children = Vec::new();
         for edge in outgoing {
-            if let Some(child) = edge_target_node(&edge) {
-                self.recursive_bentline_placement(&child);
-                children.push(child);
-            }
+            let child = VertiFlexUtil::target_node(&edge);
+            self.recursive_bentline_placement(&child);
+            children.push(child);
         }
 
         for i in 0..children.len().saturating_sub(1) {
@@ -495,8 +500,12 @@ impl RelativeXPlacer {
         let comparator = NodeComparator::new(true);
         right.sort_by(|a, b| comparator.compare(a, b));
         left.extend(right);
-        for (idx, node) in left.into_iter().enumerate() {
-            children[idx] = node;
+        // Java: for (i < children.size()) children.set(i, a.get(i)). With the model order the
+        // two lists together can hold more nodes than there are children
+        // (splitNodesWithModelOrder adds one or two children a second time); only the first
+        // ones are taken.
+        for (idx, child) in children.iter_mut().enumerate() {
+            *child = left[idx].clone();
         }
     }
 
@@ -515,10 +524,8 @@ impl RelativeXPlacer {
         if original.len() == 2 {
             let first = &original[0];
             let second = &original[1];
-            let first_order =
-                node_get_property(first, InternalProperties::NODE_MODEL_ORDER).unwrap_or(0);
-            let second_order =
-                node_get_property(second, InternalProperties::NODE_MODEL_ORDER).unwrap_or(0);
+            let first_order = node_model_order(first);
+            let second_order = node_model_order(second);
             if first_order > second_order {
                 left.push(second.clone());
                 right.push(first.clone());
@@ -536,12 +543,16 @@ impl RelativeXPlacer {
         current_group.push(current.clone());
         for i in 1..original.len() {
             let next = original[i].clone();
-            if node_y(&current) == node_y(&next) {
+            // Java: Double.compare(current.getY(), next.getY()) == 0
+            if node_y(&current).total_cmp(&node_y(&next)) == std::cmp::Ordering::Equal
+                || (node_y(&current).is_nan() && node_y(&next).is_nan())
+            {
                 current_group.push(next.clone());
             } else {
                 let final_index_of_left = self.split_group(&current_group, &mut width_left_right);
-                left.extend(current_group.iter().take(final_index_of_left + 1).cloned());
-                right.extend(current_group.iter().skip(final_index_of_left + 1).cloned());
+                let left_count = (final_index_of_left + 1) as usize;
+                left.extend(current_group.iter().take(left_count).cloned());
+                right.extend(current_group.iter().skip(left_count).cloned());
                 current_group.clear();
                 current_group.push(next.clone());
             }
@@ -549,13 +560,16 @@ impl RelativeXPlacer {
 
             if i == original.len() - 1 {
                 let final_index_of_left = self.split_group(&current_group, &mut width_left_right);
-                left.extend(current_group.iter().take(final_index_of_left + 1).cloned());
-                right.extend(current_group.iter().skip(final_index_of_left + 1).cloned());
+                let left_count = (final_index_of_left + 1) as usize;
+                left.extend(current_group.iter().take(left_count).cloned());
+                right.extend(current_group.iter().skip(left_count).cloned());
             }
         }
     }
 
-    fn split_group(&self, group: &[ElkNodeRef], width_left_right: &mut Pair<f64, f64>) -> usize {
+    /// Returns the index of the last node of the group that goes to the left list, `-1` if
+    /// all nodes of the group go to the right list.
+    fn split_group(&self, group: &[ElkNodeRef], width_left_right: &mut Pair<f64, f64>) -> i32 {
         if group.len() == 1 {
             return 0;
         }
@@ -569,25 +583,31 @@ impl RelativeXPlacer {
 
         let desired_left = (total_new_width - width_left + width_right) / 2.0;
 
-        let mut i = 0;
+        // Java: `while (desiredLeft < newLeftWidth && i < group.size())
+        // { newLeftWidth += group.get(i).getWidth(); }` never advances `i`. The loop is not
+        // entered unless `desiredLeft` is negative, so `i` stays 0 and `newLeftWidth` stays 0;
+        // with a negative `desiredLeft` it only ends when the width of the first node is
+        // negative or NaN. Where Java does not leave the loop, the loop is left here at once.
+        let i = 0;
         let mut new_left_width = 0.0;
-        while desired_left < new_left_width && i < group.len() {
-            new_left_width += node_width(&group[i]);
-            i += 1;
+        let first_width = node_width(&group[i]);
+        let mut steps = 0_u32;
+        while desired_left < new_left_width
+            && (first_width < 0.0 || first_width.is_nan())
+            && steps < 10_000_000
+        {
+            new_left_width += first_width;
+            steps += 1;
         }
 
         let exceed = new_left_width - desired_left;
-        let under = desired_left - (new_left_width - node_width(&group[i.saturating_sub(1)]));
+        let under = desired_left - (new_left_width - first_width);
 
-        let result_index = if exceed > under {
-            i
-        } else {
-            i.saturating_sub(1)
-        };
+        let result_index: i32 = if exceed > under { 0 } else { -1 };
 
         width_left_right.set_first(width_left + exceed);
         let mut new_right_width = 0.0;
-        for node in group.iter().skip(result_index + 1) {
+        for node in group.iter().skip((result_index + 1) as usize) {
             new_right_width += node_width(node);
         }
         width_left_right.set_second(width_right + new_right_width);
@@ -876,15 +896,6 @@ fn node_height(node: &ElkNodeRef) -> f64 {
 fn node_set_x(node: &ElkNodeRef, value: f64) {
     let mut node_mut = node.borrow_mut();
     node_mut.connectable().shape().set_x(value);
-}
-
-fn edge_target_node(
-    edge: &org_eclipse_elk_graph::org::eclipse::elk::graph::ElkEdgeRef,
-) -> Option<ElkNodeRef> {
-    let edge_borrow = edge.borrow();
-    let target = edge_borrow.targets_ro().get(0)?;
-    drop(edge_borrow);
-    ElkGraphUtil::connectable_shape_to_node(&target)
 }
 
 fn set_outline_third_next(outline: &mut OutlineNode, next: OutlineNode) {

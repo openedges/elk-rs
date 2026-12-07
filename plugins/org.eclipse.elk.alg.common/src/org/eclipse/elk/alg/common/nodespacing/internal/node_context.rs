@@ -103,6 +103,30 @@ pub struct NodeContext {
 }
 
 impl NodeContext {
+    /// Java `NodeContext` rejects a port label placement that `PortLabelPlacement.isValid`
+    /// does not accept, such as `[OUTSIDE, INSIDE]`.
+    pub fn check_port_label_placement(placement: &EnumSet<PortLabelPlacement>) {
+        if !PortLabelPlacement::is_valid(placement) {
+            panic!(
+                "org.eclipse.elk.core.UnsupportedConfigurationException: Invalid port label \
+                 placement: {}",
+                PortLabelPlacement::java_set_string(placement)
+            );
+        }
+    }
+
+    /// Java `NodeContext` rejects a node label placement that `NodeLabelPlacement.isValid`
+    /// does not accept, such as `[H_LEFT, H_CENTER]`.
+    pub fn check_node_label_placement(placement: &EnumSet<NodeLabelPlacement>) {
+        if !NodeLabelPlacement::is_valid(placement) {
+            panic!(
+                "org.eclipse.elk.core.UnsupportedConfigurationException: Invalid node label \
+                 placement: {}",
+                NodeLabelPlacement::java_set_string(placement)
+            );
+        }
+    }
+
     /// Creates a new context object for the given node, fully initialized with the node's
     /// settings. All properties are extracted from the adapter at construction time.
     pub fn new<N, T>(node: &N) -> Self
@@ -137,12 +161,14 @@ impl NodeContext {
         let port_labels_placement = node
             .get_property(CoreOptions::PORT_LABELS_PLACEMENT)
             .unwrap_or_default();
+        Self::check_port_label_placement(&port_labels_placement);
         let port_labels_treat_as_group = node
             .get_property(CoreOptions::PORT_LABELS_TREAT_AS_GROUP)
             .unwrap_or(true);
         let node_label_placement = node
             .get_property(CoreOptions::NODE_LABELS_PLACEMENT)
             .unwrap_or_default();
+        Self::check_node_label_placement(&node_label_placement);
 
         // Copy spacings for convenience using IndividualSpacings
         let node_labels_padding =

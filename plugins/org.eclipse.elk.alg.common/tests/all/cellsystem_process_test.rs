@@ -10,9 +10,6 @@
 /// 2. **Fixed port label insidePart** (node_label_and_size_utilities): When computing
 ///    how far a fixed port label extends into the node interior, the actual label position
 ///    must be used — not a zero default.
-///
-/// 3. **Edgeless root ports** (elk_graph_importer): Root-level ports with no edges must
-///    still be treated as external ports when portConstraints >= FIXED_SIDE.
 use std::sync::Once;
 
 use org_eclipse_elk_alg_layered::org::eclipse::elk::alg::layered::layered_layout_provider::LayeredLayoutProvider;
@@ -246,4 +243,3 @@ fn cellsystem_fixed_port_label_inside_part_uses_real_position() {
         "node height {h} should accommodate north port label extension (expected > 60)"
     );
 }
-// Edgeless root port tests: see root_external_ports_test.rs in org-eclipse-elk-graph-json

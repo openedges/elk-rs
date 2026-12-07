@@ -96,14 +96,20 @@ impl BKAlignedLayout {
     pub fn calculate_delta_flat(
         &self,
         src_node_id: usize,
-        src_port_offset_y: f64,
+        src_port: (f64, f64),
         tgt_node_id: usize,
-        tgt_port_offset_y: f64,
+        tgt_port: (f64, f64),
     ) -> f64 {
-        let src_pos =
-            self.y[src_node_id].unwrap_or(0.0) + self.inner_shift[src_node_id] + src_port_offset_y;
-        let tgt_pos =
-            self.y[tgt_node_id].unwrap_or(0.0) + self.inner_shift[tgt_node_id] + tgt_port_offset_y;
+        // Java `calculateDelta`: `y + innerShift + port.getPosition().y + port.getAnchor().y`,
+        // evaluated from left to right. The ports are `(position.y, anchor.y)`.
+        let src_pos = self.y[src_node_id].unwrap_or(0.0)
+            + self.inner_shift[src_node_id]
+            + src_port.0
+            + src_port.1;
+        let tgt_pos = self.y[tgt_node_id].unwrap_or(0.0)
+            + self.inner_shift[tgt_node_id]
+            + tgt_port.0
+            + tgt_port.1;
         tgt_pos - src_pos
     }
 

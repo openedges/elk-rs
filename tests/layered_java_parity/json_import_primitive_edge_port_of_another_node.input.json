@@ -1,0 +1,33 @@
+{
+  "id": "root",
+  "children": [
+    {
+      "id": "a",
+      "width": 30,
+      "height": 30,
+      "ports": [
+        {
+          "id": "ap"
+        }
+      ]
+    },
+    {
+      "id": "b",
+      "width": 30,
+      "height": 30,
+      "ports": [
+        {
+          "id": "bp"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "h",
+      "source": "a",
+      "sourcePort": "bp",
+      "target": "b"
+    }
+  ]
+}

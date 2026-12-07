@@ -3,7 +3,6 @@ use org_eclipse_elk_core::org::eclipse::elk::core::alg::layout_processor_configu
 use org_eclipse_elk_core::org::eclipse::elk::core::options::core_options::CoreOptions;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::IElkProgressMonitor;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::Property;
-use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ElkGraphUtil;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef;
 
 use crate::org::eclipse::elk::alg::vertiflex::options::VertiFlexOptions;
@@ -46,10 +45,9 @@ impl NodeYPlacer {
 
         let new_min_height =
             min_height + self.layer_distance + height + margins_bottom.max(self.node_node_spacing);
-        for edge in ElkGraphUtil::all_outgoing_edges(node) {
-            if let Some(child) = edge_target_node(&edge) {
-                self.set_y_levels(&child, new_min_height);
-            }
+        for edge in VertiFlexUtil::outgoing_edges(node) {
+            let child = VertiFlexUtil::target_node(&edge);
+            self.set_y_levels(&child, new_min_height);
         }
     }
 }
@@ -114,15 +112,4 @@ fn node_has_property<T: Clone + Send + Sync + 'static>(
         .graph_element()
         .properties_mut();
     props.has_property(property)
-}
-
-fn edge_target_node(
-    edge: &org_eclipse_elk_graph::org::eclipse::elk::graph::ElkEdgeRef,
-) -> Option<ElkNodeRef> {
-    let edge_borrow = edge.borrow();
-    let target = edge_borrow.targets_ro().get(0)?;
-    drop(edge_borrow);
-    org_eclipse_elk_graph::org::eclipse::elk::graph::util::ElkGraphUtil::connectable_shape_to_node(
-        &target,
-    )
 }

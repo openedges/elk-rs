@@ -116,7 +116,7 @@ impl GreedyPortDistributor {
         side: PortSide,
         hierarchical_counter: &mut Option<BetweenLayerEdgeTwoNodeCrossingsCounter>,
     ) -> bool {
-        let (mut ports, mut indices) = self.ports_for_side(node, side);
+        let (mut ports, indices) = self.ports_for_side(node, side);
         if ports.is_empty() {
             return false;
         }
@@ -136,7 +136,7 @@ impl GreedyPortDistributor {
                     hierarchical_counter.as_mut(),
                 ) {
                     improved = true;
-                    self.switch_ports(node, &mut ports, &mut indices, i, i + 1);
+                    self.switch_ports(node, &mut ports, &indices, i, i + 1);
                     continue_switching = true;
                 }
             }
@@ -215,11 +215,14 @@ impl GreedyPortDistributor {
         upper_lower_crossings > lower_upper_crossings
     }
 
+    /// `ports` is the Java view of the ports of one side, and `indices[i]` is the place of
+    /// `ports[i]` in the port list of the node. Java switches two elements of the view, which
+    /// switches the ports at those two places of the list: the places stay where they are.
     fn switch_ports(
         &mut self,
         node: &LNodeRef,
         ports: &mut [LPortRef],
-        indices: &mut [usize],
+        indices: &[usize],
         top_index: usize,
         bottom_index: usize,
     ) {
@@ -233,7 +236,6 @@ impl GreedyPortDistributor {
         let bottom_pos = indices.get(bottom_index).copied();
 
         ports.swap(top_index, bottom_index);
-        indices.swap(top_index, bottom_index);
 
         if let (Some(top_pos), Some(bottom_pos)) = (top_pos, bottom_pos) {
             let mut node_guard = node.lock();

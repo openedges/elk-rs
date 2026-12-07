@@ -82,23 +82,17 @@ fn push_f64(out: &mut Vec<u8>, v: f64) {
     out.extend_from_slice(&v.to_le_bytes());
 }
 
-/// Match `json_importer::write_json_f64` / `f64_to_number` normalization so binary
-/// output values are bit-identical to `JSON.parse(layout_json(...))`.
+/// Match `json_importer::write_json_f64` so binary output values equal
+/// `JSON.parse(layout_json(...))`: a value that is not finite becomes NaN, which
+/// `binary-codec.js` reads as `null`, and `-0.0` becomes `0`.
 #[inline]
 fn normalize_output_f64(value: f64) -> f64 {
     if !value.is_finite() {
-        return 0.0;
+        return f64::NAN;
     }
-    let rounded = value.round();
-    if (value - rounded).abs() <= 1e-6
-        && rounded >= i64::MIN as f64
-        && rounded <= u64::MAX as f64
-    {
-        if rounded == 0.0 {
-            0.0
-        } else {
-            rounded
-        }
+    // `write_json_f64` writes `-0.0` as `0`.
+    if value == 0.0 {
+        0.0
     } else {
         value
     }
@@ -558,7 +552,10 @@ fn import_binary_graph<'a>(
         let opt_count = read_u32(input, off + 32);
 
         if src_count == 0 || tgt_count == 0 {
-            return Err("An edge must have at least one source and one target.".to_string());
+            return Err(format!(
+                "org.eclipse.elk.graph.json.JsonImportException: An edge must have at least one \
+                 source and one target (edge id: '{id}')."
+            ));
         }
         let src_end = src_start
             .checked_add(src_count)
@@ -1800,6 +1797,14 @@ mod tests {
     /// The reference values went through a JSON text round trip, which `serde_json` only
     /// parses back exactly with its `float_roundtrip` feature.
     fn assert_matches_json(actual: f64, expected: &Value, label: &str) {
+        // `null` in the JSON output is a value that is not finite.
+        if expected.is_null() {
+            assert!(
+                actual.is_nan(),
+                "{label}: expected NaN for null, got {actual}"
+            );
+            return;
+        }
         let expected = expected.as_f64().unwrap();
         assert!(
             (actual - expected).abs() <= 1e-9,
@@ -1974,10 +1979,36 @@ mod tests {
 
     #[test]
     fn binary_layout_covers_layered_java_parity_fixtures() {
-        // The cases of `tests/layered_java_parity`. `layered_java_parity_fixtures_test.rs`
-        // compares `layout_json` with ELK Java; here the binary path has to agree with it.
+        // `layered_java_parity_fixtures_test.rs` compares `layout_json` with ELK Java; here
+        // the binary path has to agree with it.
+        check_binary_layout_of_java_parity_fixtures("layered_java_parity");
+    }
+
+    #[test]
+    fn binary_layout_covers_algorithms_java_parity_fixtures() {
+        // The same for `algorithms_java_parity_fixtures_test.rs`.
+        check_binary_layout_of_java_parity_fixtures("algorithms_java_parity");
+    }
+
+    /// Whether `layout_json` takes a graph with sections in its input: the end point of the
+    /// first section of an edge without a port says where its port is on a node with fixed
+    /// port sides, and the random layout rejects an edge with two sections.
+    fn takes_input_sections(name: &str) -> bool {
+        name.starts_with("edge_section_end_point_") || name == "random_two_sections"
+    }
+
+    /// Whether the case is an error of the JSON importer for an edge that the JS encoder does
+    /// not encode (an edge without a source or target, or in the `source`/`target` form).
+    fn is_json_import_error(name: &str) -> bool {
+        name.starts_with("json_import_")
+    }
+
+    /// Lays out the cases of `tests/<directory_name>` through `layout_json` and through the
+    /// binary path and compares the two.
+    fn check_binary_layout_of_java_parity_fixtures(directory_name: &str) {
         let directory = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tests/layered_java_parity");
+            .join("../../tests")
+            .join(directory_name);
         let references: Value = serde_json::from_str(
             &std::fs::read_to_string(directory.join("references.json")).unwrap(),
         )
@@ -1985,14 +2016,25 @@ mod tests {
         let results = references["results"].as_object().unwrap();
         assert!(!results.is_empty(), "fixtures are missing");
 
-        // Whether an edge of the graph has `sections` in the input. The JS encoder
-        // (`binary-codec.js`) does not encode such a graph and uses `layout_json` instead:
-        // the binary format has no input sections, and the end point of the first section
-        // says where the port of an edge without one is on a node with fixed port sides.
+        // Whether an edge of the graph has `sections` in the input, or is not an edge with
+        // `sources` and `targets`. The JS encoder (`binary-codec.js`) does not encode such a
+        // graph and uses `layout_json` instead: the binary format has no input sections (the
+        // end point of the first section says where the port of an edge without one is on a
+        // node with fixed port sides) and no edges in the `source`/`target` form, and the JSON
+        // importer reports an edge without a source or target.
         fn has_input_sections(node: &Value) -> bool {
-            let in_edges = node["edges"]
-                .as_array()
-                .is_some_and(|edges| edges.iter().any(|edge| edge.get("sections").is_some()));
+            let non_empty = |edge: &Value, key: &str| {
+                edge.get(key)
+                    .and_then(Value::as_array)
+                    .is_some_and(|list| !list.is_empty())
+            };
+            let in_edges = node["edges"].as_array().is_some_and(|edges| {
+                edges.iter().any(|edge| {
+                    edge.get("sections").is_some()
+                        || !non_empty(edge, "sources")
+                        || !non_empty(edge, "targets")
+                })
+            });
             in_edges
                 || node["children"]
                     .as_array()
@@ -2008,7 +2050,10 @@ mod tests {
                 .unwrap_or_else(|error| panic!("{name}: {error}"));
             let graph: Value = serde_json::from_str(&input).unwrap();
             if has_input_sections(&graph) {
-                assert!(name.starts_with("edge_section_end_point_"), "{name}");
+                assert!(
+                    takes_input_sections(name) || is_json_import_error(name),
+                    "{name}"
+                );
                 json_only += 1;
                 continue;
             }
@@ -2082,7 +2127,12 @@ mod tests {
                 .filter(|(name, java_result)| is_kind(name, java_result))
                 .count()
         };
-        assert_eq!(errors, count(&|_, java_result| java_result != "layout"));
+        assert_eq!(
+            errors,
+            count(&|name, java_result| java_result != "layout"
+                && !takes_input_sections(name)
+                && !is_json_import_error(name))
+        );
         assert_eq!(
             fallbacks,
             count(&|name, java_result| java_result == "layout"
@@ -2090,7 +2140,7 @@ mod tests {
         );
         assert_eq!(
             json_only,
-            count(&|name, _| name.starts_with("edge_section_end_point_"))
+            count(&|name, _| takes_input_sections(name) || is_json_import_error(name))
         );
         assert!(layouts > 0);
         assert_eq!(layouts + fallbacks + json_only + errors, results.len());
@@ -2173,7 +2223,7 @@ mod tests {
         let error = layout_binary(&bin_in).expect_err("expected UnsupportedGraphException");
         assert!(
             error.contains("org.eclipse.elk.core.UnsupportedGraphException")
-                && error.contains("edge ac "),
+                && error.contains("edge ElkEdge \"ac\" "),
             "{error}"
         );
     }

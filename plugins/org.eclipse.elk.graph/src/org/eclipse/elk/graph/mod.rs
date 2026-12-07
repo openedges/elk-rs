@@ -662,6 +662,13 @@ impl EdgeSectionList {
         }
         self.items.push(last);
     }
+
+    /// Removes the last section of the list (Java `sections.remove(sections.size() - 1)`).
+    pub fn remove_last(&mut self) -> Option<ElkEdgeSectionRef> {
+        let section = self.items.pop()?;
+        section.borrow_mut().parent = None;
+        Some(section)
+    }
 }
 
 pub struct ElkGraphElement {
@@ -1393,6 +1400,18 @@ impl ElkEdgeSection {
 
     pub fn set_end_y(&mut self, value: f64) {
         self.end_y = value;
+    }
+
+    /// Java `ElkEdgeSection.setStartLocation`.
+    pub fn set_start_location(&mut self, x: f64, y: f64) {
+        self.start_x = x;
+        self.start_y = y;
+    }
+
+    /// Java `ElkEdgeSection.setEndLocation`.
+    pub fn set_end_location(&mut self, x: f64, y: f64) {
+        self.end_x = x;
+        self.end_y = y;
     }
 
     pub fn bend_points(&mut self) -> &mut Vec<ElkBendPointRef> {

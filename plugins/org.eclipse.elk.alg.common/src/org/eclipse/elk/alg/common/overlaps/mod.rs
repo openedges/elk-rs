@@ -169,6 +169,7 @@ impl RectangleStripOverlapRemover {
             }
 
             let curr_rect = current_node.rectangle;
+            // `BTreeSet::insert` keeps the node that is in the set, as Java `TreeSet.add` does.
             intersecting_nodes.insert(RightBorderKey {
                 right: curr_rect.x + curr_rect.width,
                 index: current_index,
@@ -211,9 +212,12 @@ struct RightBorderKey {
     index: usize,
 }
 
+// Java keeps the intersecting nodes in a `TreeSet` that compares only the right borders. Of
+// the nodes with one right border, the set keeps the node that was added first, and a node
+// that is added later does not overlap the nodes that come after it.
 impl PartialEq for RightBorderKey {
     fn eq(&self, other: &Self) -> bool {
-        self.index == other.index && self.right.total_cmp(&other.right) == Ordering::Equal
+        self.right.total_cmp(&other.right) == Ordering::Equal
     }
 }
 
@@ -227,10 +231,7 @@ impl PartialOrd for RightBorderKey {
 
 impl Ord for RightBorderKey {
     fn cmp(&self, other: &Self) -> Ordering {
-        match self.right.total_cmp(&other.right) {
-            Ordering::Equal => self.index.cmp(&other.index),
-            ordering => ordering,
-        }
+        self.right.total_cmp(&other.right)
     }
 }
 

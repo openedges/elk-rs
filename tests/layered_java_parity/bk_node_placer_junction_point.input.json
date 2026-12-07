@@ -1,0 +1,221 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered"
+  },
+  "children": [
+    {
+      "id": "n0",
+      "width": 80,
+      "height": 80,
+      "ports": [
+        {
+          "id": "n0p3",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.port.side": "EAST"
+          }
+        }
+      ],
+      "layoutOptions": {
+        "elk.portConstraints": "FIXED_SIDE"
+      }
+    },
+    {
+      "id": "n1",
+      "width": 80,
+      "height": 80,
+      "ports": [
+        {
+          "id": "n1p6",
+          "width": 5,
+          "height": 5
+        },
+        {
+          "id": "n1p7",
+          "width": 5,
+          "height": 5
+        }
+      ],
+      "layoutOptions": {
+        "elk.portConstraints": "FIXED_SIDE"
+      }
+    },
+    {
+      "id": "n3",
+      "width": 100,
+      "height": 100,
+      "ports": [
+        {
+          "id": "n3p9",
+          "width": 5,
+          "height": 5
+        },
+        {
+          "id": "n3p11",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.port.side": "EAST"
+          }
+        },
+        {
+          "id": "n3p12",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.port.side": "EAST"
+          }
+        },
+        {
+          "id": "n3p13",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.port.side": "EAST"
+          }
+        }
+      ],
+      "layoutOptions": {
+        "elk.portConstraints": "FIXED_SIDE"
+      }
+    },
+    {
+      "id": "n4",
+      "width": 60,
+      "height": 60
+    },
+    {
+      "id": "n5",
+      "width": 60,
+      "height": 60,
+      "ports": [
+        {
+          "id": "n5p17",
+          "width": 5,
+          "height": 5
+        },
+        {
+          "id": "n5p18",
+          "width": 5,
+          "height": 5
+        }
+      ],
+      "layoutOptions": {
+        "elk.portConstraints": "FIXED_SIDE"
+      }
+    },
+    {
+      "id": "n6",
+      "width": 60,
+      "height": 60,
+      "ports": [
+        {
+          "id": "n6p20",
+          "width": 5,
+          "height": 5
+        },
+        {
+          "id": "n6p21",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.port.side": "EAST"
+          }
+        },
+        {
+          "id": "n6p22",
+          "width": 5,
+          "height": 5
+        }
+      ],
+      "layoutOptions": {
+        "elk.portConstraints": "FIXED_SIDE"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "n3p13"
+      ],
+      "targets": [
+        "n6p21"
+      ]
+    },
+    {
+      "id": "e3",
+      "sources": [
+        "n6p20"
+      ],
+      "targets": [
+        "n3p12"
+      ]
+    },
+    {
+      "id": "e5",
+      "sources": [
+        "n3p9"
+      ],
+      "targets": [
+        "n0p3"
+      ]
+    },
+    {
+      "id": "e10",
+      "sources": [
+        "n6p21"
+      ],
+      "targets": [
+        "n5"
+      ]
+    },
+    {
+      "id": "e11",
+      "sources": [
+        "n3p13"
+      ],
+      "targets": [
+        "n6p20"
+      ]
+    },
+    {
+      "id": "e12",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n4"
+      ]
+    },
+    {
+      "id": "e13",
+      "sources": [
+        "n1p7"
+      ],
+      "targets": [
+        "n0p3"
+      ]
+    },
+    {
+      "id": "e15",
+      "sources": [
+        "n5p17"
+      ],
+      "targets": [
+        "n3"
+      ]
+    },
+    {
+      "id": "e16",
+      "sources": [
+        "n5p18"
+      ],
+      "targets": [
+        "n0"
+      ]
+    }
+  ]
+}

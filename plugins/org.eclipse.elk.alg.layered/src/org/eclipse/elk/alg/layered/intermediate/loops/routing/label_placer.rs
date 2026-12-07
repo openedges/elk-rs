@@ -42,10 +42,11 @@ impl LabelPlacer {
         };
 
         assign_sides_and_alignments(&loops, ordering_strategy);
-        if let Some(label_manager) = label_manager {
-            for sl_loop in &loops {
+        for sl_loop in &loops {
+            if let Some(label_manager) = label_manager {
                 manage_labels(sl_loop, node_size, &node_margin, label_manager);
             }
+            compute_coordinates(sl_loop, node_size);
         }
     }
 
@@ -169,6 +170,55 @@ fn update_margins_with_point(
     margins.right = margins.right.max(point.x - node_size.x);
     margins.top = margins.top.max(-point.y);
     margins.bottom = margins.bottom.max(point.y - node_size.y);
+}
+
+/// Java `LabelPlacer.computeCoordinates`: the coordinate of the labels along their side. The
+/// routing slot assigner compares these coordinates to find labels that overlap; the router sets
+/// the other coordinate.
+fn compute_coordinates(sl_loop: &SelfHyperLoopRef, node_size: KVector) {
+    let (alignment, align_ref, label_size) = {
+        let sl_loop_guard = sl_loop.lock();
+        let Some(sl_labels) = sl_loop_guard.sl_labels() else {
+            return;
+        };
+        (
+            sl_labels.alignment(),
+            sl_labels.alignment_reference_sl_port(),
+            *sl_labels.size(),
+        )
+    };
+    let reference = align_ref.map(|sl_port| {
+        let l_port = sl_port.lock().l_port().clone();
+        let mut l_port_guard = l_port.lock();
+        (
+            *l_port_guard.shape().position_ref(),
+            *l_port_guard.anchor_ref(),
+        )
+    });
+
+    let mut sl_loop_guard = sl_loop.lock();
+    let Some(sl_labels) = sl_loop_guard.sl_labels_mut() else {
+        return;
+    };
+    let position = sl_labels.position_mut();
+    match alignment {
+        Alignment::Center => position.x = (node_size.x - label_size.x) / 2.0,
+        Alignment::Left => {
+            if let Some((port_position, anchor)) = reference {
+                position.x = port_position.x + anchor.x;
+            }
+        }
+        Alignment::Right => {
+            if let Some((port_position, anchor)) = reference {
+                position.x = port_position.x + anchor.x - label_size.x;
+            }
+        }
+        Alignment::Top => {
+            if let Some((port_position, anchor)) = reference {
+                position.y = port_position.y + anchor.y;
+            }
+        }
+    }
 }
 
 fn compute_loop_label_placement(
@@ -553,10 +603,12 @@ fn sl_port_side(sl_port: &SelfLoopPortRef) -> PortSide {
     side
 }
 
+/// The y coordinate of the port position. Java compares `getLPort().getPosition().y` of the
+/// leftmost and the rightmost port, without the anchor.
 fn sl_port_y(sl_port: &SelfLoopPortRef) -> f64 {
     let port_guard = sl_port.lock();
     let l_port = port_guard.l_port().clone();
     drop(port_guard);
     let mut l_port_guard = l_port.lock();
-    l_port_guard.shape().position_ref().y + l_port_guard.anchor_ref().y
+    l_port_guard.shape().position_ref().y
 }

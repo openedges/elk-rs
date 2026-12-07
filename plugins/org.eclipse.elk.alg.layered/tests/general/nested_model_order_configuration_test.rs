@@ -96,6 +96,8 @@ fn assert_refused(graph: &ElkNodeRef, option_id: &str, value_str: &str) {
     let err = catch_unwind(AssertUnwindSafe(|| layout(graph)))
         .expect_err("expected UnsupportedConfigurationException");
     let message = panic_message(err);
+    // Java names the option with its own id (`option.getId()`).
+    let option_id = LayeredOptions::java_id(option_id);
     assert!(
         message.contains(&format!("Node '{NESTED_ID}' sets {option_id} {value_str}")),
         "unexpected message: {message}"

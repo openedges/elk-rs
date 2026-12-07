@@ -1,0 +1,78 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered"
+  },
+  "children": [
+    {
+      "id": "n3",
+      "layoutOptions": {
+        "elk.portConstraints": "FIXED_POS"
+      },
+      "ports": [
+        {
+          "id": "n3p1",
+          "width": 5.0,
+          "height": 5.0,
+          "x": -5.0,
+          "y": 0.0
+        }
+      ],
+      "x": 41.0,
+      "y": 12.0,
+      "width": 0.0,
+      "height": 0.0
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "n3p1"
+      ],
+      "targets": [
+        "n3"
+      ],
+      "labels": [
+        {
+          "id": "l0",
+          "text": "l",
+          "width": 12.0,
+          "height": 8.0,
+          "x": 12.0,
+          "y": 14.5
+        }
+      ],
+      "sections": [
+        {
+          "id": "e0_s0",
+          "startPoint": {
+            "x": 36.0,
+            "y": 14.5
+          },
+          "endPoint": {
+            "x": 41.0,
+            "y": 12.0
+          },
+          "bendPoints": [
+            {
+              "x": 26.0,
+              "y": 14.5
+            },
+            {
+              "x": 26.0,
+              "y": 12.0
+            }
+          ],
+          "incomingShape": "n3p1",
+          "outgoingShape": "n3"
+        }
+      ],
+      "container": "root"
+    }
+  ],
+  "x": 0.0,
+  "y": 0.0,
+  "width": 53.0,
+  "height": 34.5
+}

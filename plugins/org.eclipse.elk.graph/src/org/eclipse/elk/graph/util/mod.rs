@@ -4,8 +4,8 @@ use std::sync::OnceLock;
 use rustc_hash::FxHashMap;
 
 use crate::org::eclipse::elk::graph::{
-    ElkConnectableShapeRef, ElkEdgeRef, ElkGraphElementRef, ElkGraphFactory, ElkLabelRef,
-    ElkNodeRef, ElkPortRef,
+    ElkConnectableShapeRef, ElkEdgeRef, ElkEdgeSectionRef, ElkGraphElementRef, ElkGraphFactory,
+    ElkLabelRef, ElkNodeRef, ElkPortRef,
 };
 
 pub mod elk_mutex;
@@ -168,6 +168,46 @@ impl ElkGraphUtil {
         }
         Self::update_containment(&edge);
         edge
+    }
+
+    /// Java `ElkGraphUtil.createEdgeSection`: creates a new edge section and adds it to the
+    /// given edge.
+    pub fn create_edge_section(edge: &ElkEdgeRef) -> ElkEdgeSectionRef {
+        let section = ElkGraphFactory::instance().create_elk_edge_section();
+        edge.borrow_mut().sections().add(section.clone());
+        section
+    }
+
+    /// Java `ElkGraphUtil.firstEdgeSection`: returns the first edge section of the edge, or
+    /// creates one if there is none. `reset_section` removes the bend points and resets the
+    /// start and end location of an existing first section; `remove_other_sections` removes
+    /// every section but the first one.
+    pub fn first_edge_section(
+        edge: &ElkEdgeRef,
+        reset_section: bool,
+        remove_other_sections: bool,
+    ) -> ElkEdgeSectionRef {
+        let first = edge.borrow_mut().sections().get(0);
+        let Some(section) = first else {
+            return Self::create_edge_section(edge);
+        };
+
+        if reset_section {
+            let mut section_mut = section.borrow_mut();
+            section_mut.bend_points().clear();
+            section_mut.set_start_location(0.0, 0.0);
+            section_mut.set_end_location(0.0, 0.0);
+        }
+
+        if remove_other_sections {
+            let mut edge_mut = edge.borrow_mut();
+            let sections = edge_mut.sections();
+            while sections.len() > 1 {
+                sections.remove_last();
+            }
+        }
+
+        section
     }
 
     pub fn update_containment(edge: &ElkEdgeRef) {
@@ -378,6 +418,49 @@ impl ElkGraphUtil {
             ElkConnectableShapeRef::Port(port) => Some(port.clone()),
             _ => None,
         }
+    }
+
+    /// Java `ElkGraphUtil.getSourceNode`: the source node of a simple edge, whether the source
+    /// is a port or a node. Like Java, fails for an edge that does not have exactly one source
+    /// and one target.
+    pub fn get_source_node(simple_edge: &ElkEdgeRef) -> Option<ElkNodeRef> {
+        Self::connectable_shape_to_node(&Self::simple_edge_end(simple_edge, true))
+    }
+
+    /// Java `ElkGraphUtil.getTargetNode`: the target node of a simple edge.
+    pub fn get_target_node(simple_edge: &ElkEdgeRef) -> Option<ElkNodeRef> {
+        Self::connectable_shape_to_node(&Self::simple_edge_end(simple_edge, false))
+    }
+
+    /// Java `ElkGraphUtil.getSourcePort`: the source port of a simple edge, `None` if the edge
+    /// starts at a node.
+    pub fn get_source_port(
+        simple_edge: &ElkEdgeRef,
+    ) -> Option<crate::org::eclipse::elk::graph::ElkPortRef> {
+        Self::connectable_shape_to_port(&Self::simple_edge_end(simple_edge, true))
+    }
+
+    /// Java `ElkGraphUtil.getTargetPort`: the target port of a simple edge, `None` if the edge
+    /// ends at a node.
+    pub fn get_target_port(
+        simple_edge: &ElkEdgeRef,
+    ) -> Option<crate::org::eclipse::elk::graph::ElkPortRef> {
+        Self::connectable_shape_to_port(&Self::simple_edge_end(simple_edge, false))
+    }
+
+    /// The check that the four Java accessors above share:
+    /// `throw new IllegalArgumentException("Passed edge is not 'simple'.")`.
+    fn simple_edge_end(simple_edge: &ElkEdgeRef, source: bool) -> ElkConnectableShapeRef {
+        let edge = simple_edge.borrow();
+        if edge.sources_ro().len() != 1 || edge.targets_ro().len() != 1 {
+            panic!("Passed edge is not 'simple'.");
+        }
+        let end = if source {
+            edge.sources_ro().get(0)
+        } else {
+            edge.targets_ro().get(0)
+        };
+        end.expect("a simple edge has one source and one target")
     }
 
     pub fn containing_graph(element: &ElkGraphElementRef) -> Option<ElkNodeRef> {

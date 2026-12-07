@@ -45,6 +45,14 @@ impl LongestPathSourceLayerer {
         if index < self.node_heights.len() && self.node_heights[index] >= 0 {
             return self.node_heights[index];
         }
+        if index < self.node_heights.len() {
+            // Java gives a node its height only after visiting its neighbours, so it visits a
+            // node of a cycle again and again until it ends with a `StackOverflowError`.
+            if self.node_heights[index] == IN_PROGRESS {
+                panic!("{CYCLE_MESSAGE}");
+            }
+            self.node_heights[index] = IN_PROGRESS;
+        }
 
         let ports = node.lock().ports().clone();
 
@@ -145,3 +153,9 @@ impl ILayoutPhase<LayeredPhases, LGraph> for LongestPathSourceLayerer {
 fn node_index(node: &LNodeRef) -> usize {
     node.lock().shape().graph_element().id as usize
 }
+
+/// The height of a node whose neighbours are being visited.
+const IN_PROGRESS: i32 = -2;
+const CYCLE_MESSAGE: &str =
+    "org.eclipse.elk.core.UnsupportedGraphException: The longest path source layerer \
+     found a cycle: the cycle breaker left edges that lead back to a node.";

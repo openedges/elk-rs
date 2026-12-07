@@ -1,5 +1,6 @@
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_processor::ILayoutProcessor;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::CoreOptions;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::{java_max, java_min};
 use org_eclipse_elk_core::org::eclipse::elk::core::util::IElkProgressMonitor;
 
 use crate::org::eclipse::elk::alg::layered::graph::{LGraph, NodeType as LNodeType};
@@ -33,7 +34,6 @@ impl ILayoutProcessor<LGraph> for InteractiveExternalPortPositioner {
         let mut max_x = f64::NEG_INFINITY;
         let mut min_y = f64::INFINITY;
         let mut max_y = f64::NEG_INFINITY;
-
         let nodes = graph.layerless_nodes();
         for node_ref in nodes {
             {
@@ -42,11 +42,10 @@ impl ILayoutProcessor<LGraph> for InteractiveExternalPortPositioner {
                     let pos = *node.shape().position();
                     let size = *node.shape().size();
                     let margins = node.get_property(CoreOptions::MARGINS).unwrap_or_default();
-
-                    min_x = min_x.min(pos.x - margins.left);
-                    max_x = max_x.max(pos.x + size.x + margins.right);
-                    min_y = min_y.min(pos.y - margins.top);
-                    max_y = max_y.max(pos.y + size.y + margins.bottom);
+                    min_x = java_min(min_x, pos.x - margins.left);
+                    max_x = java_max(max_x, pos.x + size.x + margins.right);
+                    min_y = java_min(min_y, pos.y - margins.top);
+                    max_y = java_max(max_y, pos.y + size.y + margins.bottom);
                 }
             }
         }
@@ -68,116 +67,92 @@ impl ILayoutProcessor<LGraph> for InteractiveExternalPortPositioner {
                     node.get_property(InternalProperties::IN_LAYER_CONSTRAINT),
                 )
             };
-            if node_type != LNodeType::ExternalPort {
-                continue;
+            match node_type {
+                LNodeType::Normal => continue,
+                LNodeType::ExternalPort => {}
+                other => panic!(
+                    "The node type {} is not supported by the class org.eclipse.elk.alg.layered.intermediate.InteractiveExternalPortPositioner",
+                    other.name()
+                ),
             }
 
-            // Computed with no guard held: each of these walks the node's own
-            // edges and locks whatever it finds, including, legitimately, the
-            // node itself.
-            let mut x_from = None;
-            let mut y_from = None;
-            match layer_constraint {
-                // WEST port — positioned left of all nodes.
-                Some(LayerConstraint::FirstSeparate) => {
-                    y_from = Self::find_y_from_targets(node_ref);
+            // Java checks the constraints in this order and stops at the first that applies.
+            // The helpers run with no guard held: each of them walks the node's own edges and
+            // locks whatever it finds, including, legitimately, the node itself.
+            if layer_constraint == Some(LayerConstraint::FirstSeparate) {
+                // WEST port: left of all nodes.
+                let y = Self::find_y_from_targets(node_ref);
+                let mut node = node_ref.lock();
+                node.shape().position().x = min_x - ARBITRARY_SPACING;
+                if let Some(y) = y {
+                    node.shape().position().y = y;
                 }
-                // EAST port — positioned right of all nodes.
-                Some(LayerConstraint::LastSeparate) => {
-                    y_from = Self::find_y_from_sources(node_ref);
+            } else if layer_constraint == Some(LayerConstraint::LastSeparate) {
+                // EAST port: right of all nodes.
+                let y = Self::find_y_from_sources(node_ref);
+                let mut node = node_ref.lock();
+                node.shape().position().x = max_x + ARBITRARY_SPACING;
+                if let Some(y) = y {
+                    node.shape().position().y = y;
                 }
-                _ => {}
-            }
-            if matches!(
-                in_layer_constraint,
-                Some(InLayerConstraint::Top) | Some(InLayerConstraint::Bottom)
-            ) {
-                x_from = Self::find_north_south_x(node_ref);
-            }
-
-            let mut node = node_ref.lock();
-            match layer_constraint {
-                Some(LayerConstraint::FirstSeparate) => {
-                    node.shape().position().x = min_x - ARBITRARY_SPACING;
-                    if let Some(y) = y_from {
-                        node.shape().position().y = y;
-                    }
+            } else if let Some(
+                in_layer_constraint @ (InLayerConstraint::Top | InLayerConstraint::Bottom),
+            ) = in_layer_constraint
+            {
+                // NORTH or SOUTH port.
+                let x = Self::find_north_south_x(node_ref);
+                let mut node = node_ref.lock();
+                if let Some(x) = x {
+                    node.shape().position().x = x + ARBITRARY_SPACING;
                 }
-                Some(LayerConstraint::LastSeparate) => {
-                    node.shape().position().x = max_x + ARBITRARY_SPACING;
-                    if let Some(y) = y_from {
-                        node.shape().position().y = y;
-                    }
-                }
-                _ => {}
-            }
-            match in_layer_constraint {
-                // NORTH port
-                Some(InLayerConstraint::Top) => {
-                    if let Some(x) = x_from {
-                        node.shape().position().x = x + ARBITRARY_SPACING;
-                    }
-                    node.shape().position().y = min_y - ARBITRARY_SPACING;
-                }
-                // SOUTH port
-                Some(InLayerConstraint::Bottom) => {
-                    if let Some(x) = x_from {
-                        node.shape().position().x = x + ARBITRARY_SPACING;
-                    }
-                    node.shape().position().y = max_y + ARBITRARY_SPACING;
-                }
-                _ => {}
+                node.shape().position().y = if in_layer_constraint == InLayerConstraint::Top {
+                    min_y - ARBITRARY_SPACING
+                } else {
+                    max_y + ARBITRARY_SPACING
+                };
             }
         }
     }
 }
 
 impl InteractiveExternalPortPositioner {
-    /// Find Y coordinate for WEST ports by looking at target nodes
+    /// Y coordinate for a WEST port (Java `findYCoordinate(node, e -> e.getTarget().getNode())`).
     fn find_y_from_targets(
         node_ref: &crate::org::eclipse::elk::alg::layered::graph::LNodeRef,
     ) -> Option<f64> {
-        let edges = node_ref.lock().outgoing_edges();
-        for edge_ref in edges {
-            let target_port = edge_ref.lock().target();
-            let Some(target_port) = target_port else {
-                continue;
-            };
-            let target_node_ref = target_port.lock().node();
-            let Some(target_node_ref) = target_node_ref else {
-                continue;
-            };
-            let mut target_node = target_node_ref.lock();
-            let pos = *target_node.shape().position();
-            let size = *target_node.shape().size();
-            return Some(pos.y + size.y / 2.0);
-        }
-        None
+        Self::find_y_coordinate(node_ref, |edge| {
+            edge.lock().target().and_then(|port| port.lock().node())
+        })
     }
 
-    /// Find Y coordinate for EAST ports by looking at source nodes
+    /// Y coordinate for an EAST port (Java `findYCoordinate(node, e -> e.getSource().getNode())`).
     fn find_y_from_sources(
         node_ref: &crate::org::eclipse::elk::alg::layered::graph::LNodeRef,
     ) -> Option<f64> {
-        let edges = node_ref.lock().incoming_edges();
-        for edge_ref in edges {
-            let source_port = edge_ref.lock().source();
-            let Some(source_port) = source_port else {
-                continue;
-            };
-            let source_node_ref = source_port.lock().node();
-            let Some(source_node_ref) = source_node_ref else {
-                continue;
-            };
-            let mut source_node = source_node_ref.lock();
-            let pos = *source_node.shape().position();
-            let size = *source_node.shape().size();
-            return Some(pos.y + size.y / 2.0);
-        }
-        None
+        Self::find_y_coordinate(node_ref, |edge| {
+            edge.lock().source().and_then(|port| port.lock().node())
+        })
     }
 
-    /// Find X coordinate for NORTH/SOUTH ports
+    /// Java `findYCoordinate`: the vertical centre of the node at the given end of the first
+    /// edge of the dummy. Java visits the incoming edges of a port before its outgoing ones, so
+    /// for an edge that ends at the dummy the node is the dummy itself.
+    fn find_y_coordinate(
+        node_ref: &crate::org::eclipse::elk::alg::layered::graph::LNodeRef,
+        other_node: impl Fn(
+            &crate::org::eclipse::elk::alg::layered::graph::LEdgeRef,
+        ) -> Option<crate::org::eclipse::elk::alg::layered::graph::LNodeRef>,
+    ) -> Option<f64> {
+        let edges = node_ref.lock().connected_edges();
+        let other = other_node(edges.first()?)?;
+        let mut other = other.lock();
+        let pos = *other.shape().position();
+        let size = *other.shape().size();
+        Some(pos.y + size.y / 2.0)
+    }
+
+    /// Java `findNorthSouthPortXCoordinate`: the left border of the targets of the dummy's port,
+    /// or else the right border of its sources.
     fn find_north_south_x(
         node_ref: &crate::org::eclipse::elk::alg::layered::graph::LNodeRef,
     ) -> Option<f64> {
@@ -186,42 +161,45 @@ impl InteractiveExternalPortPositioner {
             let port = port_ref.lock();
             (port.outgoing_edges().clone(), port.incoming_edges().clone())
         };
-        let mut min = f64::INFINITY;
-        for edge_ref in outgoing {
-            let target_port = edge_ref.lock().target();
-            let Some(target_port) = target_port else {
-                continue;
-            };
-            let target_node = target_port.lock().node();
-            let Some(target_node) = target_node else {
-                continue;
-            };
-            let mut node = target_node.lock();
-            let x = node.shape().position().x;
-            let margins = node.get_property(CoreOptions::MARGINS).unwrap_or_default();
-            min = min.min(x - margins.left);
+        if !outgoing.is_empty() && !incoming.is_empty() {
+            panic!(
+                "Interactive layout does not support NORTH/SOUTH ports with incoming _and_ outgoing edges."
+            );
         }
-        if min != f64::INFINITY {
+
+        if !outgoing.is_empty() {
+            let mut min = f64::INFINITY;
+            for edge_ref in outgoing {
+                let target_node = edge_ref
+                    .lock()
+                    .target()
+                    .and_then(|port| port.lock().node())
+                    .expect("edge target node");
+                let mut node = target_node.lock();
+                let x = node.shape().position().x;
+                let margins = node.get_property(CoreOptions::MARGINS).unwrap_or_default();
+                min = java_min(min, x - margins.left);
+            }
             return Some(min);
         }
 
-        let mut max = f64::NEG_INFINITY;
-        for edge_ref in incoming {
-            let source_port = edge_ref.lock().source();
-            let Some(source_port) = source_port else {
-                continue;
-            };
-            let source_node = source_port.lock().node();
-            let Some(source_node) = source_node else {
-                continue;
-            };
-            let mut node = source_node.lock();
-            let x = node.shape().position().x;
-            let width = node.shape().size().x;
-            let margins = node.get_property(CoreOptions::MARGINS).unwrap_or_default();
-            max = max.max(x + width + margins.right);
+        if !incoming.is_empty() {
+            let mut max = f64::NEG_INFINITY;
+            for edge_ref in incoming {
+                let source_node = edge_ref
+                    .lock()
+                    .source()
+                    .and_then(|port| port.lock().node())
+                    .expect("edge source node");
+                let mut node = source_node.lock();
+                let x = node.shape().position().x;
+                let width = node.shape().size().x;
+                let margins = node.get_property(CoreOptions::MARGINS).unwrap_or_default();
+                max = java_max(max, x + width + margins.right);
+            }
+            return Some(max);
         }
-        (max != f64::NEG_INFINITY).then_some(max)
+        None
     }
 }
 

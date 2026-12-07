@@ -1,0 +1,44 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "mrtree"
+  },
+  "children": [
+    {
+      "id": "a",
+      "width": 30,
+      "height": 30
+    },
+    {
+      "id": "b",
+      "width": 30,
+      "height": 30
+    },
+    {
+      "id": "c",
+      "width": 30,
+      "height": 30
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "a"
+      ],
+      "targets": [
+        "b"
+      ]
+    },
+    {
+      "id": "h",
+      "sources": [
+        "a",
+        "b"
+      ],
+      "targets": [
+        "c"
+      ]
+    }
+  ]
+}

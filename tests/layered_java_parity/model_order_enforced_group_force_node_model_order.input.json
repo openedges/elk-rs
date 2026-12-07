@@ -1,0 +1,411 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.layered.considerModelOrder.strategy": "PREFER_NODES",
+    "elk.layered.considerModelOrder.groupModelOrder.cmGroupOrderStrategy": "ENFORCED",
+    "elk.layered.crossingMinimization.forceNodeModelOrder": true
+  },
+  "children": [
+    {
+      "id": "n0",
+      "width": 37,
+      "height": 47,
+      "layoutOptions": {
+        "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 2
+      },
+      "ports": [
+        {
+          "id": "n0p0",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 3
+          }
+        },
+        {
+          "id": "n0p1",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 1
+          }
+        },
+        {
+          "id": "n0p2",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "n1",
+      "width": 49,
+      "height": 36,
+      "layoutOptions": {
+        "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 11
+      }
+    },
+    {
+      "id": "n2",
+      "width": 40,
+      "height": 20,
+      "layoutOptions": {
+        "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 6
+      },
+      "ports": [
+        {
+          "id": "n2p0",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 3
+          }
+        },
+        {
+          "id": "n2p1",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 11
+          }
+        }
+      ]
+    },
+    {
+      "id": "n3",
+      "width": 22,
+      "height": 20,
+      "layoutOptions": {
+        "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 2
+      },
+      "ports": [
+        {
+          "id": "n3p0",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 11
+          }
+        }
+      ]
+    },
+    {
+      "id": "n4",
+      "width": 27,
+      "height": 50,
+      "layoutOptions": {
+        "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 12
+      },
+      "ports": [
+        {
+          "id": "n4p0",
+          "width": 5,
+          "height": 5
+        }
+      ]
+    },
+    {
+      "id": "n5",
+      "width": 41,
+      "height": 21,
+      "layoutOptions": {
+        "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 6
+      }
+    },
+    {
+      "id": "n6",
+      "width": 48,
+      "height": 28,
+      "layoutOptions": {
+        "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 0
+      },
+      "ports": [
+        {
+          "id": "n6p0",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 11
+          }
+        },
+        {
+          "id": "n6p1",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 3
+          }
+        },
+        {
+          "id": "n6p2",
+          "width": 5,
+          "height": 5
+        }
+      ]
+    },
+    {
+      "id": "n7",
+      "width": 32,
+      "height": 33,
+      "layoutOptions": {
+        "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 0
+      },
+      "ports": [
+        {
+          "id": "n7p0",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 6
+          }
+        },
+        {
+          "id": "n7p1",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 7
+          }
+        }
+      ]
+    },
+    {
+      "id": "n8",
+      "width": 20,
+      "height": 28,
+      "layoutOptions": {
+        "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 1
+      },
+      "ports": [
+        {
+          "id": "n8p0",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 3
+          }
+        },
+        {
+          "id": "n8p1",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 7
+          }
+        },
+        {
+          "id": "n8p2",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 12
+          }
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "ne0",
+      "sources": [
+        "n8p1"
+      ],
+      "targets": [
+        "n6p0"
+      ],
+      "layoutOptions": {
+        "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 3
+      }
+    },
+    {
+      "id": "ne1",
+      "sources": [
+        "n0p0"
+      ],
+      "targets": [
+        "n2"
+      ],
+      "layoutOptions": {
+        "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 12
+      }
+    },
+    {
+      "id": "ne2",
+      "sources": [
+        "n6p0"
+      ],
+      "targets": [
+        "n8p1"
+      ]
+    },
+    {
+      "id": "ne3",
+      "sources": [
+        "n4"
+      ],
+      "targets": [
+        "n8p0"
+      ]
+    },
+    {
+      "id": "ne4",
+      "sources": [
+        "n6p2"
+      ],
+      "targets": [
+        "n4"
+      ],
+      "layoutOptions": {
+        "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 12
+      }
+    },
+    {
+      "id": "ne5",
+      "sources": [
+        "n0p1"
+      ],
+      "targets": [
+        "n6p0"
+      ]
+    },
+    {
+      "id": "ne6",
+      "sources": [
+        "n0p0"
+      ],
+      "targets": [
+        "n1"
+      ]
+    },
+    {
+      "id": "ne7",
+      "sources": [
+        "n7"
+      ],
+      "targets": [
+        "n8"
+      ]
+    },
+    {
+      "id": "ne8",
+      "sources": [
+        "n3"
+      ],
+      "targets": [
+        "n0"
+      ]
+    },
+    {
+      "id": "ne9",
+      "sources": [
+        "n6p1"
+      ],
+      "targets": [
+        "n3"
+      ]
+    },
+    {
+      "id": "ne10",
+      "sources": [
+        "n0p2"
+      ],
+      "targets": [
+        "n4p0"
+      ]
+    },
+    {
+      "id": "ne11",
+      "sources": [
+        "n0p2"
+      ],
+      "targets": [
+        "n6p1"
+      ],
+      "layoutOptions": {
+        "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 12
+      }
+    },
+    {
+      "id": "ne12",
+      "sources": [
+        "n1"
+      ],
+      "targets": [
+        "n7"
+      ],
+      "layoutOptions": {
+        "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 0
+      }
+    },
+    {
+      "id": "ne13",
+      "sources": [
+        "n1"
+      ],
+      "targets": [
+        "n8"
+      ],
+      "layoutOptions": {
+        "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 11
+      }
+    },
+    {
+      "id": "ne14",
+      "sources": [
+        "n6p0"
+      ],
+      "targets": [
+        "n1"
+      ],
+      "layoutOptions": {
+        "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 7
+      }
+    },
+    {
+      "id": "ne15",
+      "sources": [
+        "n7p0"
+      ],
+      "targets": [
+        "n2p0"
+      ]
+    },
+    {
+      "id": "ne16",
+      "sources": [
+        "n6p2"
+      ],
+      "targets": [
+        "n7p1"
+      ]
+    },
+    {
+      "id": "ne17",
+      "sources": [
+        "n6p1"
+      ],
+      "targets": [
+        "n8p1"
+      ],
+      "layoutOptions": {
+        "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 12
+      }
+    },
+    {
+      "id": "ne18",
+      "sources": [
+        "n4"
+      ],
+      "targets": [
+        "n2p0"
+      ],
+      "layoutOptions": {
+        "elk.layered.considerModelOrder.groupModelOrder.crossingMinimizationId": 12
+      }
+    }
+  ]
+}

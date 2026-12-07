@@ -1,4 +1,5 @@
 pub mod alternating_layer_unzipper;
+pub mod bi_linked_hash_multi_map;
 pub mod breaking_point_info;
 pub mod breaking_point_inserter;
 pub mod breaking_point_processor;
@@ -109,7 +110,7 @@ pub use partition_postprocessor::PartitionPostprocessor;
 pub use partition_preprocessor::PartitionPreprocessor;
 pub use port_list_sorter::PortListSorter;
 pub use port_side_processor::PortSideProcessor;
-pub use preserveorder::CMGroupModelOrderCalculator;
+pub use preserveorder::{CMGroupModelOrderCalculator, ModelOrderGraphOptions};
 pub use reversed_edge_restorer::ReversedEdgeRestorer;
 pub use self_loop_port_restorer::SelfLoopPortRestorer;
 pub use self_loop_postprocessor::SelfLoopPostProcessor;

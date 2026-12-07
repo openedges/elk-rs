@@ -49,3 +49,38 @@ fn rank_with_out_of_bounds_index_returns_prefix_sum_up_to_max() {
 
     assert_eq!(ft.rank(usize::MAX), 3);
 }
+
+/// Java indexes its arrays with every position it is given. A counter that keeps the port
+/// positions as Java does fails where Java ends with an `ArrayIndexOutOfBoundsException`.
+#[test]
+fn position_outside_tree_fails_when_asked_to() {
+    fn fails(job: impl FnOnce(&mut BinaryIndexedTree) + std::panic::UnwindSafe) -> bool {
+        std::panic::catch_unwind(move || {
+            let mut tree = BinaryIndexedTree::new(2);
+            tree.set_fail_outside_tree(true);
+            job(&mut tree);
+        })
+        .is_err()
+    }
+
+    assert!(fails(|tree| tree.add(2)));
+    assert!(fails(|tree| tree.remove_all(2)));
+    assert!(fails(|tree| {
+        tree.rank(3);
+    }));
+    // `binarySums` has one element more than there are positions.
+    assert!(!fails(|tree| {
+        tree.add(1);
+        assert_eq!(tree.rank(2), 1);
+        tree.remove_all(1);
+    }));
+}
+
+#[test]
+fn position_outside_tree_is_ignored_by_default() {
+    let mut tree = BinaryIndexedTree::new(2);
+    tree.add(0);
+    tree.add(5);
+    tree.remove_all(5);
+    assert_eq!(tree.rank(7), 1);
+}

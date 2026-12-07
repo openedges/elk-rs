@@ -2,6 +2,8 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use org_eclipse_elk_core::org::eclipse::elk::core::options::Direction;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::java_max;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::java_min;
 
 use super::{CGroupRef, ICompactionAlgorithm, OneDimensionalCompactor};
 
@@ -23,10 +25,7 @@ impl ICompactionAlgorithm for LongestPathCompaction {
             };
             let reference_x = reference.borrow().hitbox.x;
             let offset_x = c_node.borrow().c_group_offset.x;
-            min_start_pos = min_start_pos.min(reference_x + offset_x);
-        }
-        if !min_start_pos.is_finite() {
-            min_start_pos = 0.0;
+            min_start_pos = java_min(min_start_pos, reference_x + offset_x);
         }
 
         let c_groups = compactor.c_graph.borrow().c_groups.clone();
@@ -92,15 +91,16 @@ impl ICompactionAlgorithm for LongestPathCompaction {
                     let inc_offset_x = inc_node.borrow().c_group_offset.x;
                     {
                         let mut inc_group_mut = inc_group.borrow_mut();
-                        inc_group_mut.start_pos = inc_group_mut
-                            .start_pos
-                            .max(node_start_pos + node_width + spacing - inc_offset_x);
+                        inc_group_mut.start_pos = java_max(
+                            inc_group_mut.start_pos,
+                            node_start_pos + node_width + spacing - inc_offset_x,
+                        );
                     }
 
                     if compactor.is_locked_node(&inc_node, compactor.direction) {
                         let locked_x = inc_node.borrow().hitbox.x - inc_offset_x;
                         let mut inc_group_mut = inc_group.borrow_mut();
-                        inc_group_mut.start_pos = inc_group_mut.start_pos.max(locked_x);
+                        inc_group_mut.start_pos = java_max(inc_group_mut.start_pos, locked_x);
                     }
 
                     let push_sink = {

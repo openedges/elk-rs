@@ -118,6 +118,9 @@ pub struct CrossMinSnapshot {
     layer_side_has_in_layer: Vec<bool>,
     /// Whether all edges touching East of layer `l` go strictly to West of layer `l+1` and vice versa
     layer_pure_bipartite: Vec<bool>,
+    /// Whether a crossing count can read the position of a port it did not index itself. See
+    /// [`CrossMinSnapshot::reads_stale_port_positions`].
+    reads_stale_port_positions: bool,
 
     // ── Port → incoming predecessor CSR (indexed by port ID) ─────────
     /// `port_in_offset[p]..port_in_offset[p+1]` indexes into `port_in_src`
@@ -318,6 +321,7 @@ impl CrossMinSnapshot {
         let mut port_has_in_layer_edge = vec![false; n_ports];
         let mut layer_side_has_in_layer = vec![false; n_layers * 2];
         let mut layer_pure_bipartite = vec![true; n_layers];
+        let mut reads_stale_port_positions = false;
         if n_layers > 0 {
             layer_pure_bipartite[n_layers - 1] = false;
         }
@@ -347,6 +351,7 @@ impl CrossMinSnapshot {
             for &other_pid in in_list.iter().chain(out_list.iter()) {
                 let o_usize = other_pid as usize;
                 if o_usize >= n_ports || port_refs_vec[o_usize].is_none() {
+                    reads_stale_port_positions = true;
                     if p_layer < n_layers {
                         layer_pure_bipartite[p_layer] = false;
                     }
@@ -357,6 +362,20 @@ impl CrossMinSnapshot {
                 }
                 let o_layer = node_layer[port_owner[o_usize] as usize] as usize;
                 let o_side = port_side[o_usize];
+                // The counts index the EAST ports of the left layer and the WEST ports of the
+                // right layer (between two layers), or the ports of one side (inside a layer).
+                let both_ends_indexed = if o_layer == p_layer {
+                    p_side == o_side && matches!(p_side, PortSide::East | PortSide::West)
+                } else if o_layer == p_layer + 1 {
+                    p_side == PortSide::East && o_side == PortSide::West
+                } else if o_layer + 1 == p_layer {
+                    p_side == PortSide::West && o_side == PortSide::East
+                } else {
+                    false
+                };
+                if !both_ends_indexed {
+                    reads_stale_port_positions = true;
+                }
                 if o_layer == p_layer {
                     port_has_in_layer_edge[pid] = true;
                     if p_side == PortSide::West {
@@ -681,6 +700,7 @@ impl CrossMinSnapshot {
             port_single_non_in_layer_edge,
             layer_side_has_in_layer,
             layer_pure_bipartite,
+            reads_stale_port_positions,
             port_in_offset,
             port_in_src,
             port_out_offset,
@@ -1094,6 +1114,22 @@ impl CrossMinSnapshot {
         };
         let idx = layer_idx * 2 + offset;
         idx < self.layer_side_has_in_layer.len() && self.layer_side_has_in_layer[idx]
+    }
+
+    /// Whether the graph has an edge with an end that the crossing counts do not index: an edge
+    /// between two layers that does not run from an EAST port to a WEST port, or an edge inside
+    /// a layer with its ends on different sides. A port with incoming and outgoing edges on a
+    /// node with free port sides gives such an edge.
+    ///
+    /// Java's `CrossingsCounter` reads the position of every edge end from its `portPositions`
+    /// array. For such an end it reads what an earlier count left there, and it ends with an
+    /// `ArrayIndexOutOfBoundsException` if that position is outside the index tree. The result
+    /// then depends on every earlier write to the array, so the counters write it exactly as
+    /// Java does: no deferred port order, no count that skips or renumbers positions, and one
+    /// array for `HyperedgeCrossingsCounter` and `CrossingsCounter` as in `AllCrossingsCounter`.
+    #[inline]
+    pub fn reads_stale_port_positions(&self) -> bool {
+        self.reads_stale_port_positions
     }
 
     /// Whether every edge between East of `left_layer` and West of `left_layer + 1` is strictly bipartite.

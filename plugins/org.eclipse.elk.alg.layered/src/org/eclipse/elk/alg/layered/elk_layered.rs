@@ -858,9 +858,16 @@ impl ElkLayered {
                 .get_property(LayeredOptions::CROSSING_MINIMIZATION_STRATEGY)
                 .unwrap_or(CrossingMinimizationStrategy::LayerSweep);
             if child_crossing_minimization != root_crossing_minimization {
+                // Java names the strategy and prints the child graph.
+                let strategy = match child_crossing_minimization {
+                    CrossingMinimizationStrategy::LayerSweep => "LAYER_SWEEP",
+                    CrossingMinimizationStrategy::MedianLayerSweep => "MEDIAN_LAYER_SWEEP",
+                    CrossingMinimizationStrategy::Interactive => "INTERACTIVE",
+                    CrossingMinimizationStrategy::None => "NONE",
+                };
                 panic!(
-                    "The hierarchy aware processor {:?} in a child graph is only allowed if the root graph uses the same processor.",
-                    child_crossing_minimization
+                    "org.eclipse.elk.core.UnsupportedGraphException: The hierarchy aware processor {} in child node {} is only allowed if the root node specifies the same hierarchical processor.",
+                    strategy, *graph_guard
                 );
             }
             graph_guard.set_property(

@@ -1,0 +1,50 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "stress",
+    "elk.stress.dimension": "X"
+  },
+  "children": [
+    {
+      "id": "a",
+      "width": 30,
+      "height": 30,
+      "x": 0,
+      "y": 0
+    },
+    {
+      "id": "b",
+      "width": 30,
+      "height": 30,
+      "x": 50,
+      "y": 40
+    },
+    {
+      "id": "c",
+      "width": 30,
+      "height": 30,
+      "x": 100,
+      "y": 0
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "a"
+      ],
+      "targets": [
+        "b"
+      ]
+    },
+    {
+      "id": "e1",
+      "sources": [
+        "b"
+      ],
+      "targets": [
+        "c"
+      ]
+    }
+  ]
+}

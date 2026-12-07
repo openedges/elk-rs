@@ -1,6 +1,7 @@
 use crate::org::eclipse::elk::core::math::elk_rectangle::ElkRectangle;
 use crate::org::eclipse::elk::core::math::kvector::KVector;
 use crate::org::eclipse::elk::core::math::kvector_chain::KVectorChain;
+use crate::org::eclipse::elk::core::util::java_math::{guava_fuzzy_compare, guava_fuzzy_equals};
 
 pub struct ElkMath;
 
@@ -820,17 +821,11 @@ impl ElkMath {
     }
 
     fn fuzzy_equals(a: f64, b: f64, eps: f64) -> bool {
-        (a - b).abs() <= eps
+        guava_fuzzy_equals(a, b, eps)
     }
 
     fn fuzzy_compare(a: f64, b: f64, eps: f64) -> i32 {
-        if a < b - eps {
-            -1
-        } else if a > b + eps {
-            1
-        } else {
-            0
-        }
+        guava_fuzzy_compare(a, b, eps)
     }
 }
 

@@ -10,7 +10,7 @@ use org_eclipse_elk_graph::org::eclipse::elk::graph::{ElkGraphArenaSync, ElkNode
 
 enum LayoutArenaSlot {
     Lazy(ElkNodeRef),
-    Ready(Box<ElkGraphArenaSync>),
+    Ready(ElkNodeRef, Box<ElkGraphArenaSync>),
 }
 
 thread_local! {
@@ -46,15 +46,28 @@ pub fn with_layout_arena<R>(f: impl FnOnce(&ElkGraphArenaSync) -> R) -> Option<R
                 let root = root.clone();
                 drop(slot);
                 let sync = Box::new(ElkGraphArenaSync::from_root(&root));
-                *cell.borrow_mut() = Some(LayoutArenaSlot::Ready(sync));
+                *cell.borrow_mut() = Some(LayoutArenaSlot::Ready(root, sync));
             }
         }
         let borrow = cell.borrow();
         match borrow.as_ref() {
-            Some(LayoutArenaSlot::Ready(sync)) => Some(f(sync)),
+            Some(LayoutArenaSlot::Ready(_, sync)) => Some(f(sync)),
             _ => None,
         }
     })
+}
+
+/// Drops a materialized arena so that the next `with_layout_arena` call reads the graph again.
+/// For code that changes the options of graph elements during a layout run (the arena is a
+/// copy of the graph and is not written to).
+pub fn invalidate_layout_arena() {
+    LAYOUT_ARENA.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        if let Some(LayoutArenaSlot::Ready(root, _)) = slot.as_ref() {
+            let root = root.clone();
+            *slot = Some(LayoutArenaSlot::Lazy(root));
+        }
+    });
 }
 
 /// Restores the enclosing layout context on return or unwinding.

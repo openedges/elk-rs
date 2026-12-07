@@ -1,4 +1,3 @@
-use org_eclipse_elk_core::org::eclipse::elk::core::math::KVector;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::core_options::CoreOptions;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ElkGraphUtil;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef;
@@ -42,7 +41,14 @@ impl IEvaluation for EdgeLengthPositionOptimization {
                     .graph_element()
                     .properties_mut()
                     .get_property(CoreOptions::POSITION)
-                    .unwrap_or_else(KVector::new);
+                    // Java: `position.x` (NullPointerException without a position).
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "org.eclipse.elk.core.UnsupportedGraphException: A node below the \
+                             root node has no position (elk.position), which the optimization \
+                             criterion EDGE_LENGTH_BY_POSITION needs."
+                        )
+                    });
                 (cx, cy, pos)
             };
 

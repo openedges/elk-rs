@@ -629,11 +629,12 @@ javap -c -classpath "$jar_path" org.eclipse.elk.alg.layered.intermediate.loops.S
 
 See the "Failure Analysis Loop" section in `tests/PARITY.md`.
 
-### 4.5 Layered Differences Outside the Model Corpus (2026-12-07)
+### 4.5 Differences Outside the Model Corpus (2026-12-08)
 
 Found by comparing small graphs with ELK Java `0.12.2` across layered option
-combinations. No model of the corpus reaches them, so the parity gates do not
-show them. Reproducing graphs are in `HISTORY.md` (2026-12-06 and 2026-12-07).
+combinations, random graph sets and ten other algorithms. No model of the
+corpus reaches them, so the parity gates do not show them. Reproducing graphs
+are in `HISTORY.md` (2026-12-06 to 2026-12-08).
 
 Fixed differences are regression cases in `tests/layered_java_parity/`
 (`<name>.input.json`, the ELK Java output `<name>.expected.json`, and the Java
@@ -648,7 +649,16 @@ python3 -B tests/layered_java_parity/java/check_reference.py \
 ```
 
 The classpath holds the compiled modules of unmodified ELK `v0.12.2` (core,
-graph, graph.json, alg.common, alg.layered) and their dependencies.
+graph, graph.json, alg.common, alg.layered) and their dependencies. The cases
+of the other algorithms are in `tests/algorithms_java_parity/` (read by
+`algorithms_java_parity_fixtures_test.rs`,
+`binary_layout_covers_algorithms_java_parity_fixtures` and
+`testAlgorithmsJavaParity.test.js`) and are checked the same way with
+`tests/algorithms_java_parity/java/check_reference.py`, whose classpath also
+holds the modules of those algorithms.
+
+Both the fixture tests and the comparison scripts read a Java `NaN` or
+`Infinity` as `null`, which is what the JSON output of elk-rs and elkjs has.
 
 Graphs for which both engines fail, with different exception classes (Java has
 an internal error, elk-rs reports an `org.eclipse.elk.core.*` exception from
@@ -700,6 +710,22 @@ the same processor):
   `ElkGraphUtil.getSourceNode`, elk-rs `UnsupportedConfigurationException`
   with the same message (`Passed edge is not 'simple'.`).
 
+- **Constraints that leave a cycle for the layerer** (for example a partition
+  order against an edge that the cycle breaker keeps): Java
+  `StackOverflowError` (`LONGEST_PATH`, `LONGEST_PATH_SOURCE`,
+  `COFFMAN_GRAHAM`) or `OutOfMemoryError` (`STRETCH_WIDTH`), elk-rs
+  `UnsupportedGraphException`. A cycle reachable from the root of `radial`,
+  and the cycles of `vertiflex`, end the same way.
+- **External port of the root graph** (a port of the root graph with an edge
+  to a child, or with labels placed inside): Java `NullPointerException` in
+  `ElkGraphImporter.transformExternalPort` (elkjs a `TypeError`), elk-rs
+  `UnsupportedGraphException`. A port of the root graph without such an edge
+  is left where the input puts it, as in Java; only the ports of a compound
+  node are placed.
+- Other places where Java has an internal error (`NoSuchElementException`,
+  `IndexOutOfBoundsException`, `NullPointerException`) are listed with their
+  cases in `HISTORY.md` and `references.json`.
+
 Both engines report `UnsupportedGraphException` for an **edge between two
 children of a compound node with `elk.noLayout`** under `INCLUDE_CHILDREN`
 (the edge and its end points are not excluded, their compound node is), and
@@ -708,64 +734,6 @@ for an **edge with two or more sources or targets** under `INCLUDE_CHILDREN`
 
 Remaining differences:
 
-- **Open: port with free constraints that has an incoming and an outgoing
-  edge.** No `InvertedPortProcessor` runs for a graph without fixed port
-  sides, so the port goes to the input side and its outgoing edge leaves from
-  there. Java's crossing counters read port positions of an earlier layer pair
-  for such an edge. Java fails for most of these graphs. Where Java fails
-  with a `NullPointerException` in the greedy switch counter, elkjs fails and
-  elk-rs reports `UnsupportedGraphException` (the same place as for the
-  hierarchical port above). Where Java fails with an
-  `ArrayIndexOutOfBoundsException` in `BinaryIndexedTree`, elkjs and elk-rs
-  return the same layout. Where Java and elkjs lay the graph out (seen with
-  `crossingMinimization.greedySwitch.type: OFF`), elk-rs can order the nodes
-  of a layer differently.
-- **Open: `FIXED_RATIO` port of a compound node without a size.** The ratio
-  of the port is its position divided by the node size, which is `0` when the
-  input gives the compound node no `width` and `height`. For a port on a side
-  along the layout direction, Java returns `Infinity` and `NaN` coordinates
-  (`null` in elkjs) and elk-rs returns finite ones. With a size on the
-  compound node, the three agree.
-- **By design where Java and elkjs differ: order of the ports with
-  `considerModelOrder.strategy`.** The comparator answers "less" for both
-  orders of two ports it cannot tell apart (two parallel edges between two
-  nodes, for example). Java's TimSort swaps such a pair and the sort of elkjs
-  keeps it. elk-rs follows Java.
-- **Open: label of a self loop at a `FIXED_POS` port that lies inside the
-  node border** (port without a position on a node without a size). The label
-  and the node margin differ by half the port size. The first differing step
-  is `SelfLoopRouter`.
-- **Serialization only: post-compaction that yields no finite x coordinates.**
-  For a few graphs with `compaction.postCompaction.strategy` both engines
-  compute `Infinity` or `NaN` x coordinates in `HorizontalGraphCompactor` (the
-  phase traces agree). Java writes `NaN`/`Infinity`, elkjs `null`, and elk-rs
-  `0`, because its JSON output replaces a number that is not finite.
-- **Serialization only: value within `1e-6` of an integer.** The JSON output
-  of elk-rs writes such a value as the integer (`write_json_f64`): where Java
-  writes `91.99999999999999`, elk-rs writes `92`. The coordinates inside the
-  layout are the same. About one layout in ten of the comparison sets has such
-  a value. The comparison scripts and the fixture tests compare with a
-  tolerance of `1e-6`.
-- **Open: coordinate of `BKNodePlacer` that differs by one or two ulp.** For a
-  few graphs outside the corpus, the default node placement gives one
-  coordinate that differs from Java in the last digit (for example
-  `-215.16666666666669` and `-215.16666666666666`); an exact comparison of the
-  phase traces differs first at `BKNodePlacer`. The final coordinates are
-  within the tolerance of `1e-6` (2 of 806 sampled layouts differ this way).
-  In one of about 22,000 generated graphs the difference is visible: where two
-  edges bend at the same point, Java reports a junction point for each edge
-  and elk-rs reports one. The reproduction graph is in `HISTORY.md`.
-- **Open: edge with two or more sources or targets with `elk.algorithm:
-  fixed`.** Java fails in `FixedLayoutProvider` (`Passed edge is not
-  'simple'.`), elk-rs lays the graph out. `layered` fails like Java, `box`
-  lays the graph out in both; the other algorithms were not compared.
-- **Only elkjs differs: group id outside -128 to 127 from the global
-  `layoutOptions`.** With `crossingMinimization.forceNodeModelOrder`, two
-  nodes with the same `crossingMinimizationId` outside that range are two
-  groups in Java and in elk-rs (Java compares `Integer` objects). elkjs agrees
-  for an id on each node. For an id from the global `layoutOptions` argument,
-  elkjs puts one `Integer` object on all nodes and sees one group; elk-rs
-  merges the option into every element and sees two groups.
 - **By design: `cycleBreaking.strategy` `SCC_CONNECTIVITY` or `SCC_NODE_TYPE`
   on a connected graph with more than 128 nodes.** Java and elkjs do not
   finish (a chain of 129 nodes was stopped after 30 seconds in Java; a chain
@@ -773,12 +741,74 @@ Remaining differences:
   link of a node as two `Integer` objects, which are not the same object
   above 127. elk-rs compares the values and lays the graph out. With 128
   nodes or fewer in every connected component, both agree.
-- **By design: external ports of the root graph** (`CUSTOM_FEATURES.md`). For
-  a root graph whose port is connected to a child, Java fails with a
-  `NullPointerException` (elkjs with a `TypeError`) and elk-rs lays the graph
-  out. For a root graph with `portConstraints` of `FIXED_SIDE` or stricter,
-  Java leaves the root ports where the input puts them and elk-rs places them
-  as external ports.
+- **Java does not finish: `STRETCH_WIDTH` layering with a node without
+  height.** The normalized size of the other nodes is infinite, so no node
+  fits into a layer, and Java widens the layers and starts again forever.
+  elk-rs stops when a wider layer cannot change any decision and reports
+  `UnsupportedGraphException` (`stretch_width_layering_of_a_node_without_height_fails`).
+- **Only elkjs differs from Java, and elk-rs follows Java:** the order of the
+  ports with `considerModelOrder.strategy` (the comparator answers "less" for
+  both orders of two ports it cannot tell apart; Java's TimSort swaps such a
+  pair and the sort of elkjs keeps it), widths that Java rounds to a `float`,
+  the heap of `java.util.PriorityQueue` (`COFFMAN_GRAHAM`), `int` arithmetic
+  that wraps around (graph wrapping, polyomino grids), the iteration order of
+  `java.util.HashSet` (`sporeOverlap`, `sporeCompaction`), and graphs where
+  Java fails with an `ArrayIndexOutOfBoundsException` that elkjs does not
+  check. The JS test lists each case with its reason.
+- **Platform of the JVM: `radial` with `optimizationCriteria: EDGE_LENGTH`.**
+  Several rotations can have the same edge length to the last bit, which
+  `Math.cos` and `Math.sin` decide. elk-rs computes them like the JVM on
+  AArch64 (`java_trig`), on every platform. The JVM on x86_64 and elkjs (fdlibm
+  in V8) can choose another of the equal rotations; the reference of
+  `radial_edge_length_rotation_tie` is that of AArch64.
+- **Open: node promotion with a label dummy that `BF_MODEL_ORDER` or
+  `DF_MODEL_ORDER` leaves without a layer** (an edge with a label against the
+  model order). Java keeps the dummy connected with a stale id. For most such
+  graphs its `NodePromotion` does not finish, or it fails with a
+  `NullPointerException`; elk-rs reports `UnsupportedGraphException` (`The node
+  promotion found an edge without a source or a target node.`). In one of 600
+  random graphs Java laid the graph out and left the two labelled edges
+  without sections. Matching it would keep the stale dummy through every later
+  processor.
+- **Not comparable: node promotion with partitions.** `PartitionMidprocessor`
+  of Java keeps the nodes in a `HashMultimap`, so their order depends on
+  identity hash codes and changes from run to run (one graph gave three
+  different layouts in five runs). With a `LinkedHashMultimap`, Java gives the
+  result of elk-rs.
+- **Not comparable: the order of a ring in `radial` overlap removal.**
+  `RadiusExtensionOverlapRemoval` takes the next ring from
+  `RadialUtil.getNextLevelNodeSet`, a `HashSet` of nodes, so its order depends
+  on identity hash codes. The order decides which neighbours are tested for an
+  overlap and whose movement the following ring takes. elk-rs takes the
+  children in the order of their parents. Like Java, it does not use the order
+  that a `sorter` gives (Java sorts a copy of the set). In 443 random radial
+  graphs this changed the last bits of one.
+- **By design (user decision): the last bits of `stress`.** The SIMD path of
+  `StressMajorization` (`0.12.4`, Phase 2) divides the desired distance by the
+  distance once and sums in parallel vector accumulators; Java computes
+  `apsp * dx / eucDist` and adds one term after the other. Coordinates differ
+  in the last bits (62 of 85 compared stress graphs; at most `3e-7`, at a
+  coordinate of `1.66e9` from the `Integer.MAX_VALUE` distance of unconnected
+  nodes), within the `1e-6` tolerance of model parity. Java's order matches
+  all of them but is 7–19% slower.
+- **By design (user decision): the last bits of `radial` overlap removal.**
+  `RadiusExtensionOverlapRemoval` jumps over all but the last steps that a ring
+  needs (`0.12.3`); Java moves one step at a time and computes the direction
+  again from the rounded position. 7 of 443 random radial graphs differ in the
+  last bits; moving one step at a time matches them but makes `radial_xlarge`
+  about five times slower.
+- **Debug builds only: `debug_assert!` of `BKNodePlacer`.** The two
+  assertions of `ThresholdStrategy` are those of Java. Some graphs (one of the
+  option sweep with `SPLINES` and `spacing.nodeNode: 0.5`, and eleven of
+  3,000 random node promotion graphs) make a debug build panic where release
+  builds, Java and elkjs (which run without assertions) lay the graph out the
+  same; Java with `-ea` fails with an `AssertionError` on all twelve.
+- **Not comparable: `randomSeed: 0`.** Java uses a time-based `new Random()`
+  (layered, force, `random`), so its result changes from run to run. elk-rs
+  uses a fixed seed of `0` in layered and force.
+- **Not reproduced: the search by object of `ScanlineConstraintCalculator`**
+  (common compaction), which a code review pointed out. No graph that shows a
+  difference was found.
 
 ---
 

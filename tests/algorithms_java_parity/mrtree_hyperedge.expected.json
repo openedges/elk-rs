@@ -1,0 +1,102 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "mrtree"
+  },
+  "children": [
+    {
+      "id": "a",
+      "width": 30.0,
+      "height": 30.0,
+      "x": 20.0,
+      "y": 20.0
+    },
+    {
+      "id": "b",
+      "width": 30.0,
+      "height": 30.0,
+      "x": 20.0,
+      "y": 70.0
+    },
+    {
+      "id": "c",
+      "width": 30.0,
+      "height": 30.0,
+      "x": 20.0,
+      "y": 120.0
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "a"
+      ],
+      "targets": [
+        "b"
+      ],
+      "sections": [
+        {
+          "id": "e0_s0",
+          "startPoint": {
+            "x": 30.0,
+            "y": 50.0
+          },
+          "endPoint": {
+            "x": 35.0,
+            "y": 70.0
+          },
+          "bendPoints": [
+            {
+              "x": 30.0,
+              "y": 53.0
+            }
+          ]
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "h",
+      "sources": [
+        "a",
+        "b"
+      ],
+      "targets": [
+        "c"
+      ],
+      "sections": [
+        {
+          "id": "h_s0",
+          "startPoint": {
+            "x": 40.0,
+            "y": 50.0
+          },
+          "endPoint": {
+            "x": 40.0,
+            "y": 120.0
+          },
+          "bendPoints": [
+            {
+              "x": 40.0,
+              "y": 53.0
+            },
+            {
+              "x": 53.0,
+              "y": 67.0
+            },
+            {
+              "x": 53.0,
+              "y": 103.0
+            }
+          ]
+        }
+      ],
+      "container": "root"
+    }
+  ],
+  "x": 0.0,
+  "y": 0.0,
+  "width": 70.0,
+  "height": 170.0
+}

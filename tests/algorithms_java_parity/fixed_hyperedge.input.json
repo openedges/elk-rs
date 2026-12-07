@@ -1,0 +1,37 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "fixed"
+  },
+  "children": [
+    {
+      "id": "a",
+      "width": 30,
+      "height": 30
+    },
+    {
+      "id": "b",
+      "width": 30,
+      "height": 30,
+      "x": 50
+    },
+    {
+      "id": "c",
+      "width": 30,
+      "height": 30,
+      "x": 100
+    }
+  ],
+  "edges": [
+    {
+      "id": "h",
+      "sources": [
+        "a",
+        "b"
+      ],
+      "targets": [
+        "c"
+      ]
+    }
+  ]
+}

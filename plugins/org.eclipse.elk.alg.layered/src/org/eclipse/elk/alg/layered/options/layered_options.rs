@@ -32,6 +32,13 @@ use org_eclipse_elk_core::org::eclipse::elk::core::util::IndividualSpacings;
 
 pub struct LayeredOptions;
 
+/// Java `LayeredOptions.EDGE_ROUTING`: the core option with the default of the layered
+/// algorithm. A graph that does not set the option reads `ORTHOGONAL`; one that sets
+/// `UNDEFINED` reads `UNDEFINED`.
+pub static EDGE_ROUTING_PROPERTY: LazyLock<Property<EdgeRouting>> = LazyLock::new(|| {
+    Property::with_default("org.eclipse.elk.edgeRouting", EdgeRouting::Orthogonal)
+});
+
 pub static SPACING_BASE_VALUE_PROPERTY: LazyLock<Property<f64>> =
     LazyLock::new(|| Property::new("org.eclipse.elk.alg.layered.spacing.baseValue"));
 
@@ -678,6 +685,16 @@ pub static GROUP_MODEL_ORDER_CM_ENFORCED_GROUP_ORDERS_PROPERTY: LazyLock<Propert
 impl LayeredOptions {
     pub const ALGORITHM_ID: &'static str = "org.eclipse.elk.layered";
 
+    /// The id that ELK Java gives an option of the layered algorithm, for messages. elk-rs names
+    /// these options `org.eclipse.elk.alg.layered.*` and accepts Java's
+    /// `org.eclipse.elk.layered.*` as an alias.
+    pub fn java_id(id: &str) -> String {
+        match id.strip_prefix("org.eclipse.elk.alg.layered.") {
+            Some(suffix) => format!("org.eclipse.elk.layered.{suffix}"),
+            None => id.to_owned(),
+        }
+    }
+
     pub const SPACING_BASE_VALUE: &'static LazyLock<Property<f64>> = &SPACING_BASE_VALUE_PROPERTY;
     pub const SPACING_EDGE_NODE_BETWEEN_LAYERS: &'static LazyLock<Property<f64>> =
         &SPACING_EDGE_NODE_BETWEEN_LAYERS_PROPERTY;
@@ -884,7 +901,7 @@ impl LayeredOptions {
     pub const ASPECT_RATIO_DEFAULT: f64 = 1.6_f32 as f64;
     pub const COMMENT_BOX: &'static LazyLock<Property<bool>> = CoreOptions::COMMENT_BOX;
     pub const DIRECTION: &'static LazyLock<Property<Direction>> = CoreOptions::DIRECTION;
-    pub const EDGE_ROUTING: &'static LazyLock<Property<EdgeRouting>> = CoreOptions::EDGE_ROUTING;
+    pub const EDGE_ROUTING: &'static LazyLock<Property<EdgeRouting>> = &EDGE_ROUTING_PROPERTY;
     pub const HYPERNODE: &'static LazyLock<Property<bool>> = CoreOptions::HYPERNODE;
     pub const HIERARCHY_HANDLING: &'static LazyLock<Property<HierarchyHandling>> =
         CoreOptions::HIERARCHY_HANDLING;

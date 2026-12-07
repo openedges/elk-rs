@@ -37,7 +37,8 @@ impl ILayoutPhase<SPOrEPhases, Graph> for DelaunayTriangulationPhase {
         let edges = BowyerWatsonTriangulation::triangulate(&vertices, debug_output.as_deref());
         match graph.t_edges.as_mut() {
             Some(existing) => {
-                existing.extend(edges);
+                // Java: graph.tEdges.addAll(...)
+                existing.add_all(edges);
             }
             None => {
                 graph.t_edges = Some(edges);

@@ -1,0 +1,37 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.layered.crossingMinimization.strategy": "NONE",
+    "elk.layered.nodePlacement.strategy": "LINEAR_SEGMENTS",
+    "elk.hierarchyHandling": "INCLUDE_CHILDREN"
+  },
+  "children": [
+    {
+      "id": "n9",
+      "width": 49,
+      "height": 42
+    },
+    {
+      "id": "n10",
+      "width": 32,
+      "height": 78
+    },
+    {
+      "id": "n11",
+      "width": 77,
+      "height": 49
+    }
+  ],
+  "edges": [
+    {
+      "id": "e9",
+      "sources": [
+        "n10"
+      ],
+      "targets": [
+        "n11"
+      ]
+    }
+  ]
+}

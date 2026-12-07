@@ -92,10 +92,12 @@ impl ILayoutPhase<TreeLayoutPhases, TGraphRef> for EdgeRouter {
             EdgeRoutingMode::MiddleToMiddle => self.middle_to_middle(graph),
             EdgeRoutingMode::AvoidOverlap => {
                 self.avoid_overlap(graph);
-                let edges = graph.lock().edges().clone();
-                for edge in edges {
+                // The edge list holds every edge twice (as in Java); routing an edge locks
+                // only the edge and its nodes, so the list is read under the graph lock.
+                let graph_guard = graph.lock();
+                for edge in graph_guard.edges() {
                     if edge.lock().bend_points_ref().len() < 2 {
-                        self.middle_to_middle_edge_route(&edge);
+                        self.middle_to_middle_edge_route(edge);
                     }
                 }
             }
@@ -387,10 +389,9 @@ fn build_level_nodes(
 
 impl EdgeRouter {
     fn middle_to_middle(&self, graph: &TGraphRef) {
-        let edges = graph
-            .lock().edges().clone();
-        for edge in edges {
-            self.middle_to_middle_edge_route(&edge);
+        let graph_guard = graph.lock();
+        for edge in graph_guard.edges() {
+            self.middle_to_middle_edge_route(edge);
         }
     }
 

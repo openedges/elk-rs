@@ -19,11 +19,13 @@ use org_eclipse_elk_core::org::eclipse::elk::core::util::adapters::{
     ElkGraphAdapters, PortAdapter,
 };
 use org_eclipse_elk_core::org::eclipse::elk::core::util::elk_trace::ElkTrace;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::java_double_to_string;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::{ElkUtil, EnumSet};
 use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::MapPropertyHolder;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ElkGraphUtil;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::{
-    ElkConnectableShapeRef, ElkEdgeRef, ElkGraphElementRef, ElkLabelRef, ElkNodeRef, ElkPortRef,
+    ElkConnectableShapeRef, ElkEdgeRef, ElkGraphElement, ElkGraphElementRef, ElkLabelRef,
+    ElkNodeRef, ElkPortRef, ElkShape,
 };
 
 use crate::org::eclipse::elk::alg::layered::components::ComponentOrderingStrategy;
@@ -288,7 +290,7 @@ impl<'a> ElkGraphImporter<'a> {
                     node_guard.set_nested_graph(Some(nested_graph.clone()));
                     node_guard.set_property(InternalProperties::COMPOUND_NODE, Some(true));
                 }
-                self.ensure_no_model_order_strategies(&child, &lnode, &nested_graph);
+                self.ensure_no_model_order_strategies(&lnode, &nested_graph);
                 elk_graph_queue.push_back((child, nested_graph));
             }
         }
@@ -353,12 +355,7 @@ impl<'a> ElkGraphImporter<'a> {
         }
     }
 
-    fn ensure_no_model_order_strategies(
-        &self,
-        elknode: &ElkNodeRef,
-        lnode: &LNodeRef,
-        nested_graph: &LGraphRef,
-    ) {
+    fn ensure_no_model_order_strategies(&self, lnode: &LNodeRef, nested_graph: &LGraphRef) {
         let (
             cycle_breaking,
             cb_group_order,
@@ -391,26 +388,28 @@ impl<'a> ElkGraphImporter<'a> {
         let mut setting: Option<String> = match cycle_breaking {
             CycleBreakingStrategy::ModelOrder => Some(format!(
                 "{} MODEL_ORDER",
-                LayeredOptions::CYCLE_BREAKING_STRATEGY.id()
+                LayeredOptions::java_id(LayeredOptions::CYCLE_BREAKING_STRATEGY.id())
             )),
             CycleBreakingStrategy::GreedyModelOrder => Some(format!(
                 "{} GREEDY_MODEL_ORDER",
-                LayeredOptions::CYCLE_BREAKING_STRATEGY.id()
+                LayeredOptions::java_id(LayeredOptions::CYCLE_BREAKING_STRATEGY.id())
             )),
             CycleBreakingStrategy::SccConnectivity => Some(format!(
                 "{} SCC_CONNECTIVITY",
-                LayeredOptions::CYCLE_BREAKING_STRATEGY.id()
+                LayeredOptions::java_id(LayeredOptions::CYCLE_BREAKING_STRATEGY.id())
             )),
             CycleBreakingStrategy::SccNodeType => Some(format!(
                 "{} SCC_NODE_TYPE",
-                LayeredOptions::CYCLE_BREAKING_STRATEGY.id()
+                LayeredOptions::java_id(LayeredOptions::CYCLE_BREAKING_STRATEGY.id())
             )),
             CycleBreakingStrategy::DfsNodeOrder => {
                 if cb_group_order == GroupOrderStrategy::Enforced {
                     Some(format!(
                         "{} DFS_NODE_ORDER with {} ENFORCED",
-                        LayeredOptions::CYCLE_BREAKING_STRATEGY.id(),
-                        LayeredOptions::GROUP_MODEL_ORDER_CB_GROUP_ORDER_STRATEGY.id()
+                        LayeredOptions::java_id(LayeredOptions::CYCLE_BREAKING_STRATEGY.id()),
+                        LayeredOptions::java_id(
+                            LayeredOptions::GROUP_MODEL_ORDER_CB_GROUP_ORDER_STRATEGY.id()
+                        )
                     ))
                 } else {
                     None
@@ -420,8 +419,10 @@ impl<'a> ElkGraphImporter<'a> {
                 if cb_group_order == GroupOrderStrategy::Enforced {
                     Some(format!(
                         "{} BFS_NODE_ORDER with {} ENFORCED",
-                        LayeredOptions::CYCLE_BREAKING_STRATEGY.id(),
-                        LayeredOptions::GROUP_MODEL_ORDER_CB_GROUP_ORDER_STRATEGY.id()
+                        LayeredOptions::java_id(LayeredOptions::CYCLE_BREAKING_STRATEGY.id()),
+                        LayeredOptions::java_id(
+                            LayeredOptions::GROUP_MODEL_ORDER_CB_GROUP_ORDER_STRATEGY.id()
+                        )
                     ))
                 } else {
                     None
@@ -439,7 +440,7 @@ impl<'a> ElkGraphImporter<'a> {
             };
             setting = Some(format!(
                 "{} {}",
-                LayeredOptions::CONSIDER_MODEL_ORDER_STRATEGY.id(),
+                LayeredOptions::java_id(LayeredOptions::CONSIDER_MODEL_ORDER_STRATEGY.id()),
                 strategy_name
             ));
         }
@@ -451,37 +452,16 @@ impl<'a> ElkGraphImporter<'a> {
         {
             setting = Some(format!(
                 "{} true",
-                LayeredOptions::CROSSING_MINIMIZATION_FORCE_NODE_MODEL_ORDER.id()
+                LayeredOptions::java_id(
+                    LayeredOptions::CROSSING_MINIMIZATION_FORCE_NODE_MODEL_ORDER.id()
+                )
             ));
         }
 
         if let Some(setting) = setting {
-            // Matches Java LNode.getDesignation(): first non-empty label, else origin identifier,
-            // else node index.
-            let designation = {
-                let node_guard = lnode.lock();
-                let label_text = node_guard.labels().first().and_then(|label| {
-                    let text = label.lock().text().to_owned();
-                    if text.is_empty() {
-                        None
-                    } else {
-                        Some(text)
-                    }
-                });
-                if let Some(text) = label_text {
-                    text
-                } else {
-                    let origin_id = elknode
-                        .borrow_mut()
-                        .connectable()
-                        .shape()
-                        .graph_element()
-                        .identifier()
-                        .filter(|id| !id.is_empty())
-                        .map(str::to_owned);
-                    origin_id.unwrap_or_else(|| node_guard.designation())
-                }
-            };
+            // Java `LNode.getDesignation()`: the first non-empty label, else the origin
+            // identifier, else the node index.
+            let designation = lnode.lock().designation();
             panic!(
                 "{}",
                 UnsupportedConfigurationException::new(format!(
@@ -987,6 +967,7 @@ impl<'a> ElkGraphImporter<'a> {
         let origin_id = self
             .origin_store
             .store(ElkGraphElementRef::Node(elknode.clone()));
+        let origin_identifier = node_identifier_path(elknode);
 
         let (
             labels,
@@ -1061,6 +1042,7 @@ impl<'a> ElkGraphImporter<'a> {
             size_vec.x = size.0;
             size_vec.y = size.1;
             node_guard.set_property(InternalProperties::ORIGIN, Some(Origin::ElkNode(origin_id)));
+            node_guard.set_origin_identifier(origin_identifier);
             if node_is_hierarchical {
                 node_guard.set_property(InternalProperties::COMPOUND_NODE, Some(true));
             }
@@ -1313,14 +1295,13 @@ impl<'a> ElkGraphImporter<'a> {
             return;
         };
 
-        let Some(source_end) = self.resolve_edge_end(source_shape) else {
+        let (Some(source_end), Some(target_end)) = (
+            self.resolve_edge_end(source_shape),
+            self.resolve_edge_end(target_shape),
+        ) else {
             panic!(
-                "org.eclipse.elk.core.UnsupportedGraphException: The source of edge {edge_id} could not be found in the current layout scope. An edge cannot cross into a different layout algorithm."
-            );
-        };
-        let Some(target_end) = self.resolve_edge_end(target_shape) else {
-            panic!(
-                "org.eclipse.elk.core.UnsupportedGraphException: The target of edge {edge_id} could not be found in the current layout scope. An edge cannot cross into a different layout algorithm."
+                "org.eclipse.elk.core.UnsupportedGraphException: The source or the target of edge {} could not be found. This usually happens when an edge connects a node laid out by ELK Layered to a node in another level of hierarchy laid out by either another instance of ELK Layered or another layout algorithm alltogether. The former can be solved by setting the hierarchyHandling option to INCLUDE_CHILDREN.",
+                java_edge_string(elkedge, &sources, &targets)
             );
         };
 
@@ -1853,35 +1834,6 @@ impl<'a> ElkGraphImporter<'a> {
             }
         }
 
-        // Treat edgeless ports as external ports when the root graph has
-        // portConstraints >= FIXED_SIDE.  Without this, root-level ports
-        // that have no edges to internal nodes are never converted to
-        // external-port dummies and therefore never positioned by the
-        // layered pipeline.  Only apply at the root level — nested compound
-        // nodes use regular port placement for edgeless ports.
-        let is_root = elkgraph.borrow().parent().is_none();
-        if is_root && !has_external_ports {
-            let has_any_ports = {
-                let mut graph_mut = elkgraph.borrow_mut();
-                !graph_mut.ports().is_empty()
-            };
-            if has_any_ports {
-                let port_constraints = {
-                    let mut graph_mut = elkgraph.borrow_mut();
-                    graph_mut
-                        .connectable()
-                        .shape()
-                        .graph_element()
-                        .properties_mut()
-                        .get_property(CoreOptions::PORT_CONSTRAINTS)
-                        .unwrap_or(PortConstraints::Undefined)
-                };
-                if port_constraints.is_side_fixed() {
-                    has_external_ports = true;
-                }
-            }
-        }
-
         if has_external_ports {
             graph_properties.insert(GraphProperties::ExternalPorts);
         }
@@ -1961,7 +1913,7 @@ impl<'a> ElkGraphImporter<'a> {
                 port_constraints,
                 port_side,
                 net_flow,
-                &graph_size,
+                Some(&graph_size),
                 &port_position,
                 &port_size,
                 layout_direction,
@@ -1975,6 +1927,7 @@ impl<'a> ElkGraphImporter<'a> {
         {
             let mut dummy_guard = dummy.lock();
             dummy_guard.set_property(InternalProperties::ORIGIN, Some(Origin::ElkPort(origin_id)));
+            dummy_guard.set_origin_identifier(port_identifier_path(elkport));
             dummy_guard.set_property(
                 CoreOptions::PORT_LABELS_PLACEMENT,
                 Some(PortLabelPlacement::outside()),
@@ -2054,31 +2007,39 @@ impl<'a> ElkGraphImporter<'a> {
             }
         }
 
-        if let Some(parent) = elkgraph.borrow().parent() {
-            {
-                let mut dummy_guard = dummy.lock();
-                let spacing_label_port_horizontal = self
-                    .graph_property(&parent, LayeredOptions::SPACING_LABEL_PORT_HORIZONTAL)
-                    .unwrap_or(1.0);
-                let spacing_label_port_vertical = self
-                    .graph_property(&parent, LayeredOptions::SPACING_LABEL_PORT_VERTICAL)
-                    .unwrap_or(1.0);
-                let spacing_label_label = self
-                    .graph_property(&parent, LayeredOptions::SPACING_LABEL_LABEL)
-                    .unwrap_or(0.0);
-                dummy_guard.set_property(
-                    LayeredOptions::SPACING_LABEL_PORT_HORIZONTAL,
-                    Some(spacing_label_port_horizontal),
-                );
-                dummy_guard.set_property(
-                    LayeredOptions::SPACING_LABEL_PORT_VERTICAL,
-                    Some(spacing_label_port_vertical),
-                );
-                dummy_guard.set_property(
-                    LayeredOptions::SPACING_LABEL_LABEL,
-                    Some(spacing_label_label),
-                );
-            }
+        // Java reads the label spacings from `elkgraph.getParent()`, which fails with a
+        // `NullPointerException` for the root graph: an external port of the root graph (a port
+        // with an edge to a child, or with inside labels) is not supported.
+        let Some(parent) = elkgraph.borrow().parent() else {
+            panic!(
+                "org.eclipse.elk.core.UnsupportedGraphException: The root graph has an external \
+                 port (a port with an edge to a child of the graph, or with labels placed \
+                 inside); only the ports of nested graphs can be external ports."
+            );
+        };
+        {
+            let mut dummy_guard = dummy.lock();
+            let spacing_label_port_horizontal = self
+                .graph_property(&parent, LayeredOptions::SPACING_LABEL_PORT_HORIZONTAL)
+                .unwrap_or(1.0);
+            let spacing_label_port_vertical = self
+                .graph_property(&parent, LayeredOptions::SPACING_LABEL_PORT_VERTICAL)
+                .unwrap_or(1.0);
+            let spacing_label_label = self
+                .graph_property(&parent, LayeredOptions::SPACING_LABEL_LABEL)
+                .unwrap_or(0.0);
+            dummy_guard.set_property(
+                LayeredOptions::SPACING_LABEL_PORT_HORIZONTAL,
+                Some(spacing_label_port_horizontal),
+            );
+            dummy_guard.set_property(
+                LayeredOptions::SPACING_LABEL_PORT_VERTICAL,
+                Some(spacing_label_port_vertical),
+            );
+            dummy_guard.set_property(
+                LayeredOptions::SPACING_LABEL_LABEL,
+                Some(spacing_label_label),
+            );
         }
 
         {
@@ -2440,5 +2401,145 @@ impl GraphPropertyOwner for ElkPortRef {
         let mut port_mut = self.borrow_mut();
         let props = port_mut.connectable().shape().graph_element().properties();
         f(props)
+    }
+}
+
+/// Java `ElkGraphTransformer.getIdentifier` for a node: its identifier after the identifiers of
+/// its ancestors, as far up as each ancestor has one. `None` if the node has no identifier.
+fn node_identifier_path(node: &ElkNodeRef) -> Option<String> {
+    let (identifier, parent) = {
+        let mut node_mut = node.borrow_mut();
+        let parent = node_mut.parent();
+        let identifier = node_mut
+            .connectable()
+            .shape()
+            .graph_element()
+            .identifier()
+            .filter(|id| !id.is_empty())?
+            .to_owned();
+        (identifier, parent)
+    };
+    Some(with_ancestor_identifiers(identifier, parent))
+}
+
+/// Java `ElkGraphTransformer.getIdentifier` for a port, like `node_identifier_path`.
+fn port_identifier_path(port: &ElkPortRef) -> Option<String> {
+    let (identifier, parent) = {
+        let mut port_mut = port.borrow_mut();
+        let parent = port_mut.parent();
+        let identifier = port_mut
+            .connectable()
+            .shape()
+            .graph_element()
+            .identifier()
+            .filter(|id| !id.is_empty())?
+            .to_owned();
+        (identifier, parent)
+    };
+    Some(with_ancestor_identifiers(identifier, parent))
+}
+
+/// Puts the identifiers of `parent` and its ancestors in front of `path`, separated by dots,
+/// until an ancestor without an identifier.
+fn with_ancestor_identifiers(mut path: String, mut parent: Option<ElkNodeRef>) -> String {
+    while let Some(node) = parent {
+        let mut node_mut = node.borrow_mut();
+        let Some(identifier) = node_mut
+            .connectable()
+            .shape()
+            .graph_element()
+            .identifier()
+            .filter(|id| !id.is_empty())
+        else {
+            break;
+        };
+        path.insert(0, '.');
+        path.insert_str(0, identifier);
+        parent = node_mut.parent();
+    }
+    path
+}
+
+/// Java `ElkEdgeImpl.toString()`: `ElkEdge "e0" ElkNode "n0" (0.0,0.0 | 10.0,10.0) -> ...`,
+/// with the sources and the targets in brackets for an edge with more than one of either.
+fn java_edge_string(
+    elkedge: &ElkEdgeRef,
+    sources: &[ElkConnectableShapeRef],
+    targets: &[ElkConnectableShapeRef],
+) -> String {
+    let mut out = String::from("ElkEdge");
+    {
+        let mut edge_mut = elkedge.borrow_mut();
+        push_java_name(&mut out, edge_mut.element());
+    }
+    let hyperedge = sources.len() > 1 || targets.len() > 1;
+    let join = |shapes: &[ElkConnectableShapeRef]| {
+        shapes
+            .iter()
+            .map(java_shape_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    if hyperedge {
+        out.push_str(" [");
+    } else {
+        out.push(' ');
+    }
+    out.push_str(&join(sources));
+    if hyperedge {
+        out.push(']');
+    }
+    out.push_str(" -> ");
+    if hyperedge {
+        out.push('[');
+    }
+    out.push_str(&join(targets));
+    if hyperedge {
+        out.push(']');
+    }
+    out
+}
+
+/// Java `ElkNodeImpl.toString()` and `ElkPortImpl.toString()`:
+/// `ElkNode "n0" (x,y | width,height)`.
+fn java_shape_string(shape: &ElkConnectableShapeRef) -> String {
+    fn describe(kind: &str, shape: &mut ElkShape) -> String {
+        let mut out = String::from(kind);
+        push_java_name(&mut out, shape.graph_element());
+        out.push_str(&format!(
+            " ({},{} | {},{})",
+            java_double_to_string(shape.x()),
+            java_double_to_string(shape.y()),
+            java_double_to_string(shape.width()),
+            java_double_to_string(shape.height())
+        ));
+        out
+    }
+    match shape {
+        ElkConnectableShapeRef::Node(node) => {
+            describe("ElkNode", node.borrow_mut().connectable().shape())
+        }
+        ElkConnectableShapeRef::Port(port) => {
+            describe("ElkPort", port.borrow_mut().connectable().shape())
+        }
+    }
+}
+
+/// Appends ` "identifier"`, or ` "text"` of the first label for an element without an
+/// identifier, like the `toString()` methods of the ELK graph.
+fn push_java_name(out: &mut String, element: &mut ElkGraphElement) {
+    let name = match element.identifier().filter(|id| !id.is_empty()) {
+        Some(id) => Some(id.to_owned()),
+        None => element
+            .labels()
+            .iter()
+            .next()
+            .map(|label| label.borrow().text().to_owned())
+            .filter(|text| !text.is_empty()),
+    };
+    if let Some(name) = name {
+        out.push_str(" \"");
+        out.push_str(&name);
+        out.push('"');
     }
 }

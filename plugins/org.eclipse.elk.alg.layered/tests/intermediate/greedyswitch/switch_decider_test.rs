@@ -13,6 +13,7 @@ use org_eclipse_elk_alg_layered::org::eclipse::elk::alg::layered::options::{
     GraphProperties, InternalProperties, LayeredOptions, Origin,
 };
 use org_eclipse_elk_alg_layered::org::eclipse::elk::alg::layered::p3order::layer_sweep_crossing_minimizer::CrossMinType;
+use org_eclipse_elk_alg_layered::org::eclipse::elk::alg::layered::p3order::counting::SharedPortPositions;
 use org_eclipse_elk_core::org::eclipse::elk::core::data::LayoutMetaDataService;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::edge_routing::EdgeRouting;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::hierarchy_handling::HierarchyHandling;
@@ -441,7 +442,7 @@ fn get_decider(
             .map(|layer| layer.as_slice())
             .unwrap_or(&[]),
         filler,
-        &vec![0; n_ports],
+        SharedPortPositions::new(n_ports),
         None,
         false,
     );
@@ -472,7 +473,7 @@ fn get_decider_with_parent(
     let right_most_layer = free_layer_index + 1 == node_order.len();
     let parent_context = ParentCrossingContext::new(
         parent_node_order,
-        vec![0; parent_ports],
+        SharedPortPositions::new(parent_ports),
         parent_layer_index,
         right_most_layer,
     );
@@ -483,7 +484,7 @@ fn get_decider_with_parent(
             .map(|layer| layer.as_slice())
             .unwrap_or(&[]),
         filler,
-        &vec![0; n_ports],
+        SharedPortPositions::new(n_ports),
         Some(parent_context),
         true,
     );

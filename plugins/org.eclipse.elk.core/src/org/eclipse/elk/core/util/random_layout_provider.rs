@@ -270,7 +270,12 @@ fn ensure_single_section(
         return Some(section);
     }
     if sections.len() > 1 {
-        sections.retain_last();
+        // Java wants to throw away all sections except one here, but calls
+        // `ListIterator.remove()` without `next()` and ends with an `IllegalStateException`.
+        panic!(
+            "org.eclipse.elk.core.UnsupportedGraphException: \
+             The random layout cannot route an edge that has more than one edge section."
+        );
     }
     sections.get(0)
 }

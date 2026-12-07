@@ -7,7 +7,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::math::{ElkMath, ElkPadding, E
 use org_eclipse_elk_core::org::eclipse::elk::core::options::core_options::CoreOptions;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::adapters::ElkGraphAdapters;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::{ElkUtil, Random};
-use org_eclipse_elk_graph::org::eclipse::elk::graph::{ElkEdgeRef, ElkEdgeSectionRef, ElkGraphFactory, ElkNodeRef};
+use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::Property;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ElkGraphUtil;
 
@@ -275,12 +275,12 @@ impl IGraphImporter<ElkNodeRef> for ElkGraphImporter {
         };
 
         for edge in edges {
-            let section = first_edge_section(&edge, true, true);
-            let Some(section) = section else {
-                continue;
-            };
+            let section = ElkGraphUtil::first_edge_section(&edge, true, true);
 
-            let (source, target) = edge_endpoints(&edge);
+            // Java: ElkGraphUtil.getSourceNode(e) / getTargetNode(e), which fail for an edge
+            // that is not 'simple' (a hyperedge).
+            let source = ElkGraphUtil::get_source_node(&edge);
+            let target = ElkGraphUtil::get_target_node(&edge);
             let (Some(source), Some(target)) = (source, target) else {
                 continue;
             };
@@ -327,48 +327,4 @@ fn node_bounds(node: &ElkNodeRef) -> (f64, f64, f64, f64) {
     let mut node_mut = node.borrow_mut();
     let shape = node_mut.connectable().shape();
     (shape.x(), shape.y(), shape.width(), shape.height())
-}
-
-fn edge_endpoints(edge: &ElkEdgeRef) -> (Option<ElkNodeRef>, Option<ElkNodeRef>) {
-    let (source, target) = {
-        let edge_ref = edge.borrow();
-        (edge_ref.sources_ro().get(0), edge_ref.targets_ro().get(0))
-    };
-
-    let source_node = source.and_then(|shape| ElkGraphUtil::connectable_shape_to_node(&shape));
-    let target_node = target.and_then(|shape| ElkGraphUtil::connectable_shape_to_node(&shape));
-
-    (source_node, target_node)
-}
-
-fn first_edge_section(
-    edge: &ElkEdgeRef,
-    reset_section: bool,
-    remove_other_sections: bool,
-) -> Option<ElkEdgeSectionRef> {
-    let mut edge_mut = edge.borrow_mut();
-    let sections = edge_mut.sections();
-    if sections.is_empty() {
-        let section = ElkGraphFactory::instance().create_elk_edge_section();
-        sections.add(section.clone());
-        return Some(section);
-    }
-
-    let section = sections.get(0);
-    if reset_section {
-        if let Some(section) = &section {
-            let mut section_mut = section.borrow_mut();
-            section_mut.bend_points().clear();
-            section_mut.set_start_x(0.0);
-            section_mut.set_start_y(0.0);
-            section_mut.set_end_x(0.0);
-            section_mut.set_end_y(0.0);
-        }
-    }
-
-    if remove_other_sections {
-        sections.retain_last();
-    }
-
-    section
 }

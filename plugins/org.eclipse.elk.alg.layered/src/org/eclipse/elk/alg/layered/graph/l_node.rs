@@ -99,6 +99,11 @@ pub struct LNode {
     /// Java `portSideIndices` as of the last `cache_port_sides()` call, indexed by side.
     /// See `port_side_view_like_java`.
     java_port_side_indices: [Option<(usize, usize)>; 5],
+    /// Java `ElkGraphTransformer.getOriginIdentifier`: the identifier of the input node or port
+    /// that the node comes from, after the identifiers of its ancestors (`root.n0`). Java reads
+    /// it from the origin when it is needed; elk-rs keeps it because a layout can run on a
+    /// thread that cannot reach the input graph.
+    origin_identifier: Option<Box<str>>,
 }
 
 impl LNode {
@@ -119,8 +124,14 @@ impl LNode {
                 port_sides_cached: false,
                 cached_port_len: 0,
                 java_port_side_indices: [None; 5],
+                origin_identifier: None,
             })
         })
+    }
+
+    /// Sets the identifier that `designation` uses when the node has no label text.
+    pub fn set_origin_identifier(&mut self, identifier: Option<String>) {
+        self.origin_identifier = identifier.map(String::into_boxed_str);
     }
 
     pub fn shape(&mut self) -> &mut LShape {
@@ -556,8 +567,8 @@ impl LNode {
             }
         }
 
-        if let Some(id) = self.shape.graph_element_ref().get_designation() {
-            return id;
+        if let Some(id) = &self.origin_identifier {
+            return id.to_string();
         }
 
         self.index()

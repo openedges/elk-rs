@@ -86,4 +86,10 @@ impl ITopdownLayoutProvider for TopdownpackingLayoutProvider {
     }
 }
 
-impl AbstractLayoutProvider for TopdownpackingLayoutProvider {}
+impl AbstractLayoutProvider for TopdownpackingLayoutProvider {
+    // Java: `TopdownpackingLayoutProvider extends AbstractLayoutProvider implements
+    // ITopdownLayoutProvider`. `RecursiveGraphLayoutEngine` asks the provider for this.
+    fn as_topdown_layout_provider(&self) -> Option<&dyn ITopdownLayoutProvider> {
+        Some(self)
+    }
+}

@@ -14,6 +14,27 @@ pub enum NodeLabelPlacement {
 }
 
 impl NodeLabelPlacement {
+    /// The name of the Java constant.
+    pub fn java_name(self) -> &'static str {
+        match self {
+            NodeLabelPlacement::HLeft => "H_LEFT",
+            NodeLabelPlacement::HCenter => "H_CENTER",
+            NodeLabelPlacement::HRight => "H_RIGHT",
+            NodeLabelPlacement::VTop => "V_TOP",
+            NodeLabelPlacement::VCenter => "V_CENTER",
+            NodeLabelPlacement::VBottom => "V_BOTTOM",
+            NodeLabelPlacement::Inside => "INSIDE",
+            NodeLabelPlacement::Outside => "OUTSIDE",
+            NodeLabelPlacement::HPriority => "H_PRIORITY",
+        }
+    }
+
+    /// The placement as Java prints an `EnumSet`: `[H_LEFT, V_TOP]`.
+    pub fn java_set_string(placement: &EnumSet<NodeLabelPlacement>) -> String {
+        let names: Vec<&str> = placement.iter().map(|entry| entry.java_name()).collect();
+        format!("[{}]", names.join(", "))
+    }
+
     pub fn value_of(index: usize) -> NodeLabelPlacement {
         Self::variants()[index]
     }

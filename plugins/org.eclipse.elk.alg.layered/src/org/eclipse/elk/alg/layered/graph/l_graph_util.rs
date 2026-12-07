@@ -840,7 +840,7 @@ impl LGraphUtil {
         port_constraints: PortConstraints,
         port_side: PortSide,
         net_flow: i32,
-        port_node_size: &KVector,
+        port_node_size: Option<&KVector>,
         port_position: &KVector,
         port_size: &KVector,
         layout_direction: Direction,
@@ -1008,14 +1008,14 @@ impl LGraphUtil {
                 match final_external_port_side {
                     PortSide::West | PortSide::East => {
                         info_value = port_position.y;
-                        if port_constraints.is_ratio_fixed() && port_node_size.y > 0.0 {
-                            info_value /= port_node_size.y;
+                        if port_constraints.is_ratio_fixed() {
+                            info_value /= ratio_node_size(port_node_size).y;
                         }
                     }
                     PortSide::North | PortSide::South => {
                         info_value = port_position.x;
-                        if port_constraints.is_ratio_fixed() && port_node_size.x > 0.0 {
-                            info_value /= port_node_size.x;
+                        if port_constraints.is_ratio_fixed() {
+                            info_value /= ratio_node_size(port_node_size).x;
                         }
                     }
                     PortSide::Undefined => {}
@@ -1298,4 +1298,19 @@ impl LGraphUtil {
 
         order
     }
+}
+
+/// The size that Java `createExternalPortDummy` divides a `FIXED_RATIO` port position by.
+/// `CompoundGraphPreprocessor.createExternalPortDummy` passes `null` for it, so Java ends with
+/// a `NullPointerException` for a hierarchical edge at a compound node with `FIXED_RATIO`
+/// ports.
+fn ratio_node_size(port_node_size: Option<&KVector>) -> &KVector {
+    port_node_size.unwrap_or_else(|| {
+        panic!(
+            "org.eclipse.elk.core.UnsupportedGraphException: An edge that crosses the border \
+             of a node with children is not supported when the node has the port constraints \
+             FIXED_RATIO and its children are laid out together with it \
+             (hierarchyHandling INCLUDE_CHILDREN)."
+        )
+    })
 }

@@ -3,6 +3,8 @@ use std::cmp::Ordering;
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_processor::ILayoutProcessor;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_constraints::PortConstraints;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_side::PortSide;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::java_double_compare;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_tim_sort::java_tim_sort;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::IElkProgressMonitor;
 
 use crate::org::eclipse::elk::alg::layered::graph::{LGraph, LPortRef};
@@ -39,16 +41,23 @@ impl ILayoutProcessor<LGraph> for PortListSorter {
 
                 {
                     let mut node_guard = node.lock();
+                    // Java `Collections.sort`. The comparator of the port degree answers 0 for
+                    // two ports on different sides, so it is not a consistent order, and only
+                    // the same algorithm gives the same result.
                     if constraints.is_order_fixed() {
-                        stable_sort_by(node_guard.ports_mut(), |p1, p2| {
-                            compare_ports_combined(p1, p2, constraints)
+                        java_tim_sort(node_guard.ports_mut(), |p1, p2| {
+                            java_sign(compare_ports_combined(p1, p2, constraints))
                         });
                     } else if constraints.is_side_fixed() {
-                        stable_sort_by(node_guard.ports_mut(), compare_port_side);
+                        java_tim_sort(node_guard.ports_mut(), |p1, p2| {
+                            java_sign(compare_port_side(p1, p2))
+                        });
                         reverse_west_and_south_side(node_guard.ports_mut());
 
                         if sorting_strategy == PortSortingStrategy::PortDegree {
-                            stable_sort_by(node_guard.ports_mut(), compare_port_degree_east_west);
+                            java_tim_sort(node_guard.ports_mut(), |p1, p2| {
+                                java_sign(compare_port_degree_east_west(p1, p2))
+                            });
                         }
                     }
                     node_guard.cache_port_sides();
@@ -104,8 +113,10 @@ fn compare_fixed_order_and_pos(
         let idx1 = p1.lock().get_property(LayeredOptions::PORT_INDEX);
         let idx2 = p2.lock().get_property(LayeredOptions::PORT_INDEX);
         if let (Some(i1), Some(i2)) = (idx1, idx2) {
-            if i1 != i2 {
-                return i1.cmp(&i2);
+            // Java subtracts the two `int` values.
+            let index_difference = i1.wrapping_sub(i2);
+            if index_difference != 0 {
+                return index_difference.cmp(&0);
             }
         }
     }
@@ -113,11 +124,11 @@ fn compare_fixed_order_and_pos(
     let pos1 = *p1.lock().shape().position_ref();
     let pos2 = *p2.lock().shape().position_ref();
     match side1 {
-        PortSide::North => pos1.x.partial_cmp(&pos2.x).unwrap_or(Ordering::Equal),
-        PortSide::East => pos1.y.partial_cmp(&pos2.y).unwrap_or(Ordering::Equal),
-        PortSide::South => pos2.x.partial_cmp(&pos1.x).unwrap_or(Ordering::Equal),
-        PortSide::West => pos2.y.partial_cmp(&pos1.y).unwrap_or(Ordering::Equal),
-        PortSide::Undefined => Ordering::Equal,
+        PortSide::North => java_double_compare(pos1.x, pos2.x),
+        PortSide::East => java_double_compare(pos1.y, pos2.y),
+        PortSide::South => java_double_compare(pos2.x, pos1.x),
+        PortSide::West => java_double_compare(pos2.y, pos1.y),
+        PortSide::Undefined => panic!("Port side is undefined"),
     }
 }
 
@@ -167,24 +178,9 @@ fn reverse_range(ports: &mut [LPortRef], low_idx: usize, high_idx: usize) {
     ports[low_idx..high_idx].reverse();
 }
 
-fn stable_sort_by<F>(ports: &mut Vec<LPortRef>, mut compare: F)
-where
-    F: FnMut(&LPortRef, &LPortRef) -> Ordering,
-{
-    if ports.len() <= 1 {
-        return;
-    }
-
-    let mut indexed: Vec<(usize, LPortRef)> = ports.drain(..).enumerate().collect();
-    indexed.sort_by(|(idx_a, port_a), (idx_b, port_b)| {
-        let ord = compare(port_a, port_b);
-        if ord == Ordering::Equal {
-            idx_a.cmp(idx_b)
-        } else {
-            ord
-        }
-    });
-    ports.extend(indexed.into_iter().map(|(_, port)| port));
+/// The sign of a comparison as the `int` of a Java comparator.
+fn java_sign(ordering: Ordering) -> i32 {
+    ordering as i32
 }
 
 fn real_degree(port: &LPortRef, outgoing: bool) -> i32 {

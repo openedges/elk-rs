@@ -1,3 +1,4 @@
+mod algorithms_java_parity_fixtures_test;
 mod common;
 mod core_layout_parity_regressions_test;
 mod edge_coords_test;
@@ -13,6 +14,5 @@ mod layered_java_parity_fixtures_test;
 mod layered_parity_regressions_test;
 mod layout_options_test;
 mod port_self_loop_and_no_layout_test;
-mod root_external_ports_test;
 mod sections_test;
 mod transfer_layout_test;

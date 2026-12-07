@@ -38,6 +38,23 @@ const SORTING_STRATEGIES: [(&str, SortingStrategy); 3] = [
     ("POLAR_COORDINATE", SortingStrategy::PolarCoordinate),
     ("ID", SortingStrategy::Id),
 ];
+const COMPACTION_STRATEGIES: [(&str, CompactionStrategy); 3] = [
+    ("NONE", CompactionStrategy::None),
+    ("RADIAL_COMPACTION", CompactionStrategy::RadialCompaction),
+    ("WEDGE_COMPACTION", CompactionStrategy::WedgeCompaction),
+];
+const RADIAL_TRANSLATION_STRATEGIES: [(&str, RadialTranslationStrategy); 4] = [
+    ("NONE", RadialTranslationStrategy::None),
+    ("EDGE_LENGTH", RadialTranslationStrategy::EdgeLength),
+    (
+        "EDGE_LENGTH_BY_POSITION",
+        RadialTranslationStrategy::EdgeLengthByPosition,
+    ),
+    (
+        "CROSSING_MINIMIZATION_BY_POSITION",
+        RadialTranslationStrategy::CrossingMinimizationByPosition,
+    ),
+];
 
 fn register_algorithm(registry: &mut dyn LayoutMetaDataRegistry) {
     let mut data = LayoutAlgorithmData::new(RadialOptions::ALGORITHM_ID);
@@ -269,6 +286,10 @@ fn register_option<T: Clone + Send + Sync + 'static>(
                 parse_named_enum(value, &SORTING_STRATEGIES)
                     .map(|strategy| Arc::new(strategy) as Arc<dyn Any + Send + Sync>)
             }));
+    } else if type_id == TypeId::of::<CompactionStrategy>() {
+        builder = builder.enum_constants(&COMPACTION_STRATEGIES);
+    } else if type_id == TypeId::of::<RadialTranslationStrategy>() {
+        builder = builder.enum_constants(&RADIAL_TRANSLATION_STRATEGIES);
     }
     registry.register_option(builder.create());
 }

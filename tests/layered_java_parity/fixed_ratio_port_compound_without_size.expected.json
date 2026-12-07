@@ -1,0 +1,83 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered"
+  },
+  "children": [
+    {
+      "id": "P",
+      "layoutOptions": {
+        "elk.algorithm": "layered",
+        "elk.direction": "UP",
+        "elk.edgeRouting": "SPLINES",
+        "elk.portConstraints": "FIXED_RATIO"
+      },
+      "ports": [
+        {
+          "id": "p",
+          "width": 8.0,
+          "height": 8.0,
+          "x": null,
+          "y": null,
+          "layoutOptions": {
+            "elk.port.side": "SOUTH"
+          }
+        }
+      ],
+      "children": [
+        {
+          "id": "a",
+          "width": 40.0,
+          "height": 30.0,
+          "x": 12.0,
+          "y": null
+        }
+      ],
+      "edges": [
+        {
+          "id": "pa",
+          "sources": [
+            "p"
+          ],
+          "targets": [
+            "a"
+          ],
+          "sections": [
+            {
+              "id": "pa_s0",
+              "startPoint": {
+                "x": null,
+                "y": null
+              },
+              "endPoint": {
+                "x": 32.0,
+                "y": null
+              },
+              "bendPoints": [
+                {
+                  "x": null,
+                  "y": null
+                },
+                {
+                  "x": null,
+                  "y": null
+                }
+              ],
+              "incomingShape": "p",
+              "outgoingShape": "a"
+            }
+          ],
+          "container": "P"
+        }
+      ],
+      "x": null,
+      "y": 12.0,
+      "width": 64.0,
+      "height": null
+    }
+  ],
+  "x": 0.0,
+  "y": 0.0,
+  "width": null,
+  "height": null
+}

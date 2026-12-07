@@ -5,12 +5,11 @@ use rustc_hash::FxHashMap;
 use super::model_order_node_comparator::ModelOrderRelations;
 
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_side::PortSide;
-use org_eclipse_elk_core::org::eclipse::elk::core::util::elk_trace::ElkTrace;
 
-use crate::org::eclipse::elk::alg::layered::graph::{
-    LEdgeRef, LGraphRef, LNodeRef, LPortRef, NodeRefKey,
+use crate::org::eclipse::elk::alg::layered::graph::{LEdgeRef, LNodeRef, LPortRef, NodeRefKey};
+use crate::org::eclipse::elk::alg::layered::intermediate::{
+    CMGroupModelOrderCalculator, ModelOrderGraphOptions,
 };
-use crate::org::eclipse::elk::alg::layered::intermediate::CMGroupModelOrderCalculator;
 use crate::org::eclipse::elk::alg::layered::options::{
     InternalProperties, LayeredOptions, OrderingStrategy,
 };
@@ -38,7 +37,7 @@ pub struct ModelOrderPortComparator {
     port_model_order: bool,
     previous_layer: Vec<LNodeRef>,
     previous_layer_position: FxHashMap<usize, usize>,
-    graph: LGraphRef,
+    options: ModelOrderGraphOptions,
     strategy: OrderingStrategy,
     relations: ModelOrderRelations<PortRefKey>,
 }
@@ -56,7 +55,7 @@ struct PortSnapshot {
 
 impl ModelOrderPortComparator {
     pub fn new(
-        graph: LGraphRef,
+        options: ModelOrderGraphOptions,
         previous_layer: Vec<LNodeRef>,
         strategy: OrderingStrategy,
         target_node_model_order: Option<FxHashMap<NodeRefKey, i32>>,
@@ -70,7 +69,7 @@ impl ModelOrderPortComparator {
             port_model_order,
             previous_layer,
             previous_layer_position,
-            graph,
+            options,
             strategy,
             relations: ModelOrderRelations::default(),
         }
@@ -90,9 +89,8 @@ impl ModelOrderPortComparator {
         if self.relations.smaller(p1_key, p2_key) {
             return -1;
         }
-        if self.relations.smaller(p2_key, p1_key) {
-            return 1;
-        }
+        // Java's fourth check reads `biggerThan.get(p2).contains(p1)` again, which the second
+        // check has answered already, so it never returns.
 
         let p1_snapshot = port_snapshot(p1);
         let p2_snapshot = port_snapshot(p2);
@@ -220,31 +218,19 @@ impl ModelOrderPortComparator {
                     (&p1_target_node, &p2_target_node)
                 {
                     if has_model_order(p1_target_node) && has_model_order(p2_target_node) {
-                        let max_nodes = match self.graph.try_lock() {
-                            Some(graph_guard) => graph_guard
-                                .get_property(InternalProperties::MAX_MODEL_ORDER_NODES)
-                                .unwrap_or(0),
-                            None => {
-                                if ElkTrace::global().crossmin {
-                                    eprintln!(
-                                        "port_compare: graph lock busy, using default max_nodes"
-                                    );
-                                }
-                                0
-                            }
-                        };
+                        let max_nodes = self.options.max_model_order_nodes;
                         let p1_order =
                             CMGroupModelOrderCalculator::calculate_model_order_or_group_model_order(
                                 p1_target_node,
                                 p2_target_node,
-                                &self.graph,
+                                &self.options,
                                 max_nodes,
                             );
                         let p2_order =
                             CMGroupModelOrderCalculator::calculate_model_order_or_group_model_order(
                                 p2_target_node,
                                 p1_target_node,
-                                &self.graph,
+                                &self.options,
                                 max_nodes,
                             );
                         if p1_order > p2_order {
@@ -276,20 +262,24 @@ impl ModelOrderPortComparator {
                 }
             }
 
+            let p1_edge = p1_snapshot
+                .outgoing_first
+                .as_ref()
+                .unwrap_or_else(|| unreachable!());
+            let p2_edge = p2_snapshot
+                .outgoing_first
+                .as_ref()
+                .unwrap_or_else(|| unreachable!());
             let mut p1_order = edge_model_order(
-                p1_snapshot
-                    .outgoing_first
-                    .as_ref()
-                    .unwrap_or_else(|| unreachable!()),
-                &self.graph,
+                p1_edge,
+                p2_edge,
+                &self.options,
                 p1_snapshot.outgoing_len + p1_snapshot.incoming_len,
             );
             let mut p2_order = edge_model_order(
-                p2_snapshot
-                    .outgoing_first
-                    .as_ref()
-                    .unwrap_or_else(|| unreachable!()),
-                &self.graph,
+                p2_edge,
+                p1_edge,
+                &self.options,
                 p2_snapshot.outgoing_len + p2_snapshot.incoming_len,
             );
 
@@ -304,13 +294,20 @@ impl ModelOrderPortComparator {
                         return -reverse_order;
                     }
                 }
-                if let Some(map) = &self.target_node_model_order {
-                    if let Some(order) = map.get(&node_ptr(p1_target_node)) {
-                        p1_order = *order;
-                    }
-                    if let Some(order) = map.get(&node_ptr(p2_target_node)) {
-                        p2_order = *order;
-                    }
+            }
+            // Java looks up each target node by itself; a missing one keeps its edge order.
+            if let Some(map) = &self.target_node_model_order {
+                if let Some(order) = p1_target_node
+                    .as_ref()
+                    .and_then(|node| map.get(&node_ptr(node)))
+                {
+                    p1_order = *order;
+                }
+                if let Some(order) = p2_target_node
+                    .as_ref()
+                    .and_then(|node| map.get(&node_ptr(node)))
+                {
+                    p2_order = *order;
                 }
             }
 
@@ -335,8 +332,8 @@ impl ModelOrderPortComparator {
                 .as_ref()
                 .map(|node| node.lock().ports().len())
                 .unwrap_or(0) as i32;
-            let p1_order = port_model_order(p1, &self.graph, number_of_ports);
-            let p2_order = port_model_order(p2, &self.graph, number_of_ports);
+            let p1_order = port_model_order(p1, p2, &self.options, number_of_ports);
+            let p2_order = port_model_order(p2, p1, &self.options, number_of_ports);
             if matches!(side1, PortSide::West | PortSide::South) {
                 reverse_order = -reverse_order;
             }
@@ -391,8 +388,8 @@ impl ModelOrderPortComparator {
             let number_of_ports = port_node(p1)
                 .map(|node| node.lock().ports().len())
                 .unwrap_or(0) as i32;
-            let p1_order = port_model_order(p1, &self.graph, number_of_ports);
-            let p2_order = port_model_order(p2, &self.graph, number_of_ports);
+            let p1_order = port_model_order(p1, p2, &self.options, number_of_ports);
+            let p2_order = port_model_order(p2, p1, &self.options, number_of_ports);
             return match p1_order.cmp(&p2_order) {
                 std::cmp::Ordering::Less => -1,
                 std::cmp::Ordering::Equal => 0,
@@ -443,13 +440,17 @@ impl ModelOrderPortComparator {
             .previous_layer_position
             .get(&node_ptr(p2_node))
             .copied();
+        // Java walks the previous layer and answers for whichever node it finds first, also
+        // when the other node is not in that layer.
         match (p1_pos, p2_pos) {
             (Some(left), Some(right)) => match left.cmp(&right) {
                 std::cmp::Ordering::Less => -1,
-                std::cmp::Ordering::Equal => 0,
+                std::cmp::Ordering::Equal => -1,
                 std::cmp::Ordering::Greater => 1,
             },
-            _ => 0,
+            (Some(_), None) => -1,
+            (None, Some(_)) => 1,
+            (None, None) => 0,
         }
     }
 }
@@ -477,68 +478,65 @@ fn has_model_order(node: &LNodeRef) -> bool {
         .is_some()
 }
 
-fn port_model_order(port: &LPortRef, graph: &LGraphRef, offset: i32) -> i32 {
+/// Java `CMGroupModelOrderCalculator.calculateModelOrderOrGroupModelOrder` for a port: the
+/// group model order applies only when the groups of both ports are enforced.
+fn port_model_order(
+    port: &LPortRef,
+    other: &LPortRef,
+    options: &ModelOrderGraphOptions,
+    offset: i32,
+) -> i32 {
     let order = port.lock().get_property(InternalProperties::MODEL_ORDER);
     let Some(order) = order else {
         return -1;
     };
-    let enforce_group_model_order = graph
-        .try_lock()
-        .and_then(|graph_guard| {
-            graph_guard.get_property(LayeredOptions::GROUP_MODEL_ORDER_CM_GROUP_ORDER_STRATEGY)
-        })
-        .unwrap_or(
-            crate::org::eclipse::elk::alg::layered::options::GroupOrderStrategy::OnlyWithinGroup,
-        )
-        == crate::org::eclipse::elk::alg::layered::options::GroupOrderStrategy::Enforced;
-    if enforce_group_model_order {
-        let enforced_orders = graph
-            .try_lock()
-            .and_then(|graph_guard| {
-                graph_guard.get_property(LayeredOptions::GROUP_MODEL_ORDER_CM_ENFORCED_GROUP_ORDERS)
-            })
-            .unwrap_or_default();
-        let group_id = port
+    let group_id = |element: &LPortRef| {
+        element
             .lock()
             .get_property(LayeredOptions::GROUP_MODEL_ORDER_CROSSING_MINIMIZATION_ID)
-            .unwrap_or(0);
-        if enforced_orders.contains(&group_id) {
-            return offset * group_id + order;
+            .unwrap_or(0)
+    };
+    match &options.enforced_group_orders {
+        Some(enforced_orders)
+            if enforced_orders.contains(&group_id(port))
+                && enforced_orders.contains(&group_id(other)) =>
+        {
+            // Java `int` arithmetic.
+            offset.wrapping_mul(group_id(port)).wrapping_add(order)
         }
+        _ => order,
     }
-    order
 }
 
-fn edge_model_order(edge: &LEdgeRef, graph: &LGraphRef, offset: usize) -> i32 {
+/// The same for an edge. Java calls it only for an edge with a model order; the order of an
+/// edge without one is 0.
+fn edge_model_order(
+    edge: &LEdgeRef,
+    other: &LEdgeRef,
+    options: &ModelOrderGraphOptions,
+    offset: usize,
+) -> i32 {
     let order = edge.lock().get_property(InternalProperties::MODEL_ORDER);
     let Some(order) = order else {
         return 0;
     };
-    let enforce_group_model_order = graph
-        .try_lock()
-        .and_then(|graph_guard| {
-            graph_guard.get_property(LayeredOptions::GROUP_MODEL_ORDER_CM_GROUP_ORDER_STRATEGY)
-        })
-        .unwrap_or(
-            crate::org::eclipse::elk::alg::layered::options::GroupOrderStrategy::OnlyWithinGroup,
-        )
-        == crate::org::eclipse::elk::alg::layered::options::GroupOrderStrategy::Enforced;
-    if enforce_group_model_order {
-        let enforced_orders = graph
-            .try_lock()
-            .and_then(|graph_guard| {
-                graph_guard.get_property(LayeredOptions::GROUP_MODEL_ORDER_CM_ENFORCED_GROUP_ORDERS)
-            })
-            .unwrap_or_default();
-        let group_id = edge
+    let group_id = |element: &LEdgeRef| {
+        element
             .lock()
             .get_property(LayeredOptions::GROUP_MODEL_ORDER_CROSSING_MINIMIZATION_ID)
-            .unwrap_or(0);
-        if enforced_orders.contains(&group_id) {
-            return (offset as i32) * group_id + order;
+            .unwrap_or(0)
+    };
+    match &options.enforced_group_orders {
+        Some(enforced_orders)
+            if enforced_orders.contains(&group_id(edge))
+                && enforced_orders.contains(&group_id(other)) =>
+        {
+            (offset as i32)
+                .wrapping_mul(group_id(edge))
+                .wrapping_add(order)
         }
+        _ => order,
     }
-    order
 }
 
 fn refill_layer_position_map(positions: &mut FxHashMap<usize, usize>, layer: &[LNodeRef]) {
@@ -681,8 +679,13 @@ mod relation_tests {
     fn port_relations_match_original_sets_through_reversal_growth_and_resets() {
         let graph = LGraph::new();
         let ports: Vec<_> = (0..130).map(|_| LPort::new()).collect();
-        let mut comparator =
-            ModelOrderPortComparator::new(graph, Vec::new(), OrderingStrategy::None, None, false);
+        let mut comparator = ModelOrderPortComparator::new(
+            ModelOrderGraphOptions::of(&graph.lock()),
+            Vec::new(),
+            OrderingStrategy::None,
+            None,
+            false,
+        );
         let mut original = Reference::default();
         let mut state = 29_u64;
         for step in 0..400 {

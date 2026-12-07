@@ -1,0 +1,47 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.hierarchyHandling": "INCLUDE_CHILDREN",
+    "elk.layered.crossingMinimization.strategy": "MEDIAN_LAYER_SWEEP"
+  },
+  "children": [
+    {
+      "id": "c0",
+      "children": [
+        {
+          "id": "n0",
+          "width": 59,
+          "height": 65
+        }
+      ],
+      "edges": [],
+      "ports": [
+        {
+          "id": "c0p0",
+          "width": 5,
+          "height": 5
+        }
+      ],
+      "layoutOptions": {
+        "elk.layered.crossingMinimization.strategy": "MEDIAN_LAYER_SWEEP"
+      }
+    },
+    {
+      "id": "n3",
+      "width": 46,
+      "height": 33
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n3"
+      ]
+    }
+  ]
+}

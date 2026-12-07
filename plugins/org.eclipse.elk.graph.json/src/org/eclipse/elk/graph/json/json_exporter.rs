@@ -12,6 +12,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::options::{
     PortAlignment, PortConstraints, PortLabelPlacement, PortSide, ShapeCoords, SizeConstraint,
     SizeOptions, TopdownNodeTypes,
 };
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::java_double_to_string as format_java_double;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::{
     EnumSet, EnumSetType, IndividualSpacings,
 };
@@ -407,24 +408,18 @@ impl JsonExporter {
     ) {
         if !self.omit_layout {
             if !self.omit_zero_pos || shape.x() != 0.0 {
-                obj.insert("x".to_string(), Value::Number(f64_to_number(shape.x())));
+                obj.insert("x".to_string(), f64_to_json(shape.x()));
             }
             if !self.omit_zero_pos || shape.y() != 0.0 {
-                obj.insert("y".to_string(), Value::Number(f64_to_number(shape.y())));
+                obj.insert("y".to_string(), f64_to_json(shape.y()));
             }
         }
 
         if !self.omit_zero_dim || shape.width() != 0.0 {
-            obj.insert(
-                "width".to_string(),
-                Value::Number(f64_to_number(shape.width())),
-            );
+            obj.insert("width".to_string(), f64_to_json(shape.width()));
         }
         if !self.omit_zero_dim || shape.height() != 0.0 {
-            obj.insert(
-                "height".to_string(),
-                Value::Number(f64_to_number(shape.height())),
-            );
+            obj.insert("height".to_string(), f64_to_json(shape.height()));
         }
     }
 
@@ -579,13 +574,15 @@ fn json_object_mut<'a>(
 
 fn point_object(x: f64, y: f64) -> Value {
     let mut obj = Map::new();
-    obj.insert("x".to_string(), Value::Number(f64_to_number(x)));
-    obj.insert("y".to_string(), Value::Number(f64_to_number(y)));
+    obj.insert("x".to_string(), f64_to_json(x));
+    obj.insert("y".to_string(), f64_to_json(y));
     Value::Object(obj)
 }
 
-fn f64_to_number(value: f64) -> serde_json::Number {
-    serde_json::Number::from_f64(value).unwrap_or_else(|| serde_json::Number::from(0))
+/// A coordinate or size as JSON. A value that is not finite is `null`, as in the layout output
+/// (Java writes `NaN` or `Infinity`, which is not JSON).
+fn f64_to_json(value: f64) -> Value {
+    serde_json::Number::from_f64(value).map_or(Value::Null, Value::Number)
 }
 
 fn node_children(node: &ElkNodeRef) -> Vec<ElkNodeRef> {
@@ -842,99 +839,6 @@ fn any_value_to_string(value: &dyn std::any::Any) -> Option<String> {
         return Some(entries.join(";,;"));
     }
     Some("<value>".to_string())
-}
-
-fn format_java_double(value: f64) -> String {
-    if value.is_nan() {
-        return "NaN".to_string();
-    }
-    if value.is_infinite() {
-        return if value.is_sign_negative() {
-            "-Infinity".to_string()
-        } else {
-            "Infinity".to_string()
-        };
-    }
-    if value == 0.0 {
-        return if value.is_sign_negative() {
-            "-0.0".to_string()
-        } else {
-            "0.0".to_string()
-        };
-    }
-
-    let neg = value.is_sign_negative();
-    let abs = value.abs();
-    // OpenJDK 21 DoubleToDecimal keeps 2 significant digits for 8 tiny subnormal
-    // magnitudes (t < C_TINY or s < 100 guard) where Rust's {:e} rounds to 1 digit.
-    if let Some(subnormal) = match abs.to_bits() {
-        1 => Some("4.9E-324"),
-        2 => Some("9.9E-324"),
-        10 => Some("4.9E-323"),
-        12 => Some("5.9E-323"),
-        14 => Some("6.9E-323"),
-        16 => Some("7.9E-323"),
-        18 => Some("8.9E-323"),
-        20 => Some("9.9E-323"),
-        _ => None,
-    } {
-        return if neg {
-            format!("-{subnormal}")
-        } else {
-            subnormal.to_string()
-        };
-    }
-    let sci = format!("{abs:e}");
-    let (mantissa, exp_str) = sci
-        .split_once('e')
-        .expect("scientific format contains 'e'");
-    let exp: i32 = exp_str.parse().expect("valid exponent");
-
-    let mut digits = String::with_capacity(mantissa.len());
-    for ch in mantissa.chars() {
-        if ch != '.' {
-            digits.push(ch);
-        }
-    }
-
-    let mut out = String::with_capacity(digits.len() + 8);
-    if neg {
-        out.push('-');
-    }
-
-    if (-3..7).contains(&exp) {
-        if exp < 0 {
-            out.push_str("0.");
-            for _ in 0..(-exp - 1) {
-                out.push('0');
-            }
-            out.push_str(&digits);
-        } else {
-            let int_digits = (exp + 1) as usize;
-            if int_digits >= digits.len() {
-                out.push_str(&digits);
-                for _ in 0..(int_digits - digits.len()) {
-                    out.push('0');
-                }
-                out.push_str(".0");
-            } else {
-                out.push_str(&digits[..int_digits]);
-                out.push('.');
-                out.push_str(&digits[int_digits..]);
-            }
-        }
-    } else {
-        out.push_str(&digits[..1]);
-        out.push('.');
-        if digits.len() == 1 {
-            out.push('0');
-        } else {
-            out.push_str(&digits[1..]);
-        }
-        out.push('E');
-        out.push_str(&exp.to_string());
-    }
-    out
 }
 
 fn spacing_to_string(top: f64, left: f64, bottom: f64, right: f64) -> String {

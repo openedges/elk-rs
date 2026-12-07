@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use org_eclipse_elk_alg_common::org::eclipse::elk::alg::common::compaction::options::PolyominoOptions;
 use org_eclipse_elk_alg_disco::org::eclipse::elk::alg::disco::options::disco_meta_data_provider::DisCoMetaDataProvider;
 use org_eclipse_elk_alg_disco::org::eclipse::elk::alg::disco::DisCoLayoutProvider;
 use org_eclipse_elk_alg_force::org::eclipse::elk::alg::force::force_layout_provider::ForceLayoutProvider;
@@ -31,6 +32,8 @@ use org_eclipse_elk_alg_rectpacking::org::eclipse::elk::alg::rectpacking::rect_p
 use org_eclipse_elk_alg_spore::org::eclipse::elk::alg::spore::options::spore_meta_data_provider::SporeMetaDataProvider;
 use org_eclipse_elk_alg_spore::org::eclipse::elk::alg::spore::overlap_removal_layout_provider::OverlapRemovalLayoutProvider;
 use org_eclipse_elk_alg_spore::org::eclipse::elk::alg::spore::shrink_tree_layout_provider::ShrinkTreeLayoutProvider;
+use org_eclipse_elk_alg_topdownpacking::org::eclipse::elk::alg::topdownpacking::options::TopdownpackingMetaDataProvider;
+use org_eclipse_elk_alg_topdownpacking::org::eclipse::elk::alg::topdownpacking::TopdownpackingLayoutProvider;
 use org_eclipse_elk_alg_vertiflex::org::eclipse::elk::alg::vertiflex::options::vertiflex_meta_data_provider::VertiFlexMetaDataProvider;
 use org_eclipse_elk_alg_vertiflex::org::eclipse::elk::alg::vertiflex::vertiflex_layout_provider::VertiFlexLayoutProvider;
 use org_eclipse_elk_core::org::eclipse::elk::core::abstract_layout_provider::AbstractLayoutProvider;
@@ -253,8 +256,10 @@ fn initialize_plain_java_like_layout() {
     INIT.get_or_init(|| {
         initialize_plain_java_layout();
 
+        // The same providers as `layout_api::ensure_initialized` (Java `ServiceLoader`).
         let service = LayoutMetaDataService::get_instance();
         service.register_layout_meta_data_provider(&LayeredMetaDataProvider);
+        service.register_layout_meta_data_provider(&PolyominoOptions);
         service.register_layout_meta_data_provider(&DisCoMetaDataProvider);
         service.register_layout_meta_data_provider(&ForceMetaDataProvider);
         service.register_layout_meta_data_provider(&MrTreeMetaDataProvider);
@@ -262,6 +267,7 @@ fn initialize_plain_java_like_layout() {
         service.register_layout_meta_data_provider(&RectPackingMetaDataProvider);
         service.register_layout_meta_data_provider(&SporeMetaDataProvider);
         service.register_layout_meta_data_provider(&StressMetaDataProvider);
+        service.register_layout_meta_data_provider(&TopdownpackingMetaDataProvider);
         service.register_layout_meta_data_provider(&VertiFlexMetaDataProvider);
 
         service.override_algorithm_provider_pool(
@@ -299,6 +305,10 @@ fn initialize_plain_java_like_layout() {
         service.override_algorithm_provider_pool(
             "org.eclipse.elk.sporeCompaction",
             provider_pool(|| Box::new(ShrinkTreeLayoutProvider::new())),
+        );
+        service.override_algorithm_provider_pool(
+            "org.eclipse.elk.topdownpacking",
+            provider_pool(|| Box::new(TopdownpackingLayoutProvider::new())),
         );
         service.override_algorithm_provider_pool(
             "org.eclipse.elk.vertiflex",

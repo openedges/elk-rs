@@ -1,0 +1,25 @@
+{
+  "java": "unmodified ELK v0.12.2",
+  "results": {
+    "disco_single_node": "layout",
+    "fixed_hyperedge": "java.lang.IllegalArgumentException: Passed edge is not 'simple'.",
+    "force_hyperedge": "org.eclipse.elk.core.UnsupportedGraphException: Graph must not contain hyperedges.",
+    "force_interactive_beyond_int_range": "layout",
+    "force_interactive_beyond_int_range_edge": "layout",
+    "force_port_without_side": "java.lang.IllegalArgumentException: Label and node size calculator can only be used with ports that have port sides assigned.",
+    "mrtree_hyperedge": "layout",
+    "radial_cycle": "java.lang.StackOverflowError",
+    "radial_edge_length_rotation_tie": "layout",
+    "radial_large_ring": "layout",
+    "radial_parallel_edges_from_root": "layout",
+    "random_two_sections": "java.lang.IllegalStateException",
+    "rectpacking_compound_min_size": "layout",
+    "sporeoverlap_overlap_edge_order": "layout",
+    "sporeoverlap_padding": "layout",
+    "stress_dimension_x": "layout",
+    "topdown_missing_node_type": "org.eclipse.elk.core.UnsupportedConfigurationException: root has not been assigned a top-down node type.",
+    "topdownpacking_three_nodes": "layout",
+    "vertiflex_fork": "layout",
+    "vertiflex_model_order_read_on_node": "layout"
+  }
+}

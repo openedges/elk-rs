@@ -111,23 +111,49 @@ impl AbstractRadiusExtensionCompaction {
         is_contracting: bool,
     ) {
         for i in 0..x.len() {
-            let half_w = w[i] / 2.0;
-            let half_h = h[i] / 2.0;
-            let cx = x[i] + half_w;
-            let cy = y[i] + half_h;
-            let dx = cx - parent_x;
-            let dy = cy - parent_y;
-            let length = (dx * dx + dy * dy).sqrt();
-            let factor = step / length;
-            let ux = dx * factor;
-            let uy = dy * factor;
-            if is_contracting {
-                x[i] = cx - ux - half_w;
-                y[i] = cy - uy - half_h;
-            } else {
-                x[i] = cx + ux - half_w;
-                y[i] = cy + uy - half_h;
-            }
+            Self::contract_node_soa(
+                parent_x,
+                parent_y,
+                &mut x[i],
+                &mut y[i],
+                w[i],
+                h[i],
+                step,
+                is_contracting,
+            );
+        }
+    }
+
+    /// One node of Java `contractLayer`: moves the node by `step` along the line from the
+    /// centre of the root to its centre.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    pub fn contract_node_soa(
+        parent_x: f64,
+        parent_y: f64,
+        x: &mut f64,
+        y: &mut f64,
+        w: f64,
+        h: f64,
+        step: f64,
+        is_contracting: bool,
+    ) {
+        let half_w = w / 2.0;
+        let half_h = h / 2.0;
+        let cx = *x + half_w;
+        let cy = *y + half_h;
+        let dx = cx - parent_x;
+        let dy = cy - parent_y;
+        let length = (dx * dx + dy * dy).sqrt();
+        let factor = step / length;
+        let ux = dx * factor;
+        let uy = dy * factor;
+        if is_contracting {
+            *x = cx - ux - half_w;
+            *y = cy - uy - half_h;
+        } else {
+            *x = cx + ux - half_w;
+            *y = cy + uy - half_h;
         }
     }
 

@@ -1,0 +1,403 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered"
+  },
+  "children": [
+    {
+      "id": "n0",
+      "width": 59.0,
+      "height": 45.0,
+      "layoutOptions": {
+        "elk.alignment": "CENTER"
+      },
+      "x": 71.66666666666667,
+      "y": 277.5
+    },
+    {
+      "id": "n1",
+      "width": 42.0,
+      "height": 75.0,
+      "labels": [
+        {
+          "id": "n1l",
+          "text": "n",
+          "width": 18.0,
+          "height": 10.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "ports": [
+        {
+          "id": "n1p0",
+          "width": 5.0,
+          "height": 5.0,
+          "x": 26.333333333333332,
+          "y": -5.0
+        },
+        {
+          "id": "n1p1",
+          "width": 5.0,
+          "height": 5.0,
+          "labels": [
+            {
+              "id": "n1p1l",
+              "text": "p",
+              "width": 12.0,
+              "height": 8.0,
+              "x": -13.0,
+              "y": -9.0
+            }
+          ],
+          "x": 10.666666666666666,
+          "y": -5.0
+        }
+      ],
+      "layoutOptions": {
+        "elk.alignment": "CENTER"
+      },
+      "x": 66.33333333333334,
+      "y": 182.5
+    },
+    {
+      "id": "n2",
+      "width": 51.0,
+      "height": 64.0,
+      "labels": [
+        {
+          "id": "n2l",
+          "text": "n",
+          "width": 30.0,
+          "height": 10.0,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "layoutOptions": {
+        "elk.alignment": "CENTER"
+      },
+      "x": 12.0,
+      "y": 12.0
+    },
+    {
+      "id": "n3",
+      "width": 39.0,
+      "height": 73.0,
+      "ports": [
+        {
+          "id": "n3p0",
+          "width": 5.0,
+          "height": 5.0,
+          "x": -5.0,
+          "y": 47.0
+        },
+        {
+          "id": "n3p1",
+          "width": 5.0,
+          "height": 5.0,
+          "x": -5.0,
+          "y": 21.0
+        },
+        {
+          "id": "n3p2",
+          "width": 5.0,
+          "height": 5.0,
+          "labels": [
+            {
+              "id": "n3p2l",
+              "text": "p",
+              "width": 12.0,
+              "height": 8.0,
+              "x": 6.0,
+              "y": -9.0
+            }
+          ],
+          "x": 17.0,
+          "y": -5.0
+        }
+      ],
+      "layoutOptions": {
+        "elk.alignment": "CENTER"
+      },
+      "x": 173.33334350585938,
+      "y": 170.5
+    },
+    {
+      "id": "n4",
+      "width": 32.0,
+      "height": 59.0,
+      "layoutOptions": {
+        "elk.alignment": "CENTER"
+      },
+      "x": 12.0,
+      "y": 96.0
+    },
+    {
+      "id": "n5",
+      "width": 79.0,
+      "height": 45.0,
+      "layoutOptions": {
+        "elk.alignment": "CENTER"
+      },
+      "x": 83.0,
+      "y": 12.0
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "n1p1"
+      ],
+      "targets": [
+        "n1p0"
+      ],
+      "labels": [
+        {
+          "id": "e0l",
+          "text": "x",
+          "width": 9.0,
+          "height": 10.0,
+          "layoutOptions": {
+            "elk.edgeLabels.placement": "HEAD"
+          },
+          "x": 82.83333333333334,
+          "y": 146.5
+        }
+      ],
+      "sections": [
+        {
+          "id": "e0_s0",
+          "startPoint": {
+            "x": 79.50000000000001,
+            "y": 177.5
+          },
+          "endPoint": {
+            "x": 95.16666666666667,
+            "y": 177.5
+          },
+          "bendPoints": [
+            {
+              "x": 79.50000000000001,
+              "y": 158.5
+            },
+            {
+              "x": 95.16666666666667,
+              "y": 158.5
+            }
+          ],
+          "incomingShape": "n1p1",
+          "outgoingShape": "n1p0"
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e1",
+      "sources": [
+        "n3p1"
+      ],
+      "targets": [
+        "n3p2"
+      ],
+      "sections": [
+        {
+          "id": "e1_s0",
+          "startPoint": {
+            "x": 168.33334350585938,
+            "y": 194.0
+          },
+          "endPoint": {
+            "x": 192.83334350585938,
+            "y": 165.5
+          },
+          "bendPoints": [
+            {
+              "x": 158.33334350585938,
+              "y": 194.0
+            },
+            {
+              "x": 158.33334350585938,
+              "y": 146.5
+            },
+            {
+              "x": 192.83334350585938,
+              "y": 146.5
+            }
+          ],
+          "incomingShape": "n3p1",
+          "outgoingShape": "n3p2"
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e2",
+      "sources": [
+        "n4"
+      ],
+      "targets": [
+        "n3p1"
+      ],
+      "labels": [
+        {
+          "id": "e2l",
+          "text": "x",
+          "width": 26.0,
+          "height": 10.0,
+          "x": 88.16666666666667,
+          "y": 112.5
+        }
+      ],
+      "sections": [
+        {
+          "id": "e2_s0",
+          "startPoint": {
+            "x": 44.0,
+            "y": 125.5
+          },
+          "endPoint": {
+            "x": 168.33334350585938,
+            "y": 194.0
+          },
+          "bendPoints": [
+            {
+              "x": 148.33333587646484,
+              "y": 125.5
+            },
+            {
+              "x": 148.33333587646484,
+              "y": 194.0
+            }
+          ],
+          "incomingShape": "n4",
+          "outgoingShape": "n3p1"
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e3",
+      "sources": [
+        "n3p2"
+      ],
+      "targets": [
+        "n3p0"
+      ],
+      "sections": [
+        {
+          "id": "e3_s0",
+          "startPoint": {
+            "x": 192.83334350585938,
+            "y": 165.5
+          },
+          "endPoint": {
+            "x": 168.33334350585938,
+            "y": 220.0
+          },
+          "bendPoints": [
+            {
+              "x": 192.83334350585938,
+              "y": 146.5
+            },
+            {
+              "x": 158.33334350585938,
+              "y": 146.5
+            },
+            {
+              "x": 158.33334350585938,
+              "y": 220.0
+            }
+          ],
+          "incomingShape": "n3p2",
+          "outgoingShape": "n3p0"
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e4",
+      "sources": [
+        "n1"
+      ],
+      "targets": [
+        "n3p0"
+      ],
+      "labels": [
+        {
+          "id": "e4l",
+          "text": "x",
+          "width": 28.0,
+          "height": 10.0,
+          "layoutOptions": {
+            "elk.edgeLabels.placement": "TAIL"
+          },
+          "x": 110.33333333333334,
+          "y": 223.0
+        }
+      ],
+      "sections": [
+        {
+          "id": "e4_s0",
+          "startPoint": {
+            "x": 108.33333333333334,
+            "y": 220.0
+          },
+          "endPoint": {
+            "x": 168.33334350585938,
+            "y": 220.0
+          },
+          "incomingShape": "n1",
+          "outgoingShape": "n3p0"
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e5",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n3p0"
+      ],
+      "sections": [
+        {
+          "id": "e5_s0",
+          "startPoint": {
+            "x": 130.66666666666669,
+            "y": 300.0
+          },
+          "endPoint": {
+            "x": 168.33334350585938,
+            "y": 220.0
+          },
+          "bendPoints": [
+            {
+              "x": 148.33333587646484,
+              "y": 300.0
+            },
+            {
+              "x": 148.33333587646484,
+              "y": 220.0
+            }
+          ],
+          "incomingShape": "n0",
+          "outgoingShape": "n3p0"
+        }
+      ],
+      "junctionPoints": [
+        {
+          "x": 148.33333587646484,
+          "y": 220.0
+        }
+      ],
+      "container": "root"
+    }
+  ],
+  "x": 0.0,
+  "y": 0.0,
+  "width": 224.33334350585938,
+  "height": 334.5
+}

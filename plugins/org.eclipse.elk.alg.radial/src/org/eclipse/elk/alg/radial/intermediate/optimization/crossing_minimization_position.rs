@@ -49,6 +49,9 @@ impl IEvaluation for CrossingMinimizationPosition {
         };
 
         let nodes = RadialUtil::get_successors(root_node);
+        // Java: isCrossing reads `position1.x` and `position2.x` (NullPointerException without
+        // a position). It is called for every pair of nodes, so only for two or more nodes.
+        let needs_position = nodes.len() >= 2;
 
         // Pre-extract all node centers + positions: O(n) borrows instead of O(n²)
         let node_data: Vec<NodeCrossingData> = nodes
@@ -70,7 +73,16 @@ impl IEvaluation for CrossingMinimizationPosition {
                         .properties_mut()
                         .get_property(CoreOptions::POSITION)
                 }
-                .unwrap_or_else(KVector::new);
+                .unwrap_or_else(|| {
+                    if needs_position {
+                        panic!(
+                            "org.eclipse.elk.core.UnsupportedGraphException: A node below the \
+                             root node has no position (elk.position), which the optimization \
+                             criterion CROSSING_MINIMIZATION_BY_POSITION needs."
+                        );
+                    }
+                    KVector::new()
+                });
                 (cx, cy, pos.x + root_x, pos.y + root_y)
             })
             .collect();

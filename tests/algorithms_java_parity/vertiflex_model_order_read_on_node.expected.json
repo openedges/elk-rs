@@ -1,0 +1,85 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "vertiflex",
+    "elk.vertiflex.considerNodeModelOrder": "false"
+  },
+  "children": [
+    {
+      "id": "n0",
+      "width": 60.0,
+      "height": 30.0,
+      "x": 65.0,
+      "y": 0.0
+    },
+    {
+      "id": "n1",
+      "width": 90.0,
+      "height": 30.0,
+      "layoutOptions": {
+        "elk.vertiflex.verticalConstraint": "135"
+      },
+      "x": 50.0,
+      "y": 135.0
+    },
+    {
+      "id": "n2",
+      "width": 30.0,
+      "height": 40.0,
+      "x": 0.0,
+      "y": 100.0
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n1"
+      ],
+      "sections": [
+        {
+          "id": "e0_s0",
+          "startPoint": {
+            "x": 95.0,
+            "y": 30.0
+          },
+          "endPoint": {
+            "x": 95.0,
+            "y": 135.0
+          }
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e1",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n2"
+      ],
+      "sections": [
+        {
+          "id": "e1_s0",
+          "startPoint": {
+            "x": 95.0,
+            "y": 30.0
+          },
+          "endPoint": {
+            "x": 15.0,
+            "y": 100.0
+          }
+        }
+      ],
+      "container": "root"
+    }
+  ],
+  "x": 0.0,
+  "y": 0.0,
+  "width": 152.0,
+  "height": 177.0
+}

@@ -1,0 +1,33 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "box"
+  },
+  "children": [
+    {
+      "id": "p",
+      "width": 200,
+      "height": 150,
+      "layoutOptions": {
+        "elk.algorithm": "rectpacking"
+      },
+      "children": [
+        {
+          "id": "p1",
+          "width": 30,
+          "height": 30
+        },
+        {
+          "id": "p2",
+          "width": 40,
+          "height": 20
+        },
+        {
+          "id": "p3",
+          "width": 30,
+          "height": 30
+        }
+      ]
+    }
+  ]
+}

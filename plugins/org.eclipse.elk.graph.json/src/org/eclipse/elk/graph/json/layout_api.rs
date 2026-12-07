@@ -12,6 +12,7 @@ use std::sync::{Arc, OnceLock};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{json, Map, Value};
 
+use org_eclipse_elk_alg_common::org::eclipse::elk::alg::common::compaction::options::PolyominoOptions;
 use org_eclipse_elk_alg_disco::org::eclipse::elk::alg::disco::options::disco_meta_data_provider::DisCoMetaDataProvider;
 use org_eclipse_elk_alg_disco::org::eclipse::elk::alg::disco::DisCoLayoutProvider;
 use org_eclipse_elk_alg_force::org::eclipse::elk::alg::force::force_layout_provider::ForceLayoutProvider;
@@ -19,7 +20,9 @@ use org_eclipse_elk_alg_force::org::eclipse::elk::alg::force::options::force_met
 use org_eclipse_elk_alg_force::org::eclipse::elk::alg::force::options::stress_meta_data_provider::StressMetaDataProvider;
 use org_eclipse_elk_alg_force::org::eclipse::elk::alg::force::stress::stress_layout_provider::StressLayoutProvider;
 use org_eclipse_elk_alg_layered::org::eclipse::elk::alg::layered::elk_layered::ElkLayered;
-use org_eclipse_elk_alg_layered::org::eclipse::elk::alg::layered::options::LayeredMetaDataProvider;
+use org_eclipse_elk_alg_layered::org::eclipse::elk::alg::layered::options::{
+    LayeredMetaDataProvider, LayeredOptions,
+};
 use org_eclipse_elk_alg_layered::org::eclipse::elk::alg::layered::plain_java_initialization::{initialize_plain_java_layout, install_layered_provider};
 use org_eclipse_elk_alg_mrtree::org::eclipse::elk::alg::mrtree::options::mrtree_meta_data_provider::MrTreeMetaDataProvider;
 use org_eclipse_elk_alg_mrtree::org::eclipse::elk::alg::mrtree::tree_layout_provider::TreeLayoutProvider;
@@ -30,6 +33,8 @@ use org_eclipse_elk_alg_rectpacking::org::eclipse::elk::alg::rectpacking::rect_p
 use org_eclipse_elk_alg_spore::org::eclipse::elk::alg::spore::options::spore_meta_data_provider::SporeMetaDataProvider;
 use org_eclipse_elk_alg_spore::org::eclipse::elk::alg::spore::overlap_removal_layout_provider::OverlapRemovalLayoutProvider;
 use org_eclipse_elk_alg_spore::org::eclipse::elk::alg::spore::shrink_tree_layout_provider::ShrinkTreeLayoutProvider;
+use org_eclipse_elk_alg_topdownpacking::org::eclipse::elk::alg::topdownpacking::options::TopdownpackingMetaDataProvider;
+use org_eclipse_elk_alg_topdownpacking::org::eclipse::elk::alg::topdownpacking::TopdownpackingLayoutProvider;
 use org_eclipse_elk_alg_vertiflex::org::eclipse::elk::alg::vertiflex::options::vertiflex_meta_data_provider::VertiFlexMetaDataProvider;
 use org_eclipse_elk_alg_vertiflex::org::eclipse::elk::alg::vertiflex::vertiflex_layout_provider::VertiFlexLayoutProvider;
 use org_eclipse_elk_core::org::eclipse::elk::core::abstract_layout_provider::AbstractLayoutProvider;
@@ -43,6 +48,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::util::{
 };
 use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::GraphFeature;
 
+use crate::org::eclipse::elk::graph::json::json_importer::write_json_value_js;
 use crate::org::eclipse::elk::graph::json::JsonImporter;
 
 fn provider_pool<F>(creator: F) -> Arc<InstancePool<Box<dyn AbstractLayoutProvider>>>
@@ -59,8 +65,13 @@ pub fn ensure_initialized() {
     INIT.get_or_init(|| {
         initialize_plain_java_layout();
 
+        // The providers that Java finds through `ServiceLoader` (the
+        // `META-INF/services/org.eclipse.elk.core.data.ILayoutMetaDataProvider` file of each
+        // plug-in). `PolyominoOptions` is the one of `org.eclipse.elk.alg.common`: DisCo reads
+        // its options, so it comes before `DisCoMetaDataProvider`.
         let service = LayoutMetaDataService::get_instance();
         service.register_layout_meta_data_provider(&LayeredMetaDataProvider);
+        service.register_layout_meta_data_provider(&PolyominoOptions);
         service.register_layout_meta_data_provider(&DisCoMetaDataProvider);
         service.register_layout_meta_data_provider(&ForceMetaDataProvider);
         service.register_layout_meta_data_provider(&MrTreeMetaDataProvider);
@@ -68,6 +79,7 @@ pub fn ensure_initialized() {
         service.register_layout_meta_data_provider(&RectPackingMetaDataProvider);
         service.register_layout_meta_data_provider(&SporeMetaDataProvider);
         service.register_layout_meta_data_provider(&StressMetaDataProvider);
+        service.register_layout_meta_data_provider(&TopdownpackingMetaDataProvider);
         service.register_layout_meta_data_provider(&VertiFlexMetaDataProvider);
 
         install_layered_provider(service);
@@ -104,6 +116,10 @@ pub fn ensure_initialized() {
             provider_pool(|| Box::new(ShrinkTreeLayoutProvider::new())),
         );
         service.override_algorithm_provider_pool(
+            "org.eclipse.elk.topdownpacking",
+            provider_pool(|| Box::new(TopdownpackingLayoutProvider::new())),
+        );
+        service.override_algorithm_provider_pool(
             "org.eclipse.elk.vertiflex",
             provider_pool(|| Box::new(VertiFlexLayoutProvider::new())),
         );
@@ -126,6 +142,8 @@ fn panic_payload_to_string(payload: &(dyn Any + Send)) -> String {
 pub(crate) struct GlobalOptions {
     values: Map<String, Value>,
     canonical_ids: RefCell<FxHashMap<String, String>>,
+    /// The key of `values` that sets `considerModelOrder.groupModelOrder.crossingMinimizationId`.
+    crossing_minimization_group_id_key: Option<String>,
 }
 
 impl GlobalOptions {
@@ -143,10 +161,16 @@ impl GlobalOptions {
         let mut canonical_ids = FxHashMap::default();
         let mut seen = FxHashSet::default();
         let mut values = Map::new();
+        let mut crossing_minimization_group_id_key = None;
+        let group_id = LayeredOptions::GROUP_MODEL_ORDER_CROSSING_MINIMIZATION_ID.id();
         if let Value::Object(options) = global {
             for (key, value) in options {
                 let canonical = canonical_option_id(&mut canonical_ids, &key);
+                let is_group_id = canonical == group_id;
                 if seen.insert(canonical) {
+                    if is_group_id {
+                        crossing_minimization_group_id_key = Some(key.clone());
+                    }
                     values.insert(key, value);
                 }
             }
@@ -154,13 +178,21 @@ impl GlobalOptions {
         Ok(Self {
             values,
             canonical_ids: RefCell::new(canonical_ids),
+            crossing_minimization_group_id_key,
         })
     }
 
+    /// Whether `key` is the default that sets the crossing minimization group id.
+    pub(crate) fn is_crossing_minimization_group_id(&self, key: &str) -> bool {
+        self.crossing_minimization_group_id_key.as_deref() == Some(key)
+    }
+
+    /// Calls `visit` with every option of the element: its own ones and the defaults that it
+    /// does not set itself. The third argument tells that the value is a default.
     pub(crate) fn visit_effective<E>(
         &self,
         element: &Map<String, Value>,
-        mut visit: impl FnMut(&str, &Value) -> Result<(), E>,
+        mut visit: impl FnMut(&str, &Value, bool) -> Result<(), E>,
     ) -> Result<(), E> {
         let selected = element
             .get("layoutOptions")
@@ -174,7 +206,7 @@ impl GlobalOptions {
                 .or_else(|| element.get("properties").and_then(Value::as_object))
             {
                 for (key, value) in options {
-                    visit(key, value)?;
+                    visit(key, value, false)?;
                 }
             }
             return Ok(());
@@ -198,10 +230,10 @@ impl GlobalOptions {
         }
         drop(ids);
         for key in keys.keys() {
-            let value = authored
-                .and_then(|options| options.get(key))
-                .unwrap_or_else(|| &self.values[key]);
-            visit(key, value)?;
+            match authored.and_then(|options| options.get(key)) {
+                Some(value) => visit(key, value, false)?,
+                None => visit(key, &self.values[key], true)?,
+            }
         }
         Ok(())
     }
@@ -500,7 +532,7 @@ pub fn layout_json_into(
         if out.capacity() < est {
             out.reserve(est);
         }
-        serde_json::to_writer(&mut *out, &output)
+        write_json_value_js(&mut *out, &output)
             .map_err(|err| format!("Failed to serialize JSON: {err}"))?;
         Ok(())
     })
@@ -836,7 +868,7 @@ mod tests {
             assert_eq!(private_graph_outcome(&graph), PrivateGraphLayout::RetrySequentially);
         }
         let expected = eager_layout(graph.clone(), "{}").unwrap_err();
-        assert!(expected.contains("source of edge e0-1"));
+        assert!(expected.contains("of edge ElkEdge \"e0-1\" "));
         assert_eq!(layout_value(graph.clone(), "{}").unwrap_err(), expected);
         assert_eq!(layout_json(&graph.to_string(), "{}").unwrap_err(), expected);
     }
@@ -881,14 +913,10 @@ mod tests {
             let options =
                 json!({"elk.algorithm":algorithm,"elk.randomSeed":1,"elk.spacing.nodeNode":35})
                     .to_string();
-            // DisCo's default polyomino option has an existing reflection error;
-            // preserve its error as well as every successful provider's output.
+            // Every registered provider lays out this graph, as ELK Java does.
             let expected = eager_layout(graph.clone(), &options)
                 .map(|value| serde_json::to_string(&value).unwrap());
-            if let Err(error) = &expected {
-                assert_eq!(algorithm, "disco");
-                assert!(error.contains("org.eclipse.elk.polyomino.lowLevelSort"));
-            }
+            assert!(expected.is_ok(), "{algorithm}: {expected:?}");
             let actual = layout_value(graph.clone(), &options)
                 .map(|value| serde_json::to_string(&value).unwrap());
             assert_eq!(actual, expected, "{algorithm}");
@@ -959,7 +987,7 @@ mod tests {
             let defaults = GlobalOptions::parse(options).unwrap();
             let mut actual = Vec::new();
             defaults
-                .visit_effective(element.as_object().unwrap(), |key, value| {
+                .visit_effective(element.as_object().unwrap(), |key, value, _is_default| {
                     actual.push((key.to_owned(), value.clone()));
                     Ok::<_, ()>(())
                 })

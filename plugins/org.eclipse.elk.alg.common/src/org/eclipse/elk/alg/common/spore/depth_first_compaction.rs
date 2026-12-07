@@ -4,6 +4,7 @@ use crate::org::eclipse::elk::alg::common::spore::internal_properties::InternalP
 use crate::org::eclipse::elk::alg::common::spore::node::Node;
 use crate::org::eclipse::elk::alg::common::tree::Tree;
 use crate::org::eclipse::elk::alg::common::utils::SVGImage;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::guava_fuzzy_compare;
 
 pub struct DepthFirstCompaction;
 
@@ -196,11 +197,5 @@ fn debug_out(svg: &mut SVGImage, root: &Tree<Node>, mark: Option<&Tree<Node>>) {
 }
 
 fn fuzzy_compare(a: f64, b: f64, eps: f64) -> i32 {
-    if (a - b).abs() <= eps {
-        0
-    } else if a < b {
-        -1
-    } else {
-        1
-    }
+    guava_fuzzy_compare(a, b, eps)
 }

@@ -1365,6 +1365,13 @@ fn port_influence_alone_triggers_model_order_crossing_comparison_issue_1210() {
         let q1 = add_port_on_side(&t1, PortSide::West);
         add_edge_between_ports(&p0, &q0);
         add_edge_between_ports(&p1, &q1);
+        // The importer gives every edge a model order, which the port comparison reads (Java
+        // fails for an edge without one).
+        for (order, port) in [&p0, &p1].into_iter().enumerate() {
+            let edge = port.lock().outgoing_edges()[0].clone();
+            edge.lock()
+                .set_property(InternalProperties::MODEL_ORDER, Some(order as i32));
+        }
 
         // Start in the reversed right-layer order [t1, t0] with ports [p0, p1],
         // so forward/backward sweeps must consider port model order rather than stopping

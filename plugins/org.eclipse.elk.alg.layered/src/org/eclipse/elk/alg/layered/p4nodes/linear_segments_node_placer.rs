@@ -1,4 +1,6 @@
 use std::collections::VecDeque;
+
+use rustc_hash::FxHashMap;
 use std::sync::{Arc, LazyLock};
 
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_phase::ILayoutPhase;
@@ -6,7 +8,9 @@ use org_eclipse_elk_core::org::eclipse::elk::core::alg::layout_processor_configu
 use org_eclipse_elk_core::org::eclipse::elk::core::util::IElkProgressMonitor;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::Property;
 
-use crate::org::eclipse::elk::alg::layered::graph::{ArenaSync, LGraph, LNodeRef, LPortRef, NodeType};
+use crate::org::eclipse::elk::alg::layered::graph::{
+    ArenaSync, LGraph, LNodeRef, LPortRef, LayerRef, NodeType,
+};
 use crate::org::eclipse::elk::alg::layered::intermediate::IntermediateProcessorStrategy;
 use crate::org::eclipse::elk::alg::layered::options::{
     GraphProperties, InternalProperties, LayeredOptions, Spacings,
@@ -253,10 +257,16 @@ impl LinearSegmentsNodePlacer {
                 if cycle_segment_id.is_some() {
                     if let Some(prev_node) = previous_node.as_ref() {
                         let prev_id = node_id(prev_node).max(0) as usize;
-                        if incoming_count[current_segment_id] > 0 {
-                            incoming_count[current_segment_id] -= 1;
+                        incoming_count[current_segment_id] -= 1;
+                        // Java `List.remove(Object)`: only the first of the dependencies on
+                        // the current segment. Two segments that are next to each other in
+                        // several layers have one dependency for each of those layers.
+                        if let Some(position) = outgoing_list[prev_id]
+                            .iter()
+                            .position(|id| *id == current_segment_id)
+                        {
+                            outgoing_list[prev_id].remove(position);
                         }
-                        outgoing_list[prev_id].retain(|id| *id != current_segment_id);
                     }
 
                     let new_segment = {
@@ -325,7 +335,7 @@ impl LinearSegmentsNodePlacer {
                     };
                     let target_type = target_node
                         .lock().node_type();
-                    if layer_index(node) != layer_index(&target_node)
+                    if !same_layer(node, &target_node)
                         && matches!(target_type, NodeType::LongEdge | NodeType::NorthSouthPort)
                         && Self::fill_segment(&target_node, segment)
                     {
@@ -345,13 +355,14 @@ impl LinearSegmentsNodePlacer {
             .expect("spacings required for unbalanced placement");
         let layers = graph.layers().clone();
         let layer_count = layers.len();
+        let layer_positions = LayerPositions::new(&layers);
         let mut node_count = vec![0usize; layer_count];
         let mut recent_node: Vec<Option<LNodeRef>> = vec![None; layer_count];
 
         for segment in &self.linear_segments {
             let mut uppermost_place: f64 = 0.0;
             for node in &segment.nodes {
-                let layer_idx = layer_index(node);
+                let layer_idx = layer_positions.index_of(node);
                 if layer_idx >= layer_count {
                     continue;
                 }
@@ -370,7 +381,7 @@ impl LinearSegmentsNodePlacer {
             }
 
             for node in &segment.nodes {
-                let layer_idx = layer_index(node);
+                let layer_idx = layer_positions.index_of(node);
                 let s = self.sync.as_ref().unwrap();
                 let margin_top = node_margin_top_a(s, node);
                 let margin_bottom = node_margin_bottom_a(s, node);
@@ -409,7 +420,8 @@ impl LinearSegmentsNodePlacer {
         let threshold = 20.0 / thoroughness as f64;
         let mut ready = false;
         let mut mode = Mode::ForwPendulum;
-        let mut last_total_deflection = f64::MAX;
+        // Java: `double lastTotalDeflection = Integer.MAX_VALUE`.
+        let mut last_total_deflection = f64::from(i32::MAX);
 
         loop {
             let incoming = mode != Mode::BackwPendulum;
@@ -447,7 +459,7 @@ impl LinearSegmentsNodePlacer {
                             || -pendulum_iters > thoroughness)
                     {
                         mode = Mode::Rubber;
-                        last_total_deflection = f64::MAX;
+                        last_total_deflection = f64::from(i32::MAX);
                     } else if mode == Mode::ForwPendulum {
                         mode = Mode::BackwPendulum;
                         last_total_deflection = total_deflection;
@@ -666,8 +678,9 @@ impl LinearSegmentsNodePlacer {
         let _ = graph;
 
         for segment in &self.linear_segments {
-            let mut min_room_above = f64::MAX;
-            let mut min_room_below = f64::MAX;
+            // Java starts the three minimums at `Integer.MAX_VALUE`.
+            let mut min_room_above = f64::from(i32::MAX);
+            let mut min_room_below = f64::from(i32::MAX);
 
             for node in &segment.nodes {
                 let index = node_index(node);
@@ -709,7 +722,7 @@ impl LinearSegmentsNodePlacer {
                 min_room_below = min_room_below.min(room_below);
             }
 
-            let mut min_displacement = f64::MAX;
+            let mut min_displacement = f64::from(i32::MAX);
             let mut found_place = false;
 
             if let Some(first_node) = segment.nodes.first() {
@@ -857,13 +870,45 @@ fn set_node_id(node: &LNodeRef, value: i32) {
     }
 }
 
-fn layer_index(node: &LNodeRef) -> usize {
-    node.lock().layer()
-        .map(|layer| {
-            let mut layer_guard = layer.lock();
-            layer_guard.graph_element().id as usize
-        })
-        .unwrap_or(0)
+/// Java `node.getLayer().getIndex()`: the place of the node's layer in the list of layers.
+/// The id of a layer is not that place: only some crossing minimizers write it, and
+/// `crossingMinimization.strategy: NONE` without greedy switch leaves it at zero.
+struct LayerPositions {
+    by_layer: FxHashMap<usize, usize>,
+    count: usize,
+}
+
+impl LayerPositions {
+    fn new(layers: &[LayerRef]) -> Self {
+        let by_layer = layers
+            .iter()
+            .enumerate()
+            .map(|(index, layer)| (Arc::as_ptr(layer) as usize, index))
+            .collect();
+        LayerPositions {
+            by_layer,
+            count: layers.len(),
+        }
+    }
+
+    /// The place of the node's layer, or the number of layers for a node without one.
+    fn index_of(&self, node: &LNodeRef) -> usize {
+        node.lock()
+            .layer()
+            .and_then(|layer| self.by_layer.get(&(Arc::as_ptr(&layer) as usize)).copied())
+            .unwrap_or(self.count)
+    }
+}
+
+/// Java `node.getLayer() != targetNode.getLayer()`, negated.
+fn same_layer(first: &LNodeRef, second: &LNodeRef) -> bool {
+    let first_layer = first.lock().layer();
+    let second_layer = second.lock().layer();
+    match (first_layer, second_layer) {
+        (Some(first_layer), Some(second_layer)) => Arc::ptr_eq(&first_layer, &second_layer),
+        (None, None) => true,
+        _ => false,
+    }
 }
 
 fn node_index(node: &LNodeRef) -> usize {

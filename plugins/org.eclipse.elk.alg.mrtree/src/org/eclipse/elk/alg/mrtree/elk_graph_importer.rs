@@ -1,14 +1,15 @@
+use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::{java_max, java_min};
+use rustc_hash::FxHashMap;
 
-use org_eclipse_elk_core::org::eclipse::elk::core::math::{ElkPadding, KVector, KVectorChain};
+use org_eclipse_elk_core::org::eclipse::elk::core::math::ElkPadding;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::core_options::CoreOptions;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::ElkUtil;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ElkGraphUtil;
-use org_eclipse_elk_graph::org::eclipse::elk::graph::{
-    ElkEdgeRef, ElkEdgeSection, ElkGraphElementRef, ElkNodeRef,
-};
+use org_eclipse_elk_graph::org::eclipse::elk::graph::{ElkEdgeRef, ElkGraphElementRef, ElkNodeRef};
 
 use crate::org::eclipse::elk::alg::mrtree::graph::{TEdge, TGraph, TGraphRef, TNode};
 use crate::org::eclipse::elk::alg::mrtree::i_graph_importer::IGraphImporter;
@@ -18,7 +19,9 @@ use crate::org::eclipse::elk::alg::mrtree::options::MrTreeOptions;
 
 pub struct ElkGraphImporter {
     node_map: FxHashMap<OriginId, ElkNodeRef>,
-    edge_map: FxHashMap<OriginId, ElkEdgeRef>,
+    /// The ElkGraph edge of each origin, and the tree edge whose bend points were last applied
+    /// to it in `apply_layout` (0 before that).
+    edge_map: FxHashMap<OriginId, (ElkEdgeRef, Cell<usize>)>,
 }
 
 impl ElkGraphImporter {
@@ -111,19 +114,17 @@ impl IGraphImporter<ElkNodeRef> for ElkGraphImporter {
             elem_map.insert(node_origin, t_node);
         }
 
-        let mut seen_edges: FxHashSet<OriginId> =
-            FxHashSet::with_capacity_and_hasher(children.len(), Default::default());
         for elknode in &children {
             let source_node = Self::origin_id(&ElkGraphElementRef::Node(elknode.clone()));
             for elkedge in ElkGraphUtil::all_outgoing_edges(elknode) {
                 let origin_id = Self::origin_id(&ElkGraphElementRef::Edge(elkedge.clone()));
                 let target_node = {
                     let edge_guard = elkedge.borrow();
-                    if edge_guard.is_hierarchical()
-                        || edge_guard.is_selfloop()
-                        || edge_guard.is_hyperedge()
-                        || seen_edges.contains(&origin_id)
-                    {
+                    // Java: "exclude hyperedges, edges that pass hierarchy bounds, and
+                    // self-loops", but the condition is `!isHierarchical() &&
+                    // !isHierarchical() && !isSelfloop()`: a hyperedge is not excluded. It
+                    // becomes one tree edge to its first target for every source node.
+                    if edge_guard.is_hierarchical() || edge_guard.is_selfloop() {
                         continue;
                     }
                     let target_shape = edge_guard.targets_ro().get(0);
@@ -159,8 +160,8 @@ impl IGraphImporter<ElkNodeRef> for ElkGraphImporter {
                         graph_guard.edges_mut().push(t_edge);
                     }
 
-                    self.edge_map.insert(origin_id, elkedge.clone());
-                    seen_edges.insert(origin_id);
+                    self.edge_map
+                        .insert(origin_id, (elkedge.clone(), Cell::new(0)));
                 }
             }
         }
@@ -182,19 +183,19 @@ impl IGraphImporter<ElkNodeRef> for ElkGraphImporter {
 
         let nodes = tgraph
             .lock().nodes().clone();
-        let mut min_x = f64::MAX;
-        let mut min_y = f64::MAX;
-        let mut max_x = f64::MIN;
-        let mut max_y = f64::MIN;
+        let mut min_x = JAVA_INT_MAX;
+        let mut min_y = JAVA_INT_MAX;
+        let mut max_x = JAVA_INT_MIN;
+        let mut max_y = JAVA_INT_MIN;
         for node in &nodes {
             {
                 let node_guard = node.lock();
                 let pos = node_guard.position_ref();
                 let size = node_guard.size_ref();
-                min_x = min_x.min(pos.x - size.x / 2.0);
-                min_y = min_y.min(pos.y - size.y / 2.0);
-                max_x = max_x.max(pos.x + size.x / 2.0);
-                max_y = max_y.max(pos.y + size.y / 2.0);
+                min_x = java_min(min_x, pos.x - size.x / 2.0);
+                min_y = java_min(min_y, pos.y - size.y / 2.0);
+                max_x = java_max(max_x, pos.x + size.x / 2.0);
+                max_y = java_max(max_y, pos.y + size.y / 2.0);
             }
         }
 
@@ -229,67 +230,31 @@ impl IGraphImporter<ElkNodeRef> for ElkGraphImporter {
                 .copy_properties(node_guard.properties());
         }
 
-        let edges = tgraph.lock().edges().clone();
-        for edge in edges {
+        let tgraph_guard = tgraph.lock();
+        for edge in tgraph_guard.edges() {
             let guard = edge.lock();
             let Some(Origin::ElkEdge(edge_id)) = guard.get_property(InternalProperties::ORIGIN)
             else {
                 continue;
             };
-            let Some(elk_edge) = self.edge_map.get(&edge_id) else {
+            let Some((elk_edge, last_applied)) = self.edge_map.get(&edge_id) else {
                 continue;
             };
-            if guard.bend_points_ref().size() >= 2 {
-                let section = {
-                    let mut edge_mut = elk_edge.borrow_mut();
-                    if let Some(section) = edge_mut.sections().get(0) {
-                        section
-                    } else {
-                        let section = ElkEdgeSection::new();
-                        edge_mut.sections().add(section.clone());
-                        section
-                    }
-                };
-                ElkUtil::apply_vector_chain(guard.bend_points_ref(), &section);
-            } else {
-                let endpoints = match (guard.source(), guard.target()) {
-                    (Some(source), Some(target)) => {
-                        let source_center = {
-                            let source_guard = source.lock();
-                            let pos = source_guard.position_ref();
-                            let size = source_guard.size_ref();
-                            KVector::with_values(pos.x + size.x / 2.0, pos.y + size.y / 2.0)
-                        };
-                        let target_center = {
-                            let target_guard = target.lock();
-                            let pos = target_guard.position_ref();
-                            let size = target_guard.size_ref();
-                            KVector::with_values(pos.x + size.x / 2.0, pos.y + size.y / 2.0)
-                        };
-                        Some((source_center, target_center))
-                    }
-                    _ => None,
-                };
-                drop(guard);
-                let Some((source_center, target_center)) = endpoints else {
-                    continue;
-                };
-                let mut bend_points_value = KVectorChain::new();
-                bend_points_value.add_vector(source_center);
-                bend_points_value.add_vector(target_center);
-                let section = {
-                    let mut edge_mut = elk_edge.borrow_mut();
-                    if let Some(section) = edge_mut.sections().get(0) {
-                        section
-                    } else {
-                        let section = ElkEdgeSection::new();
-                        edge_mut.sections().add(section.clone());
-                        section
-                    }
-                };
-                ElkUtil::apply_vector_chain(&bend_points_value, &section);
+            // `ComponentsProcessor.split` puts every edge twice into the edge list, as in Java.
+            // Applying the same tree edge again resets the section and writes the same points,
+            // so it is skipped. A different tree edge of the same ElkGraph edge (one for each
+            // source of a hyperedge) is applied, and the last one stays, as in Java.
+            let tree_edge = Arc::as_ptr(edge) as usize;
+            if last_applied.replace(tree_edge) == tree_edge {
+                continue;
             }
+            // Java: ElkGraphUtil.firstEdgeSection(elkedge, true, true) and
+            // ElkUtil.applyVectorChain(bendPoints, edgeSection), which fails for a chain with
+            // fewer than two points (edge routing mode NONE).
+            let section = ElkGraphUtil::first_edge_section(elk_edge, true, true);
+            ElkUtil::apply_vector_chain(guard.bend_points_ref(), &section);
         }
+        drop(tgraph_guard);
 
         let padding_horizontal = padding.left + padding.right;
         let padding_vertical = padding.top + padding.bottom;
@@ -331,3 +296,8 @@ impl IGraphImporter<ElkNodeRef> for ElkGraphImporter {
             );
     }
 }
+
+/// Java starts the bounds with `Integer.MAX_VALUE` and `Integer.MIN_VALUE` (as `double`)
+/// and takes them with `Math.min` and `Math.max`.
+const JAVA_INT_MAX: f64 = i32::MAX as f64;
+const JAVA_INT_MIN: f64 = i32::MIN as f64;

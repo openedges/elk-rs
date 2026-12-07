@@ -50,8 +50,10 @@ impl RadialCompaction {
     }
 
     fn calculate_radius(&self, root: &ElkNodeRef, node: &ElkNodeRef) -> f64 {
-        let (x_pos, y_pos) = node_center(node);
-        let (root_x, root_y) = node_center(root);
+        // Java: RadialCompaction.calculateRadius measures from `root.getX()`/`getY()` to
+        // `node.getX()`/`getY()`, the upper left corners, not from center to center.
+        let (x_pos, y_pos) = node_position(node);
+        let (root_x, root_y) = node_position(root);
         let vector_x = x_pos - root_x;
         let vector_y = y_pos - root_y;
         (vector_x * vector_x + vector_y * vector_y).sqrt()
@@ -127,11 +129,8 @@ impl IRadialCompactor for RadialCompaction {
     }
 }
 
-fn node_center(node: &ElkNodeRef) -> (f64, f64) {
+fn node_position(node: &ElkNodeRef) -> (f64, f64) {
     let mut node_mut = node.borrow_mut();
     let shape = node_mut.connectable().shape();
-    (
-        shape.x() + shape.width() / 2.0,
-        shape.y() + shape.height() / 2.0,
-    )
+    (shape.x(), shape.y())
 }

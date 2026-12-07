@@ -1,6 +1,9 @@
 use std::any::Any;
-use std::cmp::Ordering;
 
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::{
+    java_double_compare, java_max, java_min,
+};
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_tim_sort::java_tim_sort;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::Random;
 
 use crate::org::eclipse::elk::alg::layered::graph::{LEdgeRef, LNodeRef};
@@ -20,39 +23,26 @@ impl MedianHeuristic {
             .get_property(InternalProperties::WEIGHT)
     }
 
-    fn weight_cmp(a: &LNodeRef, b: &LNodeRef) -> Ordering {
-        let w1 = Self::weight_of(a);
-        let w2 = Self::weight_of(b);
-        if w1.is_none() && w2.is_none() {
-            return Ordering::Greater;
-        }
-        if w1.is_none() {
-            return Ordering::Greater;
-        }
-        if w2.is_none() {
-            return Ordering::Less;
-        }
-        let w1 = w1.unwrap();
-        let w2 = w2.unwrap();
-        w1.partial_cmp(&w2).unwrap_or(Ordering::Equal)
+    /// Java `weightComparator`. A node without a weight is greater than the other node, also
+    /// when neither node has one, so the comparator is not consistent; Java sorts with it
+    /// through `Collections.sort`, which is replicated by `java_tim_sort`.
+    fn weight_compare(a: &LNodeRef, b: &LNodeRef) -> i32 {
+        let Some(w1) = Self::weight_of(a) else {
+            return 1;
+        };
+        let Some(w2) = Self::weight_of(b) else {
+            return -1;
+        };
+        java_double_compare(w1, w2) as i32
     }
 
-    fn stable_sort_by_weight(nodes: &mut Vec<LNodeRef>) {
-        let mut entries: Vec<(usize, LNodeRef)> = nodes.iter().cloned().enumerate().collect();
-        entries.sort_by(|(i, a), (j, b)| {
-            let cmp = Self::weight_cmp(a, b);
-            if cmp == Ordering::Equal {
-                i.cmp(j)
-            } else {
-                cmp
-            }
-        });
-        nodes.clear();
-        nodes.extend(entries.into_iter().map(|(_, node)| node));
+    fn sort_by_weight(nodes: &mut [LNodeRef]) {
+        java_tim_sort(nodes, Self::weight_compare);
     }
 
     fn calculate_medians(&self, nodes: &[LNodeRef], reference_layer: isize) {
-        let mut min_weight = f64::MIN_POSITIVE;
+        // Java `Double.MIN_VALUE`, the smallest positive value.
+        let mut min_weight = f64::from_bits(1);
         let mut max_weight = f64::MAX;
         let mut to_revisit: Vec<LNodeRef> = Vec::new();
 
@@ -79,7 +69,8 @@ impl MedianHeuristic {
                     });
                     (source_node, target_node)
                 };
-                for candidate in [source, target].into_iter().flatten() {
+                // Java looks at the target before the source.
+                for candidate in [target, source].into_iter().flatten() {
                     if let Some(layer_id) = layer_id(&candidate) {
                         if layer_id as isize == reference_layer {
                             connected_nodes.push(candidate);
@@ -91,16 +82,22 @@ impl MedianHeuristic {
             if connected_nodes.is_empty() {
                 to_revisit.push(node.clone());
             } else {
-                Self::stable_sort_by_weight(&mut connected_nodes);
+                Self::sort_by_weight(&mut connected_nodes);
                 let median = connected_nodes[connected_nodes.len() / 2].clone();
-                if let Some(weight) = Self::weight_of(&median) {
-                    {
-                        let mut node_guard = node.lock();
-                        node_guard.set_property(InternalProperties::WEIGHT, Some(weight));
-                    }
-                    min_weight = min_weight.min(weight);
-                    max_weight = max_weight.max(weight);
+                // Java unboxes the weight of the median node, which fails with a
+                // `NullPointerException` when the node has none: a node of a nested graph
+                // whose first layer was ordered by the ports of its parent node.
+                let Some(weight) = Self::weight_of(&median) else {
+                    panic!(
+                        "org.eclipse.elk.core.UnsupportedGraphException: The median heuristic found a node without a weight."
+                    );
+                };
+                {
+                    let mut node_guard = node.lock();
+                    node_guard.set_property(InternalProperties::WEIGHT, Some(weight));
                 }
+                min_weight = java_min(min_weight, weight);
+                max_weight = java_max(max_weight, weight);
             }
         }
 
@@ -142,7 +139,7 @@ impl ICrossingMinimizationHeuristic for MedianHeuristic {
                 node_guard.set_property(InternalProperties::WEIGHT, Some(weight));
             }
         }
-        Self::stable_sort_by_weight(&mut first_layer);
+        Self::sort_by_weight(&mut first_layer);
         for (index, node) in first_layer.into_iter().enumerate() {
             if let Some(layer_slot) = order.get_mut(first_index) {
                 if index < layer_slot.len() {
@@ -178,7 +175,7 @@ impl ICrossingMinimizationHeuristic for MedianHeuristic {
             .map(|layer| layer.to_vec())
             .unwrap_or_default();
         self.calculate_medians(&free_layer, reference_layer);
-        Self::stable_sort_by_weight(&mut free_layer);
+        Self::sort_by_weight(&mut free_layer);
         if let Some(layer_slot) = order.get_mut(free_layer_index) {
             for (index, node) in free_layer.into_iter().enumerate() {
                 if index < layer_slot.len() {

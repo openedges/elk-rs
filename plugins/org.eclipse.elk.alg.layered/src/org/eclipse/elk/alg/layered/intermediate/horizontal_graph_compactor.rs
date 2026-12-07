@@ -17,6 +17,7 @@ use org_eclipse_elk_alg_common::org::eclipse::elk::alg::common::networksimplex::
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_processor::ILayoutProcessor;
 use org_eclipse_elk_core::org::eclipse::elk::core::math::{ElkRectangle, KVector};
 use org_eclipse_elk_core::org::eclipse::elk::core::options::{Direction, EdgeRouting, PortSide};
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::{java_max, java_min};
 use org_eclipse_elk_core::org::eclipse::elk::core::util::IElkProgressMonitor;
 
 use crate::org::eclipse::elk::alg::layered::graph::{
@@ -46,9 +47,19 @@ impl ILayoutProcessor<LGraph> for HorizontalGraphCompactor {
 
         let edge_routing = layered_graph
             .get_property(LayeredOptions::EDGE_ROUTING)
-            .unwrap_or(EdgeRouting::Undefined);
+            .unwrap_or(EdgeRouting::Orthogonal);
+        // Java `LGraphToCGraphTransformer.transformEdges` fails for every routing but
+        // ORTHOGONAL and SPLINES. `GraphConfigurator` does not add the compactor for POLYLINE,
+        // so only a graph that sets UNDEFINED gets here. Java throws an
+        // `IllegalStateException`, which the layout engine reports with this message.
         if edge_routing != EdgeRouting::Orthogonal && edge_routing != EdgeRouting::Splines {
-            return;
+            panic!(
+                "Compaction not supported for {} edges.",
+                match edge_routing {
+                    EdgeRouting::Polyline => "POLYLINE",
+                    _ => "UNDEFINED",
+                }
+            );
         }
 
         progress_monitor.begin("Horizontal Compaction", 1.0);
@@ -702,10 +713,10 @@ impl CompactionContext {
 
         for c_node in &self.c_graph.borrow().c_nodes {
             let hitbox = c_node.borrow().hitbox;
-            top_left.x = top_left.x.min(hitbox.x);
-            top_left.y = top_left.y.min(hitbox.y);
-            bottom_right.x = bottom_right.x.max(hitbox.x + hitbox.width);
-            bottom_right.y = bottom_right.y.max(hitbox.y + hitbox.height);
+            top_left.x = java_min(top_left.x, hitbox.x);
+            top_left.y = java_min(top_left.y, hitbox.y);
+            bottom_right.x = java_max(bottom_right.x, hitbox.x + hitbox.width);
+            bottom_right.y = java_max(bottom_right.y, hitbox.y + hitbox.height);
         }
 
         layered_graph.offset().reset();

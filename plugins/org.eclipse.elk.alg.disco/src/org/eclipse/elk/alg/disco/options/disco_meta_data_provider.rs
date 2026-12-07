@@ -42,6 +42,9 @@ fn register_algorithm(registry: &mut dyn LayoutMetaDataRegistry) {
     registry.register_algorithm(data);
 }
 
+const COMPACTION_STRATEGIES: [(&str, CompactionStrategy); 1] =
+    [("POLYOMINO", CompactionStrategy::Polyomino)];
+
 fn register_options(registry: &mut dyn LayoutMetaDataRegistry) {
     register_option(
         registry,
@@ -170,6 +173,10 @@ fn register_option<T: Clone + Send + Sync + 'static>(
         .value_type_id(TypeId::of::<T>());
     if let Some(category) = category {
         builder = builder.group(category);
+    }
+    // Java: the option class of an enumeration option (`LayoutOptionData.enumForString`).
+    if TypeId::of::<T>() == TypeId::of::<CompactionStrategy>() {
+        builder = builder.enum_constants(&COMPACTION_STRATEGIES);
     }
     registry.register_option(builder.create());
 }

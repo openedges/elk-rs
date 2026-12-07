@@ -15,6 +15,7 @@ use org_eclipse_elk_alg_common::org::eclipse::elk::alg::common::{
 };
 use org_eclipse_elk_core::org::eclipse::elk::core::math::{ElkRectangle, KVector};
 use org_eclipse_elk_core::org::eclipse::elk::core::options::PortSide;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::{java_max, java_min};
 use org_eclipse_elk_core::org::eclipse::elk::core::util::EnumSet;
 
 struct Extension {
@@ -43,17 +44,17 @@ impl Bounds {
         }
     }
     fn include(&mut self, point: KVector) {
-        self.min.x = self.min.x.min(point.x);
-        self.min.y = self.min.y.min(point.y);
-        self.max.x = self.max.x.max(point.x);
-        self.max.y = self.max.y.max(point.y);
+        self.min.x = java_min(self.min.x, point.x);
+        self.min.y = java_min(self.min.y, point.y);
+        self.max.x = java_max(self.max.x, point.x);
+        self.max.y = java_max(self.max.y, point.y);
     }
     fn external_position(&self, mut point: KVector, side: PortSide) -> KVector {
         match side {
-            PortSide::North => point.y = point.y.min(self.min.y),
-            PortSide::East => point.x = point.x.max(self.max.x),
-            PortSide::South => point.y = point.y.max(self.max.y),
-            PortSide::West => point.x = point.x.min(self.min.x),
+            PortSide::North => point.y = java_min(self.min.y, point.y),
+            PortSide::East => point.x = java_max(self.max.x, point.x),
+            PortSide::South => point.y = java_max(self.max.y, point.y),
+            PortSide::West => point.x = java_min(point.x, self.min.x),
             PortSide::Undefined => {}
         }
         point
@@ -129,11 +130,11 @@ pub(super) fn compact(graphs: &[LGraphRef], spacing: f64) -> (KVector, KVector) 
             );
             for segment in points.windows(2) {
                 if (segment[0].x - segment[1].x).abs() <= 0.0001 {
-                    offset.x = offset.x.min(segment[0].x);
-                    size.x = size.x.max(segment[0].x);
+                    offset.x = java_min(offset.x, segment[0].x);
+                    size.x = java_max(size.x, segment[0].x);
                 } else if (segment[0].y - segment[1].y).abs() <= 0.0001 {
-                    offset.y = offset.y.min(segment[0].y);
-                    size.y = size.y.max(segment[0].y);
+                    offset.y = java_min(offset.y, segment[0].y);
+                    size.y = java_max(size.y, segment[0].y);
                 }
             }
         }
@@ -283,13 +284,13 @@ fn transform(graph: &LGraphRef, frame: &Bounds) -> Component {
             };
             points.insert(0, first);
             points.push(last);
-            let thickness = edge.lock().edge_thickness().max(1.0);
+            let thickness = java_max(edge.lock().edge_thickness(), 1.0);
             for (index, segment) in points.windows(2).enumerate() {
                 let a = segment[0];
                 let b = segment[1];
                 let rect = ElkRectangle::with_values(
-                    a.x.min(b.x) - thickness / 2.0,
-                    a.y.min(b.y) - thickness / 2.0,
+                    java_min(a.x, b.x) - thickness / 2.0,
+                    java_min(a.y, b.y) - thickness / 2.0,
                     (a.x - b.x).abs() + thickness,
                     (a.y - b.y).abs() + thickness,
                 );
@@ -305,8 +306,8 @@ fn transform(graph: &LGraphRef, frame: &Bounds) -> Component {
                     } else {
                         (rect.x, rect.width)
                     };
-                    min[i] = min[i].min(low);
-                    max[i] = max[i].max(low + length);
+                    min[i] = java_min(min[i], low);
+                    max[i] = java_max(max[i], low + length);
                 } else {
                     hull.rectangle(rect);
                 }
@@ -321,7 +322,7 @@ fn transform(graph: &LGraphRef, frame: &Bounds) -> Component {
                 PortSide::Undefined => unreachable!(),
             };
             let i = side_index(side);
-            extent[i] = extent[i].max(value);
+            extent[i] = java_max(extent[i], value);
             external_edges.push(edge);
         }
     }
@@ -418,7 +419,7 @@ fn create_dummy(graph: &LGraphRef, external: &LNodeRef) {
     {
         let mut dummy = dummy.lock();
         *dummy.shape().position() = position;
-        *dummy.shape().size() = KVector::with_values(size.x.max(1.0), size.y.max(1.0));
+        *dummy.shape().size() = KVector::with_values(java_max(1.0, size.x), java_max(1.0, size.y));
     }
     graph.lock().layerless_nodes_mut().push(dummy.clone());
     let dummy_port = LPort::new();

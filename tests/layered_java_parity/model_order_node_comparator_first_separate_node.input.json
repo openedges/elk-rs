@@ -1,0 +1,131 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.layered.layering.strategy": "DF_MODEL_ORDER",
+    "elk.layered.cycleBreaking.strategy": "GREEDY",
+    "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES",
+    "elk.edgeRouting": "SPLINES"
+  },
+  "children": [
+    {
+      "id": "n0",
+      "width": 41,
+      "height": 25
+    },
+    {
+      "id": "n1",
+      "width": 21,
+      "height": 42
+    },
+    {
+      "id": "n2",
+      "width": 49,
+      "height": 42,
+      "layoutOptions": {
+        "elk.layered.layering.layerConstraint": "LAST_SEPARATE"
+      }
+    },
+    {
+      "id": "n3",
+      "width": 34,
+      "height": 42,
+      "layoutOptions": {
+        "elk.layered.layering.layerConstraint": "FIRST_SEPARATE"
+      },
+      "ports": [
+        {
+          "id": "n3p0",
+          "width": 5,
+          "height": 5
+        },
+        {
+          "id": "n3p1",
+          "width": 5,
+          "height": 5
+        }
+      ]
+    },
+    {
+      "id": "n4",
+      "width": 27,
+      "height": 26,
+      "ports": [
+        {
+          "id": "n4p0",
+          "width": 5,
+          "height": 5
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n2"
+      ]
+    },
+    {
+      "id": "e1",
+      "sources": [
+        "n2"
+      ],
+      "targets": [
+        "n3p1"
+      ],
+      "labels": [
+        {
+          "id": "e1l",
+          "text": "x",
+          "width": 10,
+          "height": 10,
+          "layoutOptions": {
+            "elk.edgeLabels.placement": "CENTER"
+          }
+        }
+      ]
+    },
+    {
+      "id": "e2",
+      "sources": [
+        "n2"
+      ],
+      "targets": [
+        "n1"
+      ],
+      "labels": [
+        {
+          "id": "e2l",
+          "text": "x",
+          "width": 13,
+          "height": 10,
+          "layoutOptions": {
+            "elk.edgeLabels.placement": "HEAD"
+          }
+        }
+      ]
+    },
+    {
+      "id": "e4",
+      "sources": [
+        "n3p0"
+      ],
+      "targets": [
+        "n3"
+      ]
+    },
+    {
+      "id": "e5",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n1"
+      ]
+    }
+  ]
+}

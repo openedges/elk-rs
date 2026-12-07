@@ -6,6 +6,9 @@ use org_eclipse_elk_core::org::eclipse::elk::core::options::core_options::CoreOp
 use org_eclipse_elk_core::org::eclipse::elk::core::options::direction::Direction;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_constraints::PortConstraints;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_side::PortSide;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::{
+    java_max, java_min, java_round_to_int,
+};
 use org_eclipse_elk_core::org::eclipse::elk::core::util::{
     IElkProgressMonitor, IndividualSpacings,
 };
@@ -130,8 +133,12 @@ impl SingleEdgeGraphWrapper {
         let mut c_idx = 0usize;
         let mut offset = 0i32;
 
+        // Java computes with `int`, which wraps around. The first valid cut is
+        // `Integer.MIN_VALUE`, so the distance to it wraps to a negative value, and a desired
+        // cut below the first allowed index becomes the cut `Integer.MIN_VALUE`, which the
+        // callers never apply.
         while i_idx < valid_cuts.len() - 1 && c_idx < desired_cuts.len() {
-            let current = desired_cuts[c_idx] + offset;
+            let current = desired_cuts[c_idx].wrapping_add(offset);
 
             while i_idx + 1 < valid_cuts.len() && valid_cuts[i_idx + 1] < current {
                 i_idx += 1;
@@ -141,18 +148,19 @@ impl SingleEdgeGraphWrapper {
             }
 
             let mut select = 0usize;
-            let dist_lower = current.saturating_sub(valid_cuts[i_idx]);
-            let dist_higher = valid_cuts[i_idx + 1].saturating_sub(current);
+            let dist_lower = current.wrapping_sub(valid_cuts[i_idx]);
+            let dist_higher = valid_cuts[i_idx + 1].wrapping_sub(current);
             if dist_lower > dist_higher {
                 select = 1;
             }
 
             let selected = valid_cuts[i_idx + select];
             final_cuts.push(selected);
-            offset += selected - current;
+            offset = offset.wrapping_add(selected.wrapping_sub(current));
 
             c_idx += 1;
-            while c_idx < desired_cuts.len() && desired_cuts[c_idx] + offset <= selected {
+            while c_idx < desired_cuts.len() && desired_cuts[c_idx].wrapping_add(offset) <= selected
+            {
                 c_idx += 1;
             }
             i_idx += 1 + select;
@@ -279,8 +287,8 @@ impl GraphStats {
             label_layers.push(is_label_layer(layer));
         }
 
-        let max_width = widths.iter().copied().reduce(f64::max).unwrap_or(0.0);
-        let max_height = heights.iter().copied().reduce(f64::max).unwrap_or(0.0);
+        let max_width = widths.iter().copied().reduce(java_max).unwrap_or(0.0);
+        let max_height = heights.iter().copied().reduce(java_max).unwrap_or(0.0);
         let sum_width = widths.iter().sum();
         let (cuts_allowed, multi_edge_cuts_allowed) =
             init_cut_allowed(graph, &layers, &label_layers);
@@ -355,7 +363,7 @@ fn determine_layer_width(layer: &LayerRef, spacing: f64) -> f64 {
                 + node_guard.margin().left
                 + node_guard.margin().right
                 + spacing;
-            max_width = max_width.max(node_width);
+            max_width = java_max(max_width, node_width);
         }
     }
     max_width
@@ -513,11 +521,11 @@ pub struct ARDCutIndexHeuristic;
 
 impl ARDCutIndexHeuristic {
     pub fn get_chunk_count(graph_stats: &GraphStats) -> i32 {
-        let denominator = graph_stats.dar * graph_stats.get_max_height();
-        if denominator == 0.0 {
-            return graph_stats.longest_path as i32;
-        }
-        let rows = (graph_stats.get_sum_width() / denominator).sqrt().round() as i32;
+        let rowsd =
+            (graph_stats.get_sum_width() / (graph_stats.dar * graph_stats.get_max_height())).sqrt();
+        // Java `(int) Math.round(rowsd)`. A desired aspect ratio of 0 makes `rowsd` infinite,
+        // which gives -1 rows and no cuts.
+        let rows = java_round_to_int(rowsd);
         rows.min(graph_stats.longest_path as i32)
     }
 }
@@ -535,7 +543,7 @@ impl CutIndexCalculator for ARDCutIndexHeuristic {
         for idx in 1..rows {
             // Compute ARD's ideal evenly spaced cut. The search below moves it to the nearest legal,
             // unused index when this target would split an edge label or violate another cut constraint.
-            let desired_cut = (idx as f64 * step).round() as i32;
+            let desired_cut = java_round_to_int(idx as f64 * step);
             let mut lower = desired_cut - 1;
             while lower > 0
                 && (!graph_stats.is_cut_allowed_for_wrapping(lower as usize)
@@ -550,7 +558,7 @@ impl CutIndexCalculator for ARDCutIndexHeuristic {
             {
                 upper += 1;
             }
-            let cut = if lower <= 0 {
+            let cut = if lower == 0 {
                 upper
             } else if upper >= longest_path || desired_cut - lower <= upper - desired_cut {
                 lower
@@ -623,7 +631,7 @@ impl CutIndexCalculator for MSDCutIndexHeuristic {
                     {
                         cuts.push(index as i32);
 
-                        width = width.max(width_at_index[index - 1] - last_cut_width);
+                        width = java_max(width, width_at_index[index - 1] - last_cut_width);
                         height += row_height_max;
 
                         sum_so_far += width_at_index[index - 1] - sum_so_far;
@@ -631,24 +639,14 @@ impl CutIndexCalculator for MSDCutIndexHeuristic {
                         row_height_max = heights[index];
                     }
 
-                    row_height_max = row_height_max.max(heights[index]);
+                    row_height_max = java_max(row_height_max, heights[index]);
                     index += 1;
                 }
 
                 height += row_height_max;
             }
 
-            let width_scale = if width == 0.0 {
-                f64::INFINITY
-            } else {
-                1.0 / width
-            };
-            let height_scale = if height == 0.0 {
-                f64::INFINITY
-            } else {
-                (1.0 / graph_stats.dar) / height
-            };
-            let max_scale = width_scale.min(height_scale);
+            let max_scale = java_min(1.0 / width, (1.0 / graph_stats.dar) / height);
 
             if max_scale > best_max_scale {
                 best_max_scale = max_scale;

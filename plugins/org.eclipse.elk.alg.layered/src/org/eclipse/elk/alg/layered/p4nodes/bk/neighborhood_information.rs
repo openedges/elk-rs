@@ -12,8 +12,13 @@ use crate::org::eclipse::elk::alg::layered::options::LayeredOptions;
 pub struct BKFlatEdge {
     pub src_node: u32,
     pub tgt_node: u32,
-    pub src_port_offset_y: f64,
-    pub tgt_port_offset_y: f64,
+    /// `position.y` of the source port. Java adds position and anchor one after the other in
+    /// every formula (`a + port.getPosition().y + port.getAnchor().y`), so the two stay apart:
+    /// a sum computed up front rounds differently.
+    pub src_port_pos_y: f64,
+    pub src_port_anchor_y: f64,
+    pub tgt_port_pos_y: f64,
+    pub tgt_port_anchor_y: f64,
     pub is_self_loop: bool,
     pub is_in_layer: bool,
     pub prio_straightness: i32,
@@ -77,7 +82,7 @@ impl NeighborhoodInformation {
         let mut node_margin_bottom = Vec::with_capacity(node_count);
         let mut node_has_individual_spacing = Vec::with_capacity(node_count);
 
-        let mut port_info: FxHashMap<usize, (u32, f64)> =
+        let mut port_info: FxHashMap<usize, (u32, f64, f64)> =
             FxHashMap::with_capacity_and_hasher(node_count * 2, Default::default());
 
         // Temporary per-node port edge lists collected in the same single node/port lock pass.
@@ -119,8 +124,9 @@ impl NeighborhoodInformation {
                 for port in node_guard.ports() {
                     let port_ptr = Arc::as_ptr(port) as usize;
                     let mut port_guard = port.lock();
-                    let offset_y = port_guard.shape().position_ref().y + port_guard.anchor_ref().y;
-                    port_info.insert(port_ptr, (uid as u32, offset_y));
+                    let pos_y = port_guard.shape().position_ref().y;
+                    let anchor_y = port_guard.anchor_ref().y;
+                    port_info.insert(port_ptr, (uid as u32, pos_y, anchor_y));
                     for e in port_guard.incoming_edges() {
                         raw_conn.push((e.clone(), false));
                         raw_in.push(e.clone());
@@ -156,14 +162,14 @@ impl NeighborhoodInformation {
                         .unwrap_or(0),
                 )
             };
-            let (src_node, src_port_offset_y) = src_port
+            let (src_node, src_port_pos_y, src_port_anchor_y) = src_port
                 .as_ref()
                 .and_then(|p| port_info.get(&(Arc::as_ptr(p) as usize)).copied())
-                .unwrap_or((u32::MAX, 0.0));
-            let (tgt_node, tgt_port_offset_y) = tgt_port
+                .unwrap_or((u32::MAX, 0.0, 0.0));
+            let (tgt_node, tgt_port_pos_y, tgt_port_anchor_y) = tgt_port
                 .as_ref()
                 .and_then(|p| port_info.get(&(Arc::as_ptr(p) as usize)).copied())
-                .unwrap_or((u32::MAX, 0.0));
+                .unwrap_or((u32::MAX, 0.0, 0.0));
             let is_self_loop = src_node != u32::MAX && src_node == tgt_node;
             let is_in_layer = !is_self_loop
                 && src_node != u32::MAX
@@ -173,8 +179,10 @@ impl NeighborhoodInformation {
             edges.push(BKFlatEdge {
                 src_node,
                 tgt_node,
-                src_port_offset_y,
-                tgt_port_offset_y,
+                src_port_pos_y,
+                src_port_anchor_y,
+                tgt_port_pos_y,
+                tgt_port_anchor_y,
                 is_self_loop,
                 is_in_layer,
                 prio_straightness: prio,

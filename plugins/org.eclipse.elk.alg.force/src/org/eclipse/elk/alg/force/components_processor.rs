@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 
 use org_eclipse_elk_core::org::eclipse::elk::core::math::kvector::KVector;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::{java_max, java_min};
 
 use crate::org::eclipse::elk::alg::force::graph::{FEdgeId, FGraph, FNodeId};
 use crate::org::eclipse::elk::alg::force::options::{ForceOptions, InternalProperties};
@@ -133,10 +134,10 @@ impl ComponentsProcessor {
 
         for graph in &mut components {
             let mut priority = 0_i32;
-            let mut min_x = f64::MAX;
-            let mut min_y = f64::MAX;
-            let mut max_x = f64::MIN;
-            let mut max_y = f64::MIN;
+            let mut min_x = JAVA_INT_MAX;
+            let mut min_y = JAVA_INT_MAX;
+            let mut max_x = JAVA_INT_MIN;
+            let mut max_y = JAVA_INT_MIN;
 
             for &nid in &graph.nodes {
                 priority += graph.arena.node_properties[nid.0]
@@ -144,10 +145,10 @@ impl ComponentsProcessor {
                     .unwrap_or(1);
                 let pos = &graph.arena.node_position[nid.0];
                 let size = &graph.arena.node_size[nid.0];
-                min_x = min_x.min(pos.x - size.x / 2.0);
-                min_y = min_y.min(pos.y - size.y / 2.0);
-                max_x = max_x.max(pos.x + size.x / 2.0);
-                max_y = max_y.max(pos.y + size.y / 2.0);
+                min_x = java_min(min_x, pos.x - size.x / 2.0);
+                min_y = java_min(min_y, pos.y - size.y / 2.0);
+                max_x = java_max(max_x, pos.x + size.x / 2.0);
+                max_y = java_max(max_y, pos.y + size.y / 2.0);
             }
 
             graph.set_property(ForceOptions::PRIORITY, Some(priority));
@@ -414,3 +415,8 @@ impl Default for ComponentsProcessor {
         Self::new()
     }
 }
+
+/// Java starts the bounds with `Integer.MAX_VALUE` and `Integer.MIN_VALUE` (as `double`)
+/// and takes them with `Math.min` and `Math.max`.
+const JAVA_INT_MAX: f64 = i32::MAX as f64;
+const JAVA_INT_MIN: f64 = i32::MIN as f64;

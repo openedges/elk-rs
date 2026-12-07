@@ -11,7 +11,6 @@ use org_eclipse_elk_core::org::eclipse::elk::core::options::core_options::CoreOp
 use org_eclipse_elk_core::org::eclipse::elk::core::unsupported_configuration::UnsupportedConfigurationException;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::IElkProgressMonitor;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::Property;
-use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ElkGraphUtil;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef;
 
 use crate::org::eclipse::elk::alg::vertiflex::edge_routing_strategy::EdgeRoutingStrategy;
@@ -80,10 +79,8 @@ impl VertiFlexLayoutProvider {
         let new_min_constraint =
             root_height + node_height(root) + margins.bottom.max(node_node_spacing);
 
-        for edge in ElkGraphUtil::all_outgoing_edges(root) {
-            let Some(child) = edge_target_node(&edge) else {
-                continue;
-            };
+        for edge in VertiFlexUtil::outgoing_edges(root) {
+            let child = VertiFlexUtil::target_node(&edge);
             if node_has_property(&child, VertiFlexOptions::VERTICAL_CONSTRAINT) {
                 let child_constraint =
                     node_get_property(&child, VertiFlexOptions::VERTICAL_CONSTRAINT).unwrap_or(0.0);
@@ -100,10 +97,8 @@ impl VertiFlexLayoutProvider {
             }
         }
 
-        for edge in ElkGraphUtil::all_outgoing_edges(root) {
-            let Some(child) = edge_target_node(&edge) else {
-                continue;
-            };
+        for edge in VertiFlexUtil::outgoing_edges(root) {
+            let child = VertiFlexUtil::target_node(&edge);
             Self::check_vertical_constraint_validity(&child, new_min_constraint, node_node_spacing);
         }
     }
@@ -171,7 +166,8 @@ impl IGraphLayoutEngine for VertiFlexLayoutProvider {
             graph_mut.children().iter().cloned().collect()
         };
         for child in &children {
-            let number_of_parents = ElkGraphUtil::all_incoming_edges(child).len();
+            // Java: child.getIncomingEdges().size()
+            let number_of_parents = VertiFlexUtil::incoming_edges(child).len();
             if number_of_parents > 1 {
                 panic!(
                     "{}",
@@ -268,15 +264,6 @@ fn node_width(node: &ElkNodeRef) -> f64 {
 fn node_height(node: &ElkNodeRef) -> f64 {
     let mut node_mut = node.borrow_mut();
     node_mut.connectable().shape().height()
-}
-
-fn edge_target_node(
-    edge: &org_eclipse_elk_graph::org::eclipse::elk::graph::ElkEdgeRef,
-) -> Option<ElkNodeRef> {
-    let edge_borrow = edge.borrow();
-    let target = edge_borrow.targets_ro().get(0)?;
-    drop(edge_borrow);
-    ElkGraphUtil::connectable_shape_to_node(&target)
 }
 
 fn node_identifier(node: &ElkNodeRef) -> String {

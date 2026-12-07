@@ -232,11 +232,12 @@ impl ILayoutPhase<LayeredPhases, LGraph> for OrthogonalEdgeRouter {
                 xpos = (xpos + left_width) as f32 as f64;
             }
 
-            // Java: float startPos = leftLayer == null ? xpos : xpos + edgeNodeSpacing;
+            // Java: `double startPos = leftLayer == null ? xpos : xpos + edgeNodeSpacing;` with
+            // the `float xpos`, so the sum is a `double`.
             let start_pos = if left_layer.is_none() {
-                xpos as f32 as f64
+                xpos
             } else {
-                (xpos + edge_node_spacing) as f32 as f64
+                xpos + edge_node_spacing
             };
 
             let slots_count = routing_generator.route_edges(

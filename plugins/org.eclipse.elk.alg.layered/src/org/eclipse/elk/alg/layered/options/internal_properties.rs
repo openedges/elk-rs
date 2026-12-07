@@ -232,6 +232,12 @@ pub static FIRST_TRY_WITH_INITIAL_ORDER_PROPERTY: LazyLock<Property<bool>> =
 pub static SECOND_TRY_WITH_INITIAL_ORDER_PROPERTY: LazyLock<Property<bool>> =
     LazyLock::new(|| Property::with_default("firstTryWithInitialOrder", false));
 
+/// The node got its `GROUP_MODEL_ORDER_CROSSING_MINIMIZATION_ID` from the global layout
+/// options of the elkjs API. elkjs gives all those nodes one `Integer` object, and Java tells
+/// groups apart by the identity of that object. Rust only.
+pub static CROSSING_MINIMIZATION_GROUP_ID_IS_SHARED_PROPERTY: LazyLock<Property<bool>> =
+    LazyLock::new(|| Property::with_default("crossingMinimizationGroupIdIsShared", false));
+
 pub static TARJAN_LOWLINK_PROPERTY: LazyLock<Property<i32>> =
     LazyLock::new(|| Property::with_default("tarjan.lowlink", i32::MAX));
 
@@ -359,6 +365,8 @@ impl InternalProperties {
     > = &TARGET_NODE_MODEL_ORDER_PROPERTY;
     pub const FIRST_TRY_WITH_INITIAL_ORDER: &'static LazyLock<Property<bool>> =
         &FIRST_TRY_WITH_INITIAL_ORDER_PROPERTY;
+    pub const CROSSING_MINIMIZATION_GROUP_ID_IS_SHARED: &'static LazyLock<Property<bool>> =
+        &CROSSING_MINIMIZATION_GROUP_ID_IS_SHARED_PROPERTY;
     pub const SECOND_TRY_WITH_INITIAL_ORDER: &'static LazyLock<Property<bool>> =
         &SECOND_TRY_WITH_INITIAL_ORDER_PROPERTY;
     pub const TARJAN_LOWLINK: &'static LazyLock<Property<i32>> = &TARJAN_LOWLINK_PROPERTY;

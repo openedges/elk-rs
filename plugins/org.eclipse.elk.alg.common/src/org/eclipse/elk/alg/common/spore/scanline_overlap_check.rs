@@ -5,6 +5,9 @@ use crate::org::eclipse::elk::alg::common::spore::i_overlap_handler::IOverlapHan
 use crate::org::eclipse::elk::alg::common::spore::internal_properties::InternalProperties;
 use crate::org::eclipse::elk::alg::common::spore::node::Node;
 use crate::org::eclipse::elk::alg::common::utils::SVGImage;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::{
+    guava_fuzzy_compare, java_double_compare,
+};
 
 pub struct ScanlineOverlapCheck<H: IOverlapHandler> {
     overlap_handler: H,
@@ -69,7 +72,7 @@ fn overlaps_scanline_comparator(
         if !p2.low {
             y2 += nodes[p2.index].rect.height;
         }
-        let cmp = y1.partial_cmp(&y2).unwrap_or(Ordering::Equal);
+        let cmp = java_double_compare(y1, y2);
         if cmp == Ordering::Equal {
             if !p1.low && p2.low {
                 return Ordering::Less;
@@ -105,11 +108,15 @@ impl<'a, H: IOverlapHandler> OverlapsScanlineHandler<'a, H> {
 
     fn insert(&mut self, index: usize) {
         let node = &self.nodes[index];
-        let insert_pos = self
+        // Java `TreeSet.add` with the comparator of `compare_nodes`, which does not add a node
+        // that compares equal to one in the set.
+        let insert_pos = match self
             .intervals
-            .iter()
-            .position(|other| compare_nodes(node, &self.nodes[*other]) == Ordering::Less)
-            .unwrap_or(self.intervals.len());
+            .binary_search_by(|other| compare_nodes(&self.nodes[*other], node))
+        {
+            Ok(_) => panic!("Invalid hitboxes for scanline overlap calculation."),
+            Err(position) => position,
+        };
         self.intervals.insert(insert_pos, index);
 
         for &other_idx in &self.intervals {
@@ -160,22 +167,9 @@ impl<'a, H: IOverlapHandler> ScanlineEventHandler<Timestamp> for OverlapsScanlin
 }
 
 fn compare_nodes(n1: &Node, n2: &Node) -> Ordering {
-    let cmp = n1.rect.x.partial_cmp(&n2.rect.x).unwrap_or(Ordering::Equal);
-    if cmp != Ordering::Equal {
-        return cmp;
-    }
-    let cmp = n1
-        .original_vertex
-        .x
-        .partial_cmp(&n2.original_vertex.x)
-        .unwrap_or(Ordering::Equal);
-    if cmp != Ordering::Equal {
-        return cmp;
-    }
-    n1.original_vertex
-        .y
-        .partial_cmp(&n2.original_vertex.y)
-        .unwrap_or(Ordering::Equal)
+    java_double_compare(n1.rect.x, n2.rect.x)
+        .then_with(|| java_double_compare(n1.original_vertex.x, n2.original_vertex.x))
+        .then_with(|| java_double_compare(n1.original_vertex.y, n2.original_vertex.y))
 }
 
 fn overlap(n1: &Node, n2: &Node) -> bool {
@@ -195,11 +189,5 @@ fn overlap(n1: &Node, n2: &Node) -> bool {
 }
 
 fn fuzzy_compare(a: f64, b: f64, eps: f64) -> i32 {
-    if (a - b).abs() <= eps {
-        0
-    } else if a < b {
-        -1
-    } else {
-        1
-    }
+    guava_fuzzy_compare(a, b, eps)
 }

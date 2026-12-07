@@ -67,6 +67,22 @@ pub static OVERLAP_REMOVAL_MAX_ITERATIONS_PROPERTY: LazyLock<Property<i32>> =
 pub static OVERLAP_REMOVAL_RUN_SCANLINE_PROPERTY: LazyLock<Property<bool>> =
     LazyLock::new(|| Property::with_default("org.eclipse.elk.overlapRemoval.runScanline", true));
 
+// SPOrE.melk declares the same defaults for both algorithms:
+// `supports org.eclipse.elk.padding = new ElkPadding(8)`, `spacing.nodeNode = 8`,
+// `debugMode = false`, `randomSeed = 1`. The generated `SporeOverlapRemovalOptions` and
+// `SporeCompactionOptions` carry them as the defaults of their own properties.
+pub static PADDING_PROPERTY: LazyLock<Property<ElkPadding>> =
+    LazyLock::new(|| Property::from_property(CoreOptions::PADDING, ElkPadding::with_any(8.0)));
+
+pub static SPACING_NODE_NODE_PROPERTY: LazyLock<Property<f64>> =
+    LazyLock::new(|| Property::from_property(CoreOptions::SPACING_NODE_NODE, 8.0));
+
+pub static DEBUG_MODE_PROPERTY: LazyLock<Property<bool>> =
+    LazyLock::new(|| Property::from_property(CoreOptions::DEBUG_MODE, false));
+
+pub static RANDOM_SEED_PROPERTY: LazyLock<Property<i32>> =
+    LazyLock::new(|| Property::from_property(CoreOptions::RANDOM_SEED, 1));
+
 pub struct SporeCommonOptions;
 
 impl SporeCommonOptions {
@@ -94,8 +110,8 @@ impl SporeCommonOptions {
     pub const OVERLAP_REMOVAL_RUN_SCANLINE: &'static LazyLock<Property<bool>> =
         &OVERLAP_REMOVAL_RUN_SCANLINE_PROPERTY;
 
-    pub const PADDING: &'static LazyLock<Property<ElkPadding>> = CoreOptions::PADDING;
-    pub const SPACING_NODE_NODE: &'static LazyLock<Property<f64>> = CoreOptions::SPACING_NODE_NODE;
-    pub const DEBUG_MODE: &'static LazyLock<Property<bool>> = CoreOptions::DEBUG_MODE;
-    pub const RANDOM_SEED: &'static LazyLock<Property<i32>> = CoreOptions::RANDOM_SEED;
+    pub const PADDING: &'static LazyLock<Property<ElkPadding>> = &PADDING_PROPERTY;
+    pub const SPACING_NODE_NODE: &'static LazyLock<Property<f64>> = &SPACING_NODE_NODE_PROPERTY;
+    pub const DEBUG_MODE: &'static LazyLock<Property<bool>> = &DEBUG_MODE_PROPERTY;
+    pub const RANDOM_SEED: &'static LazyLock<Property<i32>> = &RANDOM_SEED_PROPERTY;
 }

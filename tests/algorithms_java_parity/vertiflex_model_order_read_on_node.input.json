@@ -1,0 +1,47 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "vertiflex",
+    "elk.vertiflex.considerNodeModelOrder": "false"
+  },
+  "children": [
+    {
+      "id": "n0",
+      "width": 60,
+      "height": 30
+    },
+    {
+      "id": "n1",
+      "width": 90,
+      "height": 30,
+      "layoutOptions": {
+        "elk.vertiflex.verticalConstraint": "135"
+      }
+    },
+    {
+      "id": "n2",
+      "width": 30,
+      "height": 40
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n1"
+      ]
+    },
+    {
+      "id": "e1",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n2"
+      ]
+    }
+  ]
+}

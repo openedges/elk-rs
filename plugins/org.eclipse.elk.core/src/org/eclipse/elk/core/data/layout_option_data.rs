@@ -443,6 +443,36 @@ impl LayoutOptionDataBuilder {
         self
     }
 
+    /// Sets the constants of the enumeration class of an `Enum` option, by their Java names
+    /// and in the order of their declaration.
+    ///
+    /// Java: `LayoutOptionData.parseValue` turns the value of an `ENUM` option into a constant
+    /// of the option class with `enumForString`: the value is the name of a constant
+    /// (`Enum.valueOf`) or, failing that, its ordinal number. Without the constants the value
+    /// of the option cannot be parsed and the option is ignored.
+    pub fn enum_constants<E: Clone + Send + Sync + 'static>(
+        mut self,
+        constants: &'static [(&'static str, E)],
+    ) -> Self {
+        self.choices = Some(
+            constants
+                .iter()
+                .map(|(name, _)| (*name).to_string())
+                .collect(),
+        );
+        self.parser = Some(Arc::new(move |value| {
+            let constant = constants
+                .iter()
+                .find(|(name, _)| *name == value)
+                .or_else(|| {
+                    let index = value.parse::<i32>().ok()?;
+                    constants.get(usize::try_from(index).ok()?)
+                });
+            constant.map(|(_, constant)| Arc::new(constant.clone()) as Arc<dyn Any + Send + Sync>)
+        }));
+        self
+    }
+
     pub fn create(self) -> LayoutOptionData {
         LayoutOptionData {
             inner: Arc::new(LayoutOptionDataInner {

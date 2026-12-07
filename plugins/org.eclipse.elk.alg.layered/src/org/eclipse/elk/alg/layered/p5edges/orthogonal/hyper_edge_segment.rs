@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::{java_max, java_min};
 use rustc_hash::FxHashMap;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -348,13 +349,19 @@ fn port_key(port: &LPortRef) -> usize {
     Arc::as_ptr(port) as usize
 }
 
+/// Java `HyperEdgeSegment.insertSorted`. It reads every value of the list with `floatValue()`
+/// and compares that with the new `double` value: a value is left out only if it equals an
+/// existing value rounded to `float`, and the position follows the rounded values. A value that
+/// `float` cannot represent is therefore added again, and two values that round to the same
+/// `float` keep the order in which they were added.
 fn insert_sorted(list: &mut Vec<f64>, value: f64) {
     let mut insert_at = list.len();
     for (idx, existing) in list.iter().enumerate() {
-        if (*existing - value).abs() < f64::EPSILON {
+        let next = *existing as f32 as f64;
+        if next == value {
             return;
         }
-        if *existing > value {
+        if next > value {
             insert_at = idx;
             break;
         }
@@ -369,11 +376,11 @@ fn recompute_extent_list(start: &mut f64, end: &mut f64, positions: &[f64]) {
     if start.is_nan() {
         *start = positions[0];
     } else {
-        *start = start.min(positions[0]);
+        *start = java_min(*start, positions[0]);
     }
     if end.is_nan() {
         *end = positions[positions.len() - 1];
     } else {
-        *end = end.max(positions[positions.len() - 1]);
+        *end = java_max(*end, positions[positions.len() - 1]);
     }
 }
