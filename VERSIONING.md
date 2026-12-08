@@ -278,6 +278,7 @@ releases/0.12.0:
   v0.12.4                 <- Track A~B 9-phase performance optimizations on ELK 0.12.2
   v0.12.5                 <- ELK 0.12.2 parity bugfixes (#1-#4) & alias fallback guards
   v0.12.6                 <- parity fixes outside the corpus, deep-graph stack & WASM recovery
+  v0.12.6+rs.1            <- WASM bundle build fix; npm + GitHub Release of 0.12.6
 ```
 
 **Rules:**

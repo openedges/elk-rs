@@ -167,7 +167,10 @@ jobs:
         env:
           CARGO_PROFILE_RELEASE_LTO: fat
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
-          CARGO_PROFILE_RELEASE_STRIP: symbols
+          # Debug info only: stripping the symbols also removes the target_features section, and
+          # without it wasm-bindgen writes glue without reference types, which
+          # scripts/patch-wasm-glue.js does not patch.
+          CARGO_PROFILE_RELEASE_STRIP: debuginfo
           RUSTFLAGS: -C target-feature=+simd128
         run: |
           wasm-pack build --target web --out-dir ../org.eclipse.elk.js/dist/wasm --release

@@ -15,8 +15,11 @@ mkdir -p "$DIST_DIR/wasm" "$DIST_DIR/wasm-node"
 # 1. WASM build
 echo "--- Building WASM ---"
 if command -v wasm-pack >/dev/null 2>&1; then
-  (cd "$WASM_DIR" && CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_STRIP=symbols RUSTFLAGS="-C target-feature=+simd128" wasm-pack build --target web --out-dir "$DIST_DIR/wasm" --release)
-  (cd "$WASM_DIR" && CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_STRIP=symbols RUSTFLAGS="-C target-feature=+simd128" wasm-pack build --target nodejs --out-dir "$DIST_DIR/wasm-node" --release)
+  # Strip debug info only: stripping the symbols also removes the target_features section, and
+  # without it wasm-bindgen writes glue without reference types, which
+  # scripts/patch-wasm-glue.js does not patch (wasm-opt removes the names afterwards).
+  (cd "$WASM_DIR" && CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_STRIP=debuginfo RUSTFLAGS="-C target-feature=+simd128" wasm-pack build --target web --out-dir "$DIST_DIR/wasm" --release)
+  (cd "$WASM_DIR" && CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_STRIP=debuginfo RUSTFLAGS="-C target-feature=+simd128" wasm-pack build --target nodejs --out-dir "$DIST_DIR/wasm-node" --release)
   # wasm-pack generates .gitignore (containing "*") and package.json in the output dir.
   # Remove them so npm pack can include the WASM files.
   rm -f "$DIST_DIR/wasm/.gitignore" "$DIST_DIR/wasm/package.json"
