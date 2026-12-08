@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 
 use org_eclipse_elk_core::org::eclipse::elk::core::util::elk_trace::ElkTrace;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::guava_fuzzy_equals;
 
 use super::aligned_layout::{BKAlignedLayout, HDirection, VDirection};
 use super::neighborhood_information::NeighborhoodInformation;
@@ -247,7 +248,9 @@ impl SimpleThresholdStrategy {
 
         if delta > 0.0 && delta < THRESHOLD {
             let available_space = bal.check_space_above(block_node_id, delta, ni);
-            debug_assert!(available_space.abs() < EPSILON || available_space >= 0.0);
+            debug_assert!(
+                guava_fuzzy_equals(available_space, 0.0, EPSILON) || available_space >= 0.0
+            );
             bal.shift_block(block_node_id, -available_space);
             if trace {
                 eprintln!(
@@ -258,7 +261,9 @@ impl SimpleThresholdStrategy {
             return available_space > 0.0;
         } else if delta < 0.0 && -delta < THRESHOLD {
             let available_space = bal.check_space_below(block_node_id, -delta, ni);
-            debug_assert!(available_space.abs() < EPSILON || available_space >= 0.0);
+            debug_assert!(
+                guava_fuzzy_equals(available_space, 0.0, EPSILON) || available_space >= 0.0
+            );
             bal.shift_block(block_node_id, available_space);
             if trace {
                 eprintln!(

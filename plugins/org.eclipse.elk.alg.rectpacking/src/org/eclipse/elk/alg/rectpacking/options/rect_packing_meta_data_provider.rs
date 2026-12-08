@@ -16,6 +16,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::options::node_label_placement
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_label_placement::PortLabelPlacement;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::size_constraint::SizeConstraint;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::size_options::SizeOptions;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_parse::java_enum_ordinal;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::EnumSet;
 
 use crate::org::eclipse::elk::alg::rectpacking::options::{OptimizationGoal, RectPackingOptions};
@@ -338,14 +339,9 @@ fn register_option<T: Clone + Send + Sync + 'static>(
         builder = builder
             .choices(choices.iter().map(|(name, _)| (*name).into()).collect())
             .parser(Arc::new(move |value| {
-                let choice = if let Ok(ordinal) = value.parse::<i32>() {
-                    usize::try_from(ordinal)
-                        .ok()
-                        .and_then(|ordinal| choices.get(ordinal))
-                } else {
-                    choices.iter().find(|(name, _)| *name == value)
-                };
-                choice.map(|(_, variant)| Arc::new(variant.clone()) as Arc<dyn Any + Send + Sync>)
+                // Java `LayoutOptionData.enumForString`.
+                let ordinal = java_enum_ordinal(value, choices.iter().map(|(name, _)| *name))?;
+                Some(Arc::new(choices[ordinal].1.clone()) as Arc<dyn Any + Send + Sync>)
             }));
     }
     registry.register_option(builder.create());

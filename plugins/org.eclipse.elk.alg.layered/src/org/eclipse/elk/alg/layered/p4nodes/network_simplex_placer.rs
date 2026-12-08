@@ -12,6 +12,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::math::elk_margin::ElkMargin;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::node_label_placement::NodeLabelPlacement;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_constraints::PortConstraints;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_side::PortSide;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::guava_fuzzy_equals;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::{EnumSet, IElkProgressMonitor};
 
 use crate::org::eclipse::elk::alg::layered::graph::{
@@ -542,7 +543,11 @@ impl NetworkSimplexPlacer {
         };
 
         debug_assert!(
-            ((src_offset - tgt_offset) - (src_offset - tgt_offset).round()).abs() < EPSILON,
+            guava_fuzzy_equals(
+                src_offset - tgt_offset,
+                java_math_round(src_offset - tgt_offset),
+                EPSILON,
+            ),
             "Port positions must be integral"
         );
 
@@ -1073,7 +1078,7 @@ impl NetworkSimplexPlacer {
                 - spacing;
         }
 
-        if probe && (above_dist - below_dist).abs() < EPSILON {
+        if probe && guava_fuzzy_equals(above_dist, below_dist, EPSILON) {
             return true;
         }
 

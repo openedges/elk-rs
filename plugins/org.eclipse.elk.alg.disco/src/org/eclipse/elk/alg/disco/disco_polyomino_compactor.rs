@@ -129,13 +129,12 @@ impl ICompactor for DisCoPolyominoCompactor {
             .properties_mut()
             .get_property(PolyominoOptions::POLYOMINO_FILL)
             .unwrap_or(false);
-        let mut aspect_ratio = graph
+        // Java uses any value, also 0 or a negative one: the layout engine does not check the
+        // bounds of the options.
+        let aspect_ratio = graph
             .properties_mut()
             .get_property(CoreOptions::ASPECT_RATIO)
             .unwrap_or(1.0);
-        if aspect_ratio == 0.0 {
-            aspect_ratio = 1.0;
-        }
 
         if aspect_ratio > 1.0 {
             grid_cell_size_x *= aspect_ratio;

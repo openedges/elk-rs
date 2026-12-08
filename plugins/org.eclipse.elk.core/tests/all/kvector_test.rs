@@ -122,3 +122,15 @@ fn test_apply_bounds() {
     v.bound(lower.x, lower.y, upper.x, upper.y);
     assert_eq!(lower, v);
 }
+
+#[test]
+fn test_sum_starts_from_positive_zero() {
+    // Java `KVector.sum` adds the vectors to `(0, 0)`, so `-0.0` becomes `+0.0`.
+    let sum = KVector::sum(&[KVector::with_values(-0.0, -0.0)]);
+    assert_eq!((sum.x.to_bits(), sum.y.to_bits()), (0, 0));
+    let sum = KVector::sum(&[
+        KVector::with_values(-0.0, -0.0),
+        KVector::with_values(-0.0, -0.0),
+    ]);
+    assert_eq!((sum.x.to_bits(), sum.y.to_bits()), (0, 0));
+}

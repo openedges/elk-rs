@@ -889,27 +889,26 @@ impl ElkUtil {
 
         let incident_edges =
             ElkGraphUtil::all_incident_edges_for_shape(&ElkConnectableShapeRef::Port(port.clone()));
+        // Java checks the section count of `edge` here, which the caller has checked already,
+        // and takes the first section of every other edge: the other sections of an edge are
+        // ignored, and an edge without a section fails (Java: `IndexOutOfBoundsException` in
+        // `BasicEList.get`).
         for other_edge in incident_edges {
-            let other_section_count = {
-                let mut other_edge_mut = other_edge.borrow_mut();
-                other_edge_mut.sections().len()
-            };
-            if other_section_count != 1 {
-                panic!(
-                    "The edge needs to have exactly one edge section. Found: {}",
-                    other_section_count
-                );
-            }
             if Rc::ptr_eq(&other_edge, edge) {
                 continue;
             }
 
             let other_section = {
                 let mut other_edge_mut = other_edge.borrow_mut();
-                other_edge_mut
-                    .sections()
-                    .get(0)
-                    .expect("edge must have a section")
+                let sections = other_edge_mut.sections();
+                sections.get(0).unwrap_or_else(|| {
+                    panic!(
+                        "org.eclipse.elk.core.UnsupportedGraphException: The junction points \
+                         of an edge cannot be determined when another edge at the same port \
+                         has no edge section. ELK Java fails for the same graph with an \
+                         IndexOutOfBoundsException."
+                    )
+                })
             };
             let key = Self::section_key(&other_section);
             points_map
@@ -1523,7 +1522,8 @@ impl ElkUtil {
     pub fn to_safe_path_name(name: &str) -> String {
         let mut output = String::with_capacity(name.len());
         for ch in name.chars() {
-            if ch.is_whitespace() {
+            // Java `\s` matches only the six ASCII white space characters.
+            if matches!(ch, ' ' | '\t' | '\n' | '\u{000B}' | '\u{000C}' | '\r') {
                 output.push('_');
             } else if ch.is_ascii_alphanumeric() || ch == '_' {
                 output.push(ch);

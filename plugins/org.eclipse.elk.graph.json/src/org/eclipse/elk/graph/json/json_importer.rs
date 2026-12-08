@@ -30,6 +30,9 @@ use org_eclipse_elk_graph::org::eclipse::elk::graph::{
 use super::json_adapter::{JsonAdapter, JsonId};
 use super::json_import_exception::{JsonImportError, JsonImportException};
 use super::layout_api::GlobalOptions;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_parse::{
+    java_enum_ordinal, java_enum_set_ordinals, java_equals_ignore_case_ascii,
+};
 use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 type JsonResult<T> = Result<T, JsonImportError>;
@@ -296,8 +299,7 @@ impl JsonImporter {
                                 .and_then(Value::as_str)
                         })
                 })
-                .map(|value| value.eq_ignore_ascii_case("INCLUDE_CHILDREN"))
-                .unwrap_or(false)
+                .is_some_and(is_include_children_option)
         };
         self.global_x_map.borrow_mut().clear();
         self.global_y_map.borrow_mut().clear();
@@ -352,8 +354,7 @@ impl JsonImporter {
                     .or_else(|| opts.get("hierarchyHandling"))
                     .and_then(Value::as_str)
             })
-            .map(|value| value.eq_ignore_ascii_case("INCLUDE_CHILDREN"))
-            .unwrap_or(false);
+            .is_some_and(is_include_children_option);
 
         let Some(index) = self.collect_stream_index(graph, &json_root, include_children_hint)?
         else {
@@ -469,11 +470,7 @@ impl JsonImporter {
                         .or_else(|| opts.get("nodeSize.constraints"))
                 })
                 .and_then(Value::as_str)
-                .map(|text| {
-                    let normalized = text.to_ascii_uppercase();
-                    normalized.contains("PORTS") && normalized.contains("PORT_LABELS")
-                })
-                .unwrap_or(false);
+                .is_some_and(size_constraints_have_ports_and_port_labels);
             if inside_self_loops_active || maybe_passthrough || needs_fixed_order_check {
                 return Ok(None);
             }
@@ -2137,11 +2134,7 @@ impl JsonImporter {
                     .or_else(|| opts.get("nodeSize.constraints"))
             })
             .and_then(Value::as_str)
-            .map(|text| {
-                let normalized = text.to_ascii_uppercase();
-                normalized.contains("PORTS") && normalized.contains("PORT_LABELS")
-            })
-            .unwrap_or(false);
+            .is_some_and(size_constraints_have_ports_and_port_labels);
 
         if !inside_self_loops_active && !maybe_passthrough && !needs_fixed_order_check {
             return Ok(());
@@ -3221,27 +3214,33 @@ fn set_json_number(obj: &mut Map<String, Value>, key: &str, value: f64) {
     }
 }
 
+/// Java `LayoutOptionData.parseValue` for `elk.direction`: the exact constant name or the
+/// ordinal.
 pub(crate) fn parse_direction_option(value: &str) -> Option<Direction> {
-    let trimmed = value.trim();
-    if let Ok(index) = trimmed.parse::<usize>() {
-        return match index {
-            0 => Some(Direction::Undefined),
-            1 => Some(Direction::Right),
-            2 => Some(Direction::Left),
-            3 => Some(Direction::Down),
-            4 => Some(Direction::Up),
-            _ => None,
-        };
-    }
+    const DIRECTIONS: [(&str, Direction); 5] = [
+        ("UNDEFINED", Direction::Undefined),
+        ("RIGHT", Direction::Right),
+        ("LEFT", Direction::Left),
+        ("DOWN", Direction::Down),
+        ("UP", Direction::Up),
+    ];
+    let ordinal = java_enum_ordinal(value, DIRECTIONS.iter().map(|(name, _)| *name))?;
+    Some(DIRECTIONS[ordinal].1)
+}
 
-    match trimmed.to_ascii_uppercase().as_str() {
-        "UNDEFINED" => Some(Direction::Undefined),
-        "RIGHT" => Some(Direction::Right),
-        "LEFT" => Some(Direction::Left),
-        "DOWN" => Some(Direction::Down),
-        "UP" => Some(Direction::Up),
-        _ => None,
-    }
+/// Whether Java parses `value` as `elk.hierarchyHandling` `INCLUDE_CHILDREN`.
+pub(crate) fn is_include_children_option(value: &str) -> bool {
+    java_enum_ordinal(value, ["INHERIT", "INCLUDE_CHILDREN", "SEPARATE_CHILDREN"]) == Some(1)
+}
+
+/// Whether Java parses `value` as `elk.nodeSize.constraints` with both `PORTS` and
+/// `PORT_LABELS`.
+pub(crate) fn size_constraints_have_ports_and_port_labels(value: &str) -> bool {
+    java_enum_set_ordinals(
+        value,
+        ["PORTS", "PORT_LABELS", "NODE_LABELS", "MINIMUM_SIZE"],
+    )
+    .is_some_and(|ordinals| ordinals.contains(&0) && ordinals.contains(&1))
 }
 
 #[inline]
@@ -3714,15 +3713,20 @@ fn node_ports(node: &ElkNodeRef) -> Vec<ElkPortRef> {
     node.borrow_mut().ports().iter().cloned().collect()
 }
 
+/// Whether Java parses `value` as the boolean option value `true`.
+pub(crate) fn is_true_option(value: &str) -> bool {
+    java_equals_ignore_case_ascii(value, "true")
+}
+
+/// Java `LayoutOptionData.parseValue` for a boolean option.
 fn parse_bool_layout_option(value: &Value) -> Option<bool> {
     if let Some(boolean) = value.as_bool() {
         return Some(boolean);
     }
     value.as_str().and_then(|text| {
-        let normalized = text.trim();
-        if normalized.eq_ignore_ascii_case("true") {
+        if java_equals_ignore_case_ascii(text, "true") {
             Some(true)
-        } else if normalized.eq_ignore_ascii_case("false") {
+        } else if java_equals_ignore_case_ascii(text, "false") {
             Some(false)
         } else {
             None
@@ -3730,30 +3734,24 @@ fn parse_bool_layout_option(value: &Value) -> Option<bool> {
     })
 }
 
+/// Java `LayoutOptionData.parseValue` for `elk.portConstraints`: the exact constant name or the
+/// ordinal.
 fn parse_port_constraints_layout_option(value: &Value) -> Option<PortConstraints> {
-    if let Some(number) = value.as_i64() {
-        return match number {
-            0 => Some(PortConstraints::Undefined),
-            1 => Some(PortConstraints::Free),
-            2 => Some(PortConstraints::FixedSide),
-            3 => Some(PortConstraints::FixedOrder),
-            4 => Some(PortConstraints::FixedRatio),
-            5 => Some(PortConstraints::FixedPos),
-            _ => None,
-        };
-    }
-
-    let text = value.as_str()?;
-    let normalized = text.trim().to_ascii_uppercase().replace(['-', ' '], "_");
-    match normalized.as_str() {
-        "UNDEFINED" => Some(PortConstraints::Undefined),
-        "FREE" => Some(PortConstraints::Free),
-        "FIXED_SIDE" | "FIXEDSIDE" => Some(PortConstraints::FixedSide),
-        "FIXED_ORDER" | "FIXEDORDER" => Some(PortConstraints::FixedOrder),
-        "FIXED_RATIO" | "FIXEDRATIO" => Some(PortConstraints::FixedRatio),
-        "FIXED_POS" | "FIXEDPOS" => Some(PortConstraints::FixedPos),
-        _ => None,
-    }
+    const PORT_CONSTRAINTS: [(&str, PortConstraints); 6] = [
+        ("UNDEFINED", PortConstraints::Undefined),
+        ("FREE", PortConstraints::Free),
+        ("FIXED_SIDE", PortConstraints::FixedSide),
+        ("FIXED_ORDER", PortConstraints::FixedOrder),
+        ("FIXED_RATIO", PortConstraints::FixedRatio),
+        ("FIXED_POS", PortConstraints::FixedPos),
+    ];
+    let text = match value {
+        Value::String(text) => text.clone(),
+        Value::Number(_) => JsonAdapter::string_val(value).ok()?,
+        _ => return None,
+    };
+    let ordinal = java_enum_ordinal(&text, PORT_CONSTRAINTS.iter().map(|(name, _)| *name))?;
+    Some(PORT_CONSTRAINTS[ordinal].1)
 }
 
 fn recompute_compacted_parent_width_candidate(

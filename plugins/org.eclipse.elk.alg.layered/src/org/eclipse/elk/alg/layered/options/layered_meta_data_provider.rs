@@ -6,6 +6,9 @@ use std::sync::{Arc, LazyLock, OnceLock};
 use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::Property;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ElkReflect;
 
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_parse::java_enum_ordinal;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::ExclusiveBounds;
+
 use org_eclipse_elk_core::org::eclipse::elk::core::data::{
     ILayoutMetaDataProvider, LayoutMetaDataRegistry, LayoutOptionData, LayoutOptionTarget,
     LayoutOptionType, LayoutOptionVisibility,
@@ -752,7 +755,8 @@ fn register_node_placement_options(registry: &mut dyn LayoutMetaDataRegistry) {
         &TARGET_PARENTS,
         LayoutOptionVisibility::Advanced,
         Some("nodePlacement.linearSegments"),
-        Some(bound_f64(0.0)),
+        // Java `ExclusiveBounds.greaterThan(0)`.
+        Some(Arc::new(ExclusiveBounds::greater_than(0.0))),
     );
 
     register_option(
@@ -2227,14 +2231,27 @@ fn layered_enum_support<T: Send + Sync + 'static>() -> Option<(Vec<String>, Pars
         ]));
     }
     if type_id == TypeId::of::<FixedAlignment>() {
-        return Some(enum_support(&[
-            FixedAlignment::None,
-            FixedAlignment::LeftUp,
-            FixedAlignment::RightUp,
-            FixedAlignment::LeftDown,
-            FixedAlignment::RightDown,
-            FixedAlignment::Balanced,
-        ]));
+        // The Java constants are `LEFTUP` and so on, without the `_` of the other names.
+        return Some(enum_support_named(
+            &[
+                FixedAlignment::None,
+                FixedAlignment::LeftUp,
+                FixedAlignment::RightUp,
+                FixedAlignment::LeftDown,
+                FixedAlignment::RightDown,
+                FixedAlignment::Balanced,
+            ],
+            [
+                "NONE",
+                "LEFTUP",
+                "RIGHTUP",
+                "LEFTDOWN",
+                "RIGHTDOWN",
+                "BALANCED",
+            ]
+            .map(String::from)
+            .to_vec(),
+        ));
     }
     if type_id == TypeId::of::<GraphCompactionStrategy>() {
         return Some(enum_support(&[
@@ -2388,41 +2405,21 @@ fn layered_enum_support<T: Send + Sync + 'static>() -> Option<(Vec<String>, Pars
 fn enum_support<T: Copy + fmt::Debug + Send + Sync + 'static>(
     variants: &'static [T],
 ) -> (Vec<String>, ParserFn) {
-    let entries: Vec<(String, Arc<dyn Any + Send + Sync>)> = variants
-        .iter()
-        .map(|&v| {
-            (
-                normalize_enum_token(&format!("{:?}", v)),
-                Arc::new(v) as Arc<dyn Any + Send + Sync>,
-            )
-        })
-        .collect();
+    enum_support_named(variants, enum_choices(variants))
+}
+
+/// The Java names of the constants and Java `LayoutOptionData.enumForString`: the constant with
+/// the exact name, or the ordinal.
+fn enum_support_named<T: Copy + Send + Sync + 'static>(
+    variants: &'static [T],
+    names: Vec<String>,
+) -> (Vec<String>, ParserFn) {
+    let parser_names = names.clone();
     (
-        enum_choices(variants),
+        names,
         Arc::new(move |value| {
-            let trimmed = value.trim();
-            if trimmed.is_empty() {
-                return None;
-            }
-            if let Ok(index) = trimmed.parse::<usize>() {
-                return entries.get(index).map(|(_, arc)| Arc::clone(arc));
-            }
-            let mut stack_buf = [0u8; 64];
-            if let Some(norm) = normalize_enum_token_stack(trimmed, &mut stack_buf) {
-                for (key, arc) in &entries {
-                    if key.as_bytes() == norm {
-                        return Some(Arc::clone(arc));
-                    }
-                }
-                return None;
-            }
-            let normalized = normalize_enum_token(trimmed);
-            for (key, arc) in &entries {
-                if *key == normalized {
-                    return Some(Arc::clone(arc));
-                }
-            }
-            None
+            let ordinal = java_enum_ordinal(value, parser_names.iter().map(String::as_str))?;
+            Some(Arc::new(variants[ordinal]) as Arc<dyn Any + Send + Sync>)
         }),
     )
 }
@@ -2432,29 +2429,6 @@ fn enum_choices<T: fmt::Debug>(variants: &'static [T]) -> Vec<String> {
         .iter()
         .map(|variant| to_upper_snake(&format!("{:?}", variant)))
         .collect()
-}
-
-#[inline]
-fn normalize_enum_token_stack<'a>(value: &str, buf: &'a mut [u8; 64]) -> Option<&'a [u8]> {
-    let mut len = 0usize;
-    for b in value.bytes() {
-        if b.is_ascii_alphanumeric() {
-            if len >= buf.len() {
-                return None;
-            }
-            buf[len] = b.to_ascii_uppercase();
-            len += 1;
-        }
-    }
-    Some(&buf[..len])
-}
-
-fn normalize_enum_token(value: &str) -> String {
-    value
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .collect::<String>()
-        .to_ascii_uppercase()
 }
 
 fn to_upper_snake(value: &str) -> String {

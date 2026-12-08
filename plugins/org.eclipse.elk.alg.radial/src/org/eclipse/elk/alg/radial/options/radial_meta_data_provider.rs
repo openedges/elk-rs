@@ -10,6 +10,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::data::{
     LayoutOptionTarget, LayoutOptionType, LayoutOptionVisibility,
 };
 use org_eclipse_elk_core::org::eclipse::elk::core::options::core_options::CoreOptions;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_parse::java_enum_ordinal;
 
 use crate::org::eclipse::elk::alg::radial::options::{
     AnnulusWedgeCriteria, CompactionStrategy, RadialOptions, RadialTranslationStrategy,
@@ -294,14 +295,10 @@ fn register_option<T: Clone + Send + Sync + 'static>(
     registry.register_option(builder.create());
 }
 
+/// Java `LayoutOptionData.enumForString`: the constant with the exact name, or the ordinal.
 fn parse_named_enum<T: Copy>(value: &str, choices: &[(&str, T)]) -> Option<T> {
-    if let Ok(index) = value.parse::<usize>() {
-        return choices.get(index).map(|(_, option)| *option);
-    }
-    choices
-        .iter()
-        .find(|(name, _)| *name == value)
-        .map(|(_, option)| *option)
+    let ordinal = java_enum_ordinal(value, choices.iter().map(|(name, _)| *name))?;
+    Some(choices[ordinal].1)
 }
 
 fn property_default_any<T: Clone + Send + Sync + 'static>(

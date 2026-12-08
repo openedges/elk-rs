@@ -1,4 +1,5 @@
 use crate::org::eclipse::elk::core::math::kvector::KVector;
+use crate::org::eclipse::elk::core::util::java_parse::{java_parse_double, java_split, java_trim};
 use crate::org::eclipse::elk::core::util::IDataObject;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -122,16 +123,24 @@ impl KVectorChain {
         self.vectors[begin_index..].to_vec()
     }
 
+    /// Java `KVectorChain.parse`. Panics where Java throws an `IllegalArgumentException`.
     pub fn parse(&mut self, string: &str) {
-        let tokens: Vec<&str> = string
-            .split(&[',', ';', '(', ')', '[', ']', '{', '}', ' ', '\t', '\n'][..])
-            .collect();
+        let tokens = java_split(
+            string,
+            |c| {
+                matches!(
+                    c,
+                    ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}' | ' ' | '\t' | '\n'
+                )
+            },
+            false,
+        );
         self.vectors.clear();
         let mut xy = 0;
         let mut x = 0.0;
         for token in tokens {
-            if !token.trim().is_empty() {
-                let value: f64 = token.trim().parse().unwrap_or_else(|_| {
+            if !java_trim(token).is_empty() {
+                let value = java_parse_double(token).unwrap_or_else(|| {
                     panic!("The given string does not match the expected format for vectors.")
                 });
                 if xy % 2 == 0 {
@@ -147,9 +156,7 @@ impl KVectorChain {
     pub fn offset_non_mutating(&self, offset: &KVector) -> KVectorChain {
         let mut result = KVectorChain::new();
         for vector in &self.vectors {
-            let mut sum = KVector::from_vector(vector);
-            sum.add(offset);
-            result.add_vector(sum);
+            result.add_vector(KVector::sum(&[*vector, *offset]));
         }
         result
     }

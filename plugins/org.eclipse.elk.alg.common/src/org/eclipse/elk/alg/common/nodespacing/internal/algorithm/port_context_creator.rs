@@ -119,6 +119,10 @@ impl PortContextCreator {
             has_compound_connections,
         );
 
+        // Java reads this property when it places FIXED_RATIO ports and sizes their node.
+        port_context.port_ratio_or_position = port
+            .get_property(&super::port_placement_calculator::PORT_RATIO_OR_POSITION)
+            .unwrap_or(0.0);
         port_context.labels_next_to_port = labels_next_to_port;
         port_context.label_sizes = label_sizes;
         port_context.label_positions = label_positions;

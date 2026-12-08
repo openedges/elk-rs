@@ -30,6 +30,18 @@
 //!    to it (Java moves the node once for each entry).
 //! 9. `rectpacking` in a compound node, which keeps at least its given size.
 //! 10. `vertiflex`: a node with two children, and `considerNodeModelOrder` read on the node.
+//! 11. `fixed` with orthogonal edge routing: the junction points of an edge at a port with
+//!     other edges, in the order of Java `ElkUtil.determineJunctionPoints` (the edges of the
+//!     port, incoming before outgoing, and only the first section of each), and an edge
+//!     without a section at the port (Java fails). Positions in a string with a separator at
+//!     the end or a no-break space (Java's `KVector.parse`).
+//! 12. Option values outside the bounds of the option, which Java's layout engine does not
+//!     check: a negative aspect ratio (`disco` fails like Java, `box` lays the graph out),
+//!     negative spacings, a negative `edgeEndTextureLength`, a negative repulsion, a
+//!     temperature of 0, no compaction iterations and no size categories. A radial compactor
+//!     with a negative spacing, and with a negative step size for rings that overlap before
+//!     the first step (Java lays both out; for rings that can never overlap Java does not finish,
+//!     see `compaction_termination_test.rs` of the radial crate).
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -56,26 +68,40 @@ const LAYOUT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The cases that ELK Java lays out.
 const LAYOUT_CASES: &[&str] = &[
+    "box_negative_aspect_ratio",
     "disco_single_node",
+    "fixed_junction_point_order",
+    "fixed_junction_point_two_sections",
+    "fixed_position_no_break_space",
+    "fixed_position_trailing_separator",
     "force_interactive_beyond_int_range",
     "force_interactive_beyond_int_range_edge",
+    "force_negative_repulsion",
+    "force_zero_temperature",
     "mrtree_bfs_multiple_parents",
     "mrtree_compaction_parallel_edges",
     "mrtree_hyperedge",
     "mrtree_incoming_edge_order",
     "mrtree_multi_level_edge_start",
+    "mrtree_negative_edge_end_texture_length",
+    "mrtree_negative_node_node_spacing",
     "mrtree_parallel_edges_to_child",
     "mrtree_same_level_edge_below_level_127",
+    "radial_compaction_negative_step_size",
     "radial_edge_length_rotation_tie",
     "radial_large_ring",
     "radial_nearly_one_ray",
     "radial_nearly_one_ray_repeated_child",
+    "radial_negative_node_node_spacing",
     "radial_parallel_edges_from_root",
+    "radial_wedge_compaction_negative_spacing",
     "rectpacking_compound_min_size",
+    "rectpacking_zero_compaction_iterations",
     "sporeoverlap_overlap_edge_order",
     "sporeoverlap_padding",
     "stress_dimension_x",
     "topdownpacking_three_nodes",
+    "topdownpacking_zero_size_categories",
     "vertiflex_fork",
     "vertiflex_model_order_read_on_node",
 ];
@@ -85,8 +111,20 @@ const LAYOUT_CASES: &[&str] = &[
 /// has the Java message.
 const ERROR_CASES: &[(&str, &str)] = &[
     (
+        "disco_negative_aspect_ratio",
+        "org.eclipse.elk.core.UnsupportedGraphException: The grid of a component has a negative \
+         height. This happens for a negative aspect ratio; ELK Java fails for the same graph \
+         with a NegativeArraySizeException.",
+    ),
+    (
         "fixed_hyperedge",
         "org.eclipse.elk.core.UnsupportedConfigurationException: Passed edge is not 'simple'.",
+    ),
+    (
+        "fixed_junction_point_no_section",
+        "org.eclipse.elk.core.UnsupportedGraphException: The junction points of an edge cannot \
+         be determined when another edge at the same port has no edge section. ELK Java fails \
+         for the same graph with an IndexOutOfBoundsException.",
     ),
     (
         "force_hyperedge",
@@ -219,6 +257,17 @@ fn collect_geometry(element: &Value, path: &str, geometry: &mut Geometry) {
                 geometry.insert(format!("{path}/section:{index}"), points);
             }
         }
+        let junction_points = element
+            .get("junctionPoints")
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice);
+        if !junction_points.is_empty() {
+            let mut points = Vec::new();
+            junction_points
+                .iter()
+                .for_each(|junction_point| point(junction_point, &mut points));
+            geometry.insert(format!("{path}/junctionPoints"), points);
+        }
     }
 
     for list in ["children", "ports", "labels", "edges"] {
@@ -288,7 +337,9 @@ fn graphs_that_java_does_not_lay_out_are_rejected() {
             .as_str()
             .unwrap_or_else(|| panic!("{name}: missing in references.json"));
         assert!(
-            java.starts_with("java.lang.") || java.starts_with("org.eclipse.elk.core."),
+            java.starts_with("java.lang.")
+                || java.starts_with("org.eclipse.elk.core.")
+                || java.starts_with("org.eclipse.emf.common.util."),
             "{name}: {java}"
         );
 
@@ -303,6 +354,45 @@ fn graphs_that_java_does_not_lay_out_are_rejected() {
             assert_eq!(&error, java, "{name}");
         }
     }
+}
+
+#[test]
+fn force_with_a_negative_number_of_iterations_fails() {
+    // ELK Java does not end for this graph, so it is not a fixture with a Java result: the
+    // Fruchterman-Reingold model lowers the temperature by `temperature / iterations` after
+    // each iteration and stops when it is not positive, so a negative number raises it.
+    let graph = |options: &str| {
+        format!(
+            r#"{{
+                "id": "root",
+                "layoutOptions": {{ "elk.algorithm": "force", {options} }},
+                "children": [
+                    {{ "id": "a", "width": 20, "height": 20 }},
+                    {{ "id": "b", "width": 20, "height": 20 }}
+                ],
+                "edges": [{{ "id": "e", "sources": ["a"], "targets": ["b"] }}]
+            }}"#
+        )
+    };
+    let error = try_layout_via_api(&graph(r#""elk.force.iterations": -4"#))
+        .expect_err("expected an error, ELK Java does not end");
+    assert_eq!(
+        error,
+        "org.eclipse.elk.core.UnsupportedConfigurationException: The Fruchterman-Reingold \
+         model does not finish with a negative number of iterations: the temperature rises in \
+         every iteration. ELK Java does not finish for the same graph."
+    );
+
+    // Java ends without an iteration when the temperature is not positive, and the Eades
+    // model stops after `iterations` iterations.
+    try_layout_via_api(&graph(
+        r#""elk.force.iterations": -4, "elk.force.temperature": 0"#,
+    ))
+    .expect("a layout");
+    try_layout_via_api(&graph(
+        r#""elk.force.iterations": -4, "elk.force.model": "EADES""#,
+    ))
+    .expect("a layout");
 }
 
 #[test]

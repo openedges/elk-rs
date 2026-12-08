@@ -1,0 +1,85 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "fixed",
+    "elk.edgeRouting": "ORTHOGONAL"
+  },
+  "ports": [
+    {
+      "id": "rp",
+      "x": 0,
+      "y": 0,
+      "width": 0,
+      "height": 0
+    }
+  ],
+  "children": [
+    {
+      "id": "a",
+      "x": 0,
+      "y": 40,
+      "width": 20,
+      "height": 20,
+      "ports": [
+        {
+          "id": "p",
+          "x": 20,
+          "y": 10,
+          "width": 0,
+          "height": 0
+        }
+      ]
+    },
+    {
+      "id": "b",
+      "x": 100,
+      "y": 60,
+      "width": 20,
+      "height": 20
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "sources": [
+        "p"
+      ],
+      "targets": [
+        "b"
+      ],
+      "sections": [
+        {
+          "id": "s1",
+          "startPoint": {
+            "x": 20,
+            "y": 50
+          },
+          "bendPoints": [
+            {
+              "x": 50,
+              "y": 50
+            },
+            {
+              "x": 50,
+              "y": 70
+            }
+          ],
+          "endPoint": {
+            "x": 100,
+            "y": 70
+          }
+        }
+      ]
+    },
+    {
+      "id": "e2",
+      "sources": [
+        "rp"
+      ],
+      "targets": [
+        "p"
+      ],
+      "sections": []
+    }
+  ]
+}

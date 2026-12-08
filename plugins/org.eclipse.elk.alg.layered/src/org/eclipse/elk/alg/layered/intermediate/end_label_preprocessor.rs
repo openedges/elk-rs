@@ -316,7 +316,7 @@ fn place_labels_for_port(port: &LPortRef, label_cell: &EndLabelCell, edge_label_
         )
     };
 
-    let port_anchor = KVector::with_values(port_pos.x + port_anchor.x, port_pos.y + port_anchor.y);
+    let port_anchor = KVector::sum(&[port_pos, port_anchor]);
 
     let mut cell_guard = label_cell.lock();
     let label_side = get_label_side(&cell_guard);

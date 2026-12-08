@@ -10,6 +10,7 @@ use org_eclipse_elk_graph::org::eclipse::elk::graph::{ElkGraphElementRef, ElkNod
 use crate::org::eclipse::elk::core::data::LayoutMetaDataService;
 use crate::org::eclipse::elk::core::options::CoreOptions;
 use crate::org::eclipse::elk::core::util::adapters::{GraphElementAdapter, NodeAdapter};
+use crate::org::eclipse::elk::core::util::java_parse::java_split_literal;
 use crate::org::eclipse::elk::core::validation::GraphIssue;
 
 pub mod abstract_random_list_accessor;
@@ -26,6 +27,7 @@ pub mod instance_pool;
 pub mod internal;
 pub mod java_hash_set;
 pub mod java_math;
+pub mod java_parse;
 pub mod java_tim_sort;
 pub mod java_trig;
 pub mod maybe;
@@ -587,23 +589,25 @@ impl IndividualSpacings {
         result
     }
 
+    /// Java `IndividualSpacings.parse`: options separated by `;,;`, each an id and a value
+    /// separated by `:`. Java splits both with `String.split`, so a third part after another
+    /// `:` is ignored and a missing value makes the string invalid.
     pub fn parse(&mut self, value: &str) -> Result<(), String> {
-        if value.trim().is_empty() {
+        if value.is_empty() {
             return Ok(());
         }
 
-        for option_string in value.split(Self::SERIALIZED_OPTION_SEPARATOR) {
-            let mut parts = option_string.splitn(2, ':');
-            let option_id = parts
-                .next()
+        for option_string in java_split_literal(value, Self::SERIALIZED_OPTION_SEPARATOR) {
+            let option = java_split_literal(option_string, ":");
+            let option_id = option
+                .first()
                 .ok_or_else(|| "Invalid option entry.".to_string())?;
-            let option_value = parts
-                .next()
-                .ok_or_else(|| "Invalid option entry.".to_string())?;
-
             let option_data = LayoutMetaDataService::get_instance()
                 .get_option_data_by_suffix(option_id)
                 .ok_or_else(|| format!("Invalid option id: {option_id}"))?;
+            let option_value = option
+                .get(1)
+                .ok_or_else(|| "Invalid option entry.".to_string())?;
             let parsed_value = option_data
                 .parse_value(option_value)
                 .ok_or_else(|| format!("Invalid option value: {option_value}"))?;

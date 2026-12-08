@@ -718,10 +718,9 @@ impl<'a> ElkGraphLayoutTransferrer<'a> {
                     let mut port_guard = port.lock();
                     let port_pos = *port_guard.shape().position_ref();
                     let anchor = *port_guard.anchor_ref();
-                    KVector::with_values(
-                        port_pos.x + anchor.x - offset.x,
-                        port_pos.y + anchor.y - offset.y,
-                    )
+                    let mut source_point = KVector::sum(&[port_pos, anchor]);
+                    source_point.sub(&offset);
+                    source_point
                 })
                 .unwrap_or_else(KVector::new)
         } else {
@@ -999,8 +998,11 @@ impl<'a> ElkGraphLayoutTransferrer<'a> {
                 )
             };
 
-            result.x += parent_pos.x + parent_offset.x + parent_padding.left;
-            result.y += parent_pos.y + parent_offset.y + parent_padding.top;
+            // Java adds the three one after another.
+            result
+                .add(&parent_pos)
+                .add(&parent_offset)
+                .add_values(parent_padding.left, parent_padding.top);
             current_graph = parent_graph;
         }
 

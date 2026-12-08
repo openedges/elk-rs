@@ -54,6 +54,16 @@ pub fn java_round_to_int(value: f64) -> i32 {
     java_round(value) as i32
 }
 
+/// Java `Double.doubleToLongBits(value)`: the bits of `value`, with every NaN mapped to the same
+/// value. `Double.equals` and `Double.hashCode` use it.
+pub fn java_double_to_long_bits(value: f64) -> i64 {
+    if value.is_nan() {
+        0x7ff8_0000_0000_0000_i64
+    } else {
+        value.to_bits() as i64
+    }
+}
+
 /// Java `Double.compare(a, b)`: -0.0 is less than 0.0, and NaN is equal to itself and greater
 /// than every other value.
 pub fn java_double_compare(a: f64, b: f64) -> std::cmp::Ordering {
@@ -62,15 +72,7 @@ pub fn java_double_compare(a: f64, b: f64) -> std::cmp::Ordering {
     } else if a > b {
         std::cmp::Ordering::Greater
     } else {
-        // `Double.doubleToLongBits`, which maps every NaN to the same value.
-        let bits = |value: f64| {
-            if value.is_nan() {
-                0x7ff8_0000_0000_0000_i64
-            } else {
-                value.to_bits() as i64
-            }
-        };
-        bits(a).cmp(&bits(b))
+        java_double_to_long_bits(a).cmp(&java_double_to_long_bits(b))
     }
 }
 

@@ -15,7 +15,9 @@ use org_eclipse_elk_alg_common::org::eclipse::elk::alg::common::{
 };
 use org_eclipse_elk_core::org::eclipse::elk::core::math::{ElkRectangle, KVector};
 use org_eclipse_elk_core::org::eclipse::elk::core::options::PortSide;
-use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::{java_max, java_min};
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::{
+    guava_fuzzy_equals, java_max, java_min,
+};
 use org_eclipse_elk_core::org::eclipse::elk::core::util::EnumSet;
 
 struct Extension {
@@ -129,10 +131,10 @@ pub(super) fn compact(graphs: &[LGraphRef], spacing: f64) -> (KVector, KVector) 
                     .expect("component port belongs to a node"),
             );
             for segment in points.windows(2) {
-                if (segment[0].x - segment[1].x).abs() <= 0.0001 {
+                if guava_fuzzy_equals(segment[0].x, segment[1].x, 0.0001) {
                     offset.x = java_min(offset.x, segment[0].x);
                     size.x = java_max(size.x, segment[0].x);
-                } else if (segment[0].y - segment[1].y).abs() <= 0.0001 {
+                } else if guava_fuzzy_equals(segment[0].y, segment[1].y, 0.0001) {
                     offset.y = java_min(offset.y, segment[0].y);
                     size.y = java_max(size.y, segment[0].y);
                 }

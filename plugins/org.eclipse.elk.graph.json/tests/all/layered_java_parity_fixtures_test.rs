@@ -113,6 +113,17 @@
 //!     `validify.strategy: LOOK_BACK`.
 //! 48. `MEDIAN_LAYER_SWEEP` with `INCLUDE_CHILDREN`, and `SINGLE_EDGE` wrapping with
 //!     `additionalEdgeSpacing` (Java fails in both).
+//! 49. Option values in strings, parsed like Java: `elk.padding` with an empty entry or a
+//!     control character before or after the text (Java `String.trim`), a `double` with a
+//!     type suffix or in hexadecimal (`Double.parseDouble`), an enumeration value in lower
+//!     case (Java takes the exact name and then the ordinal, also in other Unicode digits),
+//!     and an enumeration set in lower case or with a control character after a comma.
+//! 50. `portConstraints: FIXED_RATIO` with the node size given by the ports, by the minimum
+//!     size or fixed: Java keeps the ratio of the input position of each port.
+//! 51. Option values outside the bounds of the option: Java's layout engine does not check
+//!     the bounds, so the algorithm runs with the value (a negative `deflectionDampening`,
+//!     `thoroughness: 0`, negative spacings, an aspect ratio of 0 for graph wrapping, a
+//!     negative layer id, edge priority or high degree node threshold).
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -242,6 +253,27 @@ const LAYOUT_CASES: &[&str] = &[
     "root_ports_without_edges_fixed_side",
     "root_ports_without_edges_fixed_side_include_children",
     "root_ports_without_edges_east_and_north",
+    "option_parse_padding_empty_entry",
+    "option_parse_padding_trailing_control_character",
+    "option_parse_padding_leading_control_character",
+    "option_parse_double_type_suffix",
+    "option_parse_double_hexadecimal",
+    "option_parse_enum_lower_case",
+    "option_parse_enum_unicode_digit",
+    "option_parse_enum_set_lower_case",
+    "option_parse_enum_set_control_character",
+    "fixed_ratio_node_size_ports",
+    "fixed_ratio_node_size_minimum",
+    "fixed_ratio_fixed_node_size",
+    "fixed_ratio_wide_node",
+    "out_of_range_deflection_dampening",
+    "out_of_range_thoroughness",
+    "out_of_range_node_node_spacing",
+    "out_of_range_spacing_base_value",
+    "out_of_range_wrapping_aspect_ratio",
+    "out_of_range_layer_id",
+    "out_of_range_edge_priority",
+    "out_of_range_high_degree_node_threshold",
 ];
 
 /// The cases that ELK Java does not lay out, with a part of the error that the layout must
@@ -768,6 +800,27 @@ java_layout_cases!(
     root_ports_without_edges_fixed_side,
     root_ports_without_edges_fixed_side_include_children,
     root_ports_without_edges_east_and_north,
+    option_parse_padding_empty_entry,
+    option_parse_padding_trailing_control_character,
+    option_parse_padding_leading_control_character,
+    option_parse_double_type_suffix,
+    option_parse_double_hexadecimal,
+    option_parse_enum_lower_case,
+    option_parse_enum_unicode_digit,
+    option_parse_enum_set_lower_case,
+    option_parse_enum_set_control_character,
+    fixed_ratio_node_size_ports,
+    fixed_ratio_node_size_minimum,
+    fixed_ratio_fixed_node_size,
+    fixed_ratio_wide_node,
+    out_of_range_deflection_dampening,
+    out_of_range_thoroughness,
+    out_of_range_node_node_spacing,
+    out_of_range_spacing_base_value,
+    out_of_range_wrapping_aspect_ratio,
+    out_of_range_layer_id,
+    out_of_range_edge_priority,
+    out_of_range_high_degree_node_threshold,
 );
 
 #[test]

@@ -1,3 +1,4 @@
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_parse::java_parse_double;
 use serde_json::{Map, Number, Value};
 
 use super::json_import_exception::{JsonImportError, JsonImportException};
@@ -86,7 +87,8 @@ impl JsonAdapter {
                         ))
                     })
                     .map(Some),
-                Value::String(text) => text.parse::<f64>().map(Some).map_err(|_| {
+                // Gson `getAsDouble` parses a string with `Double.parseDouble`.
+                Value::String(text) => java_parse_double(text).map(Some).ok_or_else(|| {
                     JsonImportError::from(JsonImportException::new("Invalid number value."))
                 }),
                 Value::Null => Ok(None),

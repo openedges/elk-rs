@@ -88,7 +88,7 @@ fn register_options(registry: &mut dyn LayoutMetaDataRegistry) {
         &TARGET_PARENTS,
         LayoutOptionVisibility::Visible,
         None,
-        Some(Arc::new(0.0_f64)),
+        None,
     );
     register_option(
         registry,

@@ -976,9 +976,7 @@ mod tests {
             {
                 let mut node = root.borrow_mut();
                 let props = node.connectable().shape().graph_element().properties_mut();
-                // The normal option validator eagerly resolves every proxy. Leave
-                // this one live until the depth-first algorithm lookup.
-                props.set_property(CoreOptions::VALIDATE_OPTIONS, Some(false));
+                // Leave this proxy live until the depth-first algorithm lookup.
                 props.set_property_proxy(CoreOptions::RESOLVED_ALGORITHM.id(), proxy);
             }
             let mut engine = RecursiveGraphLayoutEngine::new();

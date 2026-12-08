@@ -267,3 +267,34 @@ fn test_average() {
     assert!((ElkMath::averaged(&[5.0, 8.0, 2.0, 1.0]) - 4.0).abs() < 1e-9);
     assert!((ElkMath::averaged(&[5.0, 0.0, 2.0, 1.0]) - 2.0).abs() < 1e-9);
 }
+
+#[test]
+fn rectangles_are_equal_like_java() {
+    // Java `ElkRectangle.equals` compares the coordinates with `Objects.equals`, which compares
+    // the bits of `Double.doubleToLongBits`: `0.0` and `-0.0` differ, `NaN` equals `NaN`.
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let hash = |rectangle: &ElkRectangle| {
+        let mut hasher = DefaultHasher::new();
+        rectangle.hash(&mut hasher);
+        hasher.finish()
+    };
+
+    let rectangle = ElkRectangle::with_values(1.0, 2.0, 3.0, 4.0);
+    assert_eq!(rectangle, ElkRectangle::with_values(1.0, 2.0, 3.0, 4.0));
+    assert_eq!(
+        hash(&rectangle),
+        hash(&ElkRectangle::with_values(1.0, 2.0, 3.0, 4.0))
+    );
+
+    assert_ne!(
+        ElkRectangle::with_values(0.0, 0.0, 1.0, 1.0),
+        ElkRectangle::with_values(-0.0, 0.0, 1.0, 1.0)
+    );
+    let nan = ElkRectangle::with_values(f64::NAN, 0.0, 1.0, 1.0);
+    assert_eq!(nan, ElkRectangle::with_values(f64::NAN, 0.0, 1.0, 1.0));
+    assert_eq!(
+        hash(&nan),
+        hash(&ElkRectangle::with_values(-f64::NAN, 0.0, 1.0, 1.0))
+    );
+}

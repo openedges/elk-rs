@@ -64,6 +64,9 @@ const layoutCases = Object.keys(javaResults).filter((name) => javaResults[name] 
 //   another heap.
 // - Java computes the cuts of `validify.strategy: LOOK_BACK` with `int`, which wraps around at
 //   `Integer.MIN_VALUE`. The `int` arithmetic of elkjs does not wrap around.
+// - Java's `Double.parseDouble` reads a hexadecimal number, and `Integer.parseInt` reads the
+//   digits of other Unicode scripts (an enumeration value given by its ordinal). The parsers
+//   of elkjs read neither, so elkjs uses the default value.
 const elkjsDiffersFromJava = new Set([
   'component_row_width_float',
   'node_promotion_float_order',
@@ -83,6 +86,8 @@ const elkjsDiffersFromJava = new Set([
   'coffman_graham_in_layer_order',
   'coffman_graham_layer_bound',
   'wrapping_look_back',
+  'option_parse_double_hexadecimal',
+  'option_parse_enum_unicode_digit',
 ]);
 
 // ELK Java fails for these cases with an `ArrayIndexOutOfBoundsException`. JavaScript does not
@@ -290,7 +295,7 @@ describe('layered Java reference cases (ELK 0.12.2 parity)', () => {
       .map((fileName) => fileName.replace('.input.json', ''))
       .sort();
     expect(inputs).toEqual(Object.keys(javaResults).sort());
-    expect(layoutCases).toHaveLength(104);
+    expect(layoutCases).toHaveLength(125);
     expect(Object.keys(errorCases).sort()).toEqual(
       Object.keys(javaResults).filter((name) => javaResults[name] !== 'layout').sort(),
     );

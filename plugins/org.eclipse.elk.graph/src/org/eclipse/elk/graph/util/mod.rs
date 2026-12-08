@@ -4,8 +4,8 @@ use std::sync::OnceLock;
 use rustc_hash::FxHashMap;
 
 use crate::org::eclipse::elk::graph::{
-    ElkConnectableShapeRef, ElkEdgeRef, ElkEdgeSectionRef, ElkGraphElementRef, ElkGraphFactory,
-    ElkLabelRef, ElkNodeRef, ElkPortRef,
+    ElkConnectableShape, ElkConnectableShapeRef, ElkEdgeRef, ElkEdgeSectionRef, ElkGraphElementRef,
+    ElkGraphFactory, ElkLabelRef, ElkNodeRef, ElkPortRef,
 };
 
 pub mod elk_mutex;
@@ -391,16 +391,18 @@ impl ElkGraphUtil {
         edges
     }
 
+    /// Java `ElkGraphUtil.allIncidentEdges(ElkConnectableShape)`: the incoming edges of the shape
+    /// itself, then its outgoing edges. Unlike [`Self::all_incident_edges`], the edges of the
+    /// ports of a node are not included.
     pub fn all_incident_edges_for_shape(shape: &ElkConnectableShapeRef) -> Vec<ElkEdgeRef> {
+        let collect = |connectable: &mut ElkConnectableShape| {
+            let mut edges: Vec<ElkEdgeRef> = connectable.incoming_edges().iter().collect();
+            edges.extend(connectable.outgoing_edges().iter());
+            edges
+        };
         match shape {
-            ElkConnectableShapeRef::Node(node) => Self::all_incident_edges(node),
-            ElkConnectableShapeRef::Port(port) => {
-                let mut port_mut = port.borrow_mut();
-                let mut edges: Vec<ElkEdgeRef> =
-                    port_mut.connectable().outgoing_edges().iter().collect();
-                edges.extend(port_mut.connectable().incoming_edges().iter());
-                edges
-            }
+            ElkConnectableShapeRef::Node(node) => collect(node.borrow_mut().connectable()),
+            ElkConnectableShapeRef::Port(port) => collect(port.borrow_mut().connectable()),
         }
     }
 

@@ -1,6 +1,7 @@
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
+use crate::org::eclipse::elk::core::util::java_parse::{java_parse_double, java_split, java_trim};
 use crate::org::eclipse::elk::core::util::{IDataObject, Random};
 
 #[derive(Clone, Copy, Debug)]
@@ -219,35 +220,28 @@ impl KVector {
         self.x.is_infinite() || self.y.is_infinite()
     }
 
+    /// Java `KVector.parse`. Panics where Java throws an `IllegalArgumentException`.
     pub fn parse(&mut self, string: &str) {
-        let mut start = 0usize;
-        let chars: Vec<char> = string.chars().collect();
-        while start < chars.len() && is_delim(chars[start], "([{'\" \t\r\n") {
-            start += 1;
-        }
-        let mut end = chars.len();
-        while end > 0 && is_delim(chars[end - 1], ")]}'\" \t\r\n") {
-            end -= 1;
-        }
-        if start >= end {
+        let stripped = string
+            .trim_start_matches(['(', '[', '{', '\'', '"', ' ', '\t', '\r', '\n'])
+            .trim_end_matches([')', ']', '}', '\'', '"', ' ', '\t', '\r', '\n']);
+        if stripped.is_empty() {
             panic!("The given string does not contain any numbers.");
         }
-        let slice: String = chars[start..end].iter().collect();
-        let tokens: Vec<&str> = slice.split(&[',', ';', '\r', '\n'][..]).collect();
+        let tokens = java_split(stripped, |c| matches!(c, ',' | ';' | '\r' | '\n'), false);
         if tokens.len() != 2 {
             panic!(
                 "Exactly two numbers are expected, {} were found.",
                 tokens.len()
             );
         }
-        let x: f64 = tokens[0].trim().parse().unwrap_or_else(|_| {
-            panic!("The given string contains parts that cannot be parsed as numbers.")
-        });
-        let y: f64 = tokens[1].trim().parse().unwrap_or_else(|_| {
-            panic!("The given string contains parts that cannot be parsed as numbers.")
-        });
-        self.x = x;
-        self.y = y;
+        let number = |token: &str| {
+            java_parse_double(java_trim(token)).unwrap_or_else(|| {
+                panic!("The given string contains parts that cannot be parsed as numbers.")
+            })
+        };
+        self.x = number(tokens[0]);
+        self.y = number(tokens[1]);
     }
 }
 
@@ -279,7 +273,3 @@ impl Hash for KVector {
 }
 
 impl IDataObject for KVector {}
-
-fn is_delim(c: char, delims: &str) -> bool {
-    delims.chars().any(|d| d == c)
-}

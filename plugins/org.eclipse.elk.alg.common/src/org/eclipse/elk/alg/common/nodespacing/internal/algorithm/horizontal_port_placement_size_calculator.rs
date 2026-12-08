@@ -4,6 +4,7 @@ use crate::org::eclipse::elk::alg::common::nodespacing::internal::port_context::
 use org_eclipse_elk_core::org::eclipse::elk::core::options::{
     PortAlignment, PortLabelPlacement, PortSide, SizeConstraint, SizeOptions,
 };
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::guava_fuzzy_equals;
 
 const EQUALITY_TOLERANCE: f64 = 0.01;
 
@@ -215,7 +216,8 @@ impl HorizontalPortPlacementSizeCalculator {
     ) -> f64 {
         debug_assert!(second_ratio >= first_ratio);
 
-        if (first_ratio - second_ratio).abs() < EQUALITY_TOLERANCE {
+        // Java `DoubleMath.fuzzyEquals`: the tolerance itself still counts as equal.
+        if guava_fuzzy_equals(first_ratio, second_ratio, EQUALITY_TOLERANCE) {
             0.0
         } else {
             spacing / (second_ratio - first_ratio)

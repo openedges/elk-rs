@@ -13,6 +13,7 @@ use crate::org::eclipse::elk::core::math::{ElkPadding, KVector};
 use crate::org::eclipse::elk::core::options::{
     CoreOptions, EdgeRouting, FixedLayouterOptions, SizeConstraint,
 };
+use crate::org::eclipse::elk::core::util::java_math::java_max;
 use crate::org::eclipse::elk::core::util::{ElkUtil, IElkProgressMonitor};
 
 #[derive(Clone, Default)]
@@ -71,8 +72,8 @@ impl IGraphLayoutEngine for FixedLayoutProvider {
             }
 
             let (node_x, node_y, node_w, node_h) = node_bounds(&node);
-            maxx = maxx.max(node_x + node_w);
-            maxy = maxy.max(node_y + node_h);
+            maxx = java_max(maxx, node_x + node_w);
+            maxy = java_max(maxy, node_y + node_h);
 
             let labels: Vec<ElkLabelRef> = {
                 let mut node_mut = node.borrow_mut();
@@ -92,8 +93,8 @@ impl IGraphLayoutEngine for FixedLayoutProvider {
                     set_label_location(&label, &pos);
                 }
                 let (label_x, label_y, label_w, label_h) = label_bounds(&label);
-                maxx = maxx.max(node_x + label_x + label_w);
-                maxy = maxy.max(node_y + label_y + label_h);
+                maxx = java_max(maxx, node_x + label_x + label_w);
+                maxy = java_max(maxy, node_y + label_y + label_h);
             }
 
             let ports: Vec<ElkPortRef> = {
@@ -109,8 +110,8 @@ impl IGraphLayoutEngine for FixedLayoutProvider {
                 let (port_x, port_y, port_w, port_h) = port_bounds(&port);
                 let abs_port_x = node_x + port_x;
                 let abs_port_y = node_y + port_y;
-                maxx = maxx.max(abs_port_x + port_w);
-                maxy = maxy.max(abs_port_y + port_h);
+                maxx = java_max(maxx, abs_port_x + port_w);
+                maxy = java_max(maxy, abs_port_y + port_h);
 
                 let port_labels: Vec<ElkLabelRef> = {
                     let mut port_mut = port.borrow_mut();
@@ -130,15 +131,15 @@ impl IGraphLayoutEngine for FixedLayoutProvider {
                         set_label_location(&label, &pos);
                     }
                     let (label_x, label_y, label_w, label_h) = label_bounds(&label);
-                    maxx = maxx.max(abs_port_x + label_x + label_w);
-                    maxy = maxy.max(abs_port_y + label_y + label_h);
+                    maxx = java_max(maxx, abs_port_x + label_x + label_w);
+                    maxy = java_max(maxy, abs_port_y + label_y + label_h);
                 }
             }
 
             for edge in ElkGraphUtil::all_outgoing_edges(&node) {
                 let maxv = process_edge(&edge, edge_routing);
-                maxx = maxx.max(maxv.x);
-                maxy = maxy.max(maxv.y);
+                maxx = java_max(maxx, maxv.x);
+                maxy = java_max(maxy, maxv.y);
             }
 
             for edge in ElkGraphUtil::all_incoming_edges(&node) {
@@ -152,8 +153,8 @@ impl IGraphLayoutEngine for FixedLayoutProvider {
                     .is_some_and(|source_parent| Rc::ptr_eq(source_parent, layout_graph));
                 if !same_parent {
                     let maxv = process_edge(&edge, edge_routing);
-                    maxx = maxx.max(maxv.x);
-                    maxy = maxy.max(maxv.y);
+                    maxx = java_max(maxx, maxv.x);
+                    maxy = java_max(maxy, maxv.y);
                 }
             }
         }
@@ -245,8 +246,8 @@ fn process_edge(edge: &ElkEdgeRef, _edge_routing: EdgeRouting) -> KVector {
             };
             for point in points {
                 let point_borrow = point.borrow();
-                maxv.x = maxv.x.max(point_borrow.x());
-                maxv.y = maxv.y.max(point_borrow.y());
+                maxv.x = java_max(maxv.x, point_borrow.x());
+                maxv.y = java_max(maxv.y, point_borrow.y());
             }
         }
     }
@@ -263,8 +264,8 @@ fn process_edge(edge: &ElkEdgeRef, _edge_routing: EdgeRouting) -> KVector {
         }
         if same_hierarchy {
             let (label_x, label_y, label_w, label_h) = label_bounds(&label);
-            maxv.x = maxv.x.max(label_x + label_w);
-            maxv.y = maxv.y.max(label_y + label_h);
+            maxv.x = java_max(maxv.x, label_x + label_w);
+            maxv.y = java_max(maxv.y, label_y + label_h);
         }
     }
 

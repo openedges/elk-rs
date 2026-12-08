@@ -661,6 +661,21 @@ holds the modules of those algorithms.
 Both the fixture tests and the comparison scripts read a Java `NaN` or
 `Infinity` as `null`, which is what the JSON output of elk-rs and elkjs has.
 
+Option values (2026-12-09, `openedges/elk-lean#5`): the layout engine does not
+check the bounds of the options, as in ELK Java and elkjs, and option strings
+are parsed with the rules of Java (`core::util::java_parse`). The fixtures
+`option_parse_*`, `fixed_ratio_*` and `out_of_range_*` in
+`tests/layered_java_parity/` and the `fixed_junction_point_*`,
+`fixed_position_*` and out-of-range cases in `tests/algorithms_java_parity/`
+cover them. `java_option_parse_test.rs` (elk.core) compares 129 option strings
+with the results of ELK Java. A graph for which Java does not finish is no
+fixture: the Fruchterman-Reingold model of `force` with a negative number of
+iterations and a positive temperature fails in elk-rs
+(`force_with_a_negative_number_of_iterations_fails`), and so does a radial
+compactor whose ring can never overlap (`compactionStepSize` of `0` or less,
+or a negative spacing; `compaction_termination_test.rs` of the radial crate,
+which also checks the bound on random boxes).
+
 Graphs for which both engines fail, with different exception classes (Java has
 an internal error, elk-rs reports an `org.eclipse.elk.core.*` exception from
 the same processor):

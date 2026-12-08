@@ -167,7 +167,7 @@ fn layout_configuration_manager_responsible_parent_prefers_full_hierarchy_root()
     let root_store = TestStore {
         values: HashMap::from([(
             CoreOptions::HIERARCHY_HANDLING.id().to_string(),
-            "IncludeChildren".to_string(),
+            "INCLUDE_CHILDREN".to_string(),
         )]),
         ..Default::default()
     };
@@ -186,6 +186,6 @@ fn layout_configuration_manager_responsible_parent_prefers_full_hierarchy_root()
         .expect("responsible parent");
     assert_eq!(
         responsible.get_option_value(CoreOptions::HIERARCHY_HANDLING.id()),
-        Some("IncludeChildren".to_string())
+        Some("INCLUDE_CHILDREN".to_string())
     );
 }

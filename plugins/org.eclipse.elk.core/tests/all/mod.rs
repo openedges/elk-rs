@@ -21,6 +21,7 @@ mod ignored_test;
 mod individual_spacings_test;
 mod issue_457_test;
 mod issue_489_test;
+mod java_option_parse_test;
 mod java_tim_sort_test;
 mod kvector_chain_test;
 mod kvector_test;

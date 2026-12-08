@@ -18,7 +18,6 @@ use crate::org::eclipse::elk::core::options::{
 use crate::org::eclipse::elk::core::testing::TestController;
 use crate::org::eclipse::elk::core::unsupported_configuration::UnsupportedConfigurationException;
 use crate::org::eclipse::elk::core::util::{ElkUtil, IElkProgressMonitor};
-use crate::org::eclipse::elk::core::validation::{GraphValidator, LayoutOptionValidator};
 use org_eclipse_elk_graph::org::eclipse::elk::graph::util::{
     ensure_layout_stack, ensure_sufficient_stack,
 };
@@ -853,59 +852,13 @@ impl RecursiveGraphLayoutEngine {
             Self::count_layout_graph::<true>(layout_graph, _allow_parallel);
         progress_monitor.begin("Recursive Graph Layout", node_count as f32);
 
-        let (validate_graph, validate_options) = with_node_properties_mut(layout_graph, |props| {
-            (
-                props
-                    .get_property(CoreOptions::VALIDATE_GRAPH)
-                    .unwrap_or(false),
-                props
-                    .get_property(CoreOptions::VALIDATE_OPTIONS)
-                    .unwrap_or(false),
-            )
-        });
-
-        let mut deprecated_replacer = DeprecatedLayoutOptionReplacer::new();
+        // Java's engine replaces deprecated options and resolves the algorithms, and does not
+        // validate the graph or the options (`validateGraph`, `validateOptions`): only Eclipse's
+        // `DiagramLayoutEngine` runs `GraphValidator` and `LayoutOptionValidator`.
         let mut resolver = LayoutAlgorithmResolver::new();
-        if validate_graph {
-            ElkUtil::apply_visitors(layout_graph, &mut [&mut deprecated_replacer]);
-
-            let mut option_validator = LayoutOptionValidator::new();
-            let mut graph_validator = GraphValidator::new();
-            let mut visitors: Vec<
-                &mut dyn crate::org::eclipse::elk::core::util::IGraphElementVisitor,
-            > = Vec::new();
-            visitors.push(&mut resolver);
-            if validate_options {
-                visitors.push(&mut option_validator);
-            }
-            visitors.push(&mut graph_validator);
-
-            ElkUtil::apply_visitors(layout_graph, &mut visitors);
-            let validation_result = ElkUtil::check_visitor_issues(&visitors);
-            drop(visitors);
-            if let Some(error) = resolver.errors().first() {
-                panic!("{}", error);
-            }
-            if let Err(error) = validation_result {
-                panic!("{}", error);
-            }
-        } else if validate_options {
-            let mut option_validator = LayoutOptionValidator::new();
-            ElkUtil::apply_visitors(
-                layout_graph,
-                &mut [&mut deprecated_replacer, &mut resolver, &mut option_validator],
-            );
-            if let Some(error) = resolver.errors().first() {
-                panic!("{}", error);
-            }
-            if let Err(error) = ElkUtil::check_visitor_issues(&[&mut option_validator]) {
-                panic!("{}", error);
-            }
-        } else {
-            apply_default_pre_visitors(layout_graph, &mut resolver);
-            if let Some(error) = resolver.errors().first() {
-                panic!("{}", error);
-            }
+        apply_default_pre_visitors(layout_graph, &mut resolver);
+        if let Some(error) = resolver.errors().first() {
+            panic!("{}", error);
         }
 
         // Build layout-scoped arena for lock-free ElkGraph reads (D-2.3).

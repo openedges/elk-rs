@@ -41,3 +41,39 @@ fn individual_spacings_serializes_object_values() {
     assert_eq!(padding, parsed_padding);
     assert_eq!(margin, parsed_margin);
 }
+
+#[test]
+fn individual_spacings_split_options_like_java() {
+    // The results of ELK Java `0.12.2` for the same strings: Java's `String.split` drops the
+    // empty parts at the end, keeps an empty part at the start or in the middle (which is no
+    // option), and ignores a part after a second `:`.
+    LayoutMetaDataService::get_instance();
+    let node_node = |value: &str| {
+        let mut spacings = IndividualSpacings::new();
+        spacings.parse(value).map(|()| {
+            spacings
+                .properties_mut()
+                .get_property(CoreOptions::SPACING_NODE_NODE)
+        })
+    };
+
+    assert_eq!(
+        node_node("org.eclipse.elk.spacing.nodeNode:5;,;"),
+        Ok(Some(5.0))
+    );
+    assert_eq!(
+        node_node("org.eclipse.elk.spacing.nodeNode:5:7"),
+        Ok(Some(5.0))
+    );
+    assert_eq!(
+        node_node("org.eclipse.elk.spacing.nodeNode: 5d"),
+        Ok(Some(5.0))
+    );
+    for invalid in [
+        "org.eclipse.elk.spacing.nodeNode:5;,;;,;org.eclipse.elk.spacing.edgeEdge:3",
+        ";,;org.eclipse.elk.spacing.nodeNode:5",
+        "org.eclipse.elk.spacing.nodeNode:",
+    ] {
+        assert!(node_node(invalid).is_err(), "{invalid}");
+    }
+}

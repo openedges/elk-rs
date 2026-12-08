@@ -1,0 +1,143 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "org.eclipse.elk.radial",
+    "org.eclipse.elk.radial.compactor": "WEDGE_COMPACTION",
+    "org.eclipse.elk.spacing.nodeNode": -19.0
+  },
+  "children": [
+    {
+      "id": "n0",
+      "width": 30.0,
+      "height": 20.0,
+      "x": 56.22205101855957,
+      "y": 12.0
+    },
+    {
+      "id": "n1",
+      "width": 30.0,
+      "height": 20.0,
+      "x": 45.166538263919676,
+      "y": 12.000000000000004
+    },
+    {
+      "id": "n2",
+      "width": 30.0,
+      "height": 20.0,
+      "x": 34.111025509279784,
+      "y": 12.000000000000009
+    },
+    {
+      "id": "n3",
+      "width": 30.0,
+      "height": 20.0,
+      "x": 23.055512754639892,
+      "y": 12.000000000000012
+    },
+    {
+      "id": "n4",
+      "width": 30.0,
+      "height": 20.0,
+      "x": 12.0,
+      "y": 12.000000000000018
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n1"
+      ],
+      "sections": [
+        {
+          "id": "e0_s0",
+          "startPoint": {
+            "x": 60.166538263919676,
+            "y": 22.000000000000004
+          },
+          "endPoint": {
+            "x": 60.166538263919676,
+            "y": 22.000000000000004
+          }
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e1",
+      "sources": [
+        "n1"
+      ],
+      "targets": [
+        "n2"
+      ],
+      "sections": [
+        {
+          "id": "e1_s0",
+          "startPoint": {
+            "x": 49.111025509279784,
+            "y": 22.000000000000007
+          },
+          "endPoint": {
+            "x": 49.111025509279784,
+            "y": 22.000000000000007
+          }
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e2",
+      "sources": [
+        "n2"
+      ],
+      "targets": [
+        "n3"
+      ],
+      "sections": [
+        {
+          "id": "e2_s0",
+          "startPoint": {
+            "x": 38.05551275463989,
+            "y": 22.000000000000014
+          },
+          "endPoint": {
+            "x": 38.05551275463989,
+            "y": 22.000000000000014
+          }
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e3",
+      "sources": [
+        "n3"
+      ],
+      "targets": [
+        "n4"
+      ],
+      "sections": [
+        {
+          "id": "e3_s0",
+          "startPoint": {
+            "x": 27.0,
+            "y": 22.000000000000018
+          },
+          "endPoint": {
+            "x": 27.0,
+            "y": 22.000000000000018
+          }
+        }
+      ],
+      "container": "root"
+    }
+  ],
+  "x": 0.0,
+  "y": 0.0,
+  "width": 98.22205101855957,
+  "height": 44.000000000000014
+}

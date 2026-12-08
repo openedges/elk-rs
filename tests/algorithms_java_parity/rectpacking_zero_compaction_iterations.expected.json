@@ -1,0 +1,188 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "org.eclipse.elk.rectpacking",
+    "org.eclipse.elk.rectpacking.packing.compaction.iterations": 0
+  },
+  "children": [
+    {
+      "id": "n0",
+      "width": 20.0,
+      "height": 15.0,
+      "x": 15.0,
+      "y": 15.0
+    },
+    {
+      "id": "n1",
+      "width": 23.0,
+      "height": 19.0,
+      "x": 50.0,
+      "y": 15.0
+    },
+    {
+      "id": "n2",
+      "width": 26.0,
+      "height": 23.0,
+      "x": 88.0,
+      "y": 15.0
+    },
+    {
+      "id": "n3",
+      "width": 29.0,
+      "height": 15.0,
+      "x": 15.0,
+      "y": 53.0
+    },
+    {
+      "id": "n4",
+      "width": 32.0,
+      "height": 19.0,
+      "x": 59.0,
+      "y": 53.0
+    },
+    {
+      "id": "n5",
+      "width": 35.0,
+      "height": 23.0,
+      "x": 106.0,
+      "y": 53.0
+    },
+    {
+      "id": "n6",
+      "width": 38.0,
+      "height": 15.0,
+      "x": 15.0,
+      "y": 91.0
+    },
+    {
+      "id": "n7",
+      "width": 41.0,
+      "height": 19.0,
+      "x": 68.0,
+      "y": 91.0
+    },
+    {
+      "id": "n8",
+      "width": 44.0,
+      "height": 23.0,
+      "x": 124.0,
+      "y": 91.0
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n1"
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e1",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n2"
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e2",
+      "sources": [
+        "n1"
+      ],
+      "targets": [
+        "n3"
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e3",
+      "sources": [
+        "n1"
+      ],
+      "targets": [
+        "n4"
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e4",
+      "sources": [
+        "n2"
+      ],
+      "targets": [
+        "n5"
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e5",
+      "sources": [
+        "n2"
+      ],
+      "targets": [
+        "n6"
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e6",
+      "sources": [
+        "n3"
+      ],
+      "targets": [
+        "n7"
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e7",
+      "sources": [
+        "n4"
+      ],
+      "targets": [
+        "n8"
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e8",
+      "sources": [
+        "n5"
+      ],
+      "targets": [
+        "n0"
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e9",
+      "sources": [
+        "n6"
+      ],
+      "targets": [
+        "n8"
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e10",
+      "sources": [
+        "n7"
+      ],
+      "targets": [
+        "n2"
+      ],
+      "container": "root"
+    }
+  ],
+  "x": 0.0,
+  "y": 0.0,
+  "width": 183.0,
+  "height": 129.0
+}

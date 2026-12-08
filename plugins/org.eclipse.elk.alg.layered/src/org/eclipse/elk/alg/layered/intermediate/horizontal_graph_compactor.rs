@@ -17,7 +17,10 @@ use org_eclipse_elk_alg_common::org::eclipse::elk::alg::common::networksimplex::
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_processor::ILayoutProcessor;
 use org_eclipse_elk_core::org::eclipse::elk::core::math::{ElkRectangle, KVector};
 use org_eclipse_elk_core::org::eclipse::elk::core::options::{Direction, EdgeRouting, PortSide};
-use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::{java_max, java_min};
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::{
+    guava_fuzzy_compare, java_double_compare, java_max, java_min,
+};
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_tim_sort::java_tim_sort;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::IElkProgressMonitor;
 
 use crate::org::eclipse::elk::alg::layered::graph::{
@@ -230,21 +233,27 @@ impl CompactionContext {
         self.register_segments(segments);
     }
 
-    fn register_segments(&mut self, mut segments: Vec<VerticalSegment>) {
+    fn register_segments(&mut self, segments: Vec<VerticalSegment>) {
         if segments.is_empty() {
             return;
         }
 
-        segments.sort_by(|a, b| {
-            let x_cmp = fuzzy_cmp(a.hitbox.x, b.hitbox.x);
-            if x_cmp != std::cmp::Ordering::Equal {
-                return x_cmp;
+        // Java `Collections.sort` with `VerticalSegment.compareTo`: fuzzy on x, then
+        // `Double.compare` on y. The fuzzy order is not transitive, so the result depends on the
+        // sort algorithm: sort with Java's TimSort, on indices to avoid cloning the segments.
+        let mut order: Vec<usize> = (0..segments.len()).collect();
+        java_tim_sort(&mut order, |&a, &b| {
+            let (a, b) = (&segments[a].hitbox, &segments[b].hitbox);
+            match guava_fuzzy_compare(a.x, b.x, compare_fuzzy::TOLERANCE) {
+                0 => java_double_compare(a.y, b.y) as i32,
+                d => d,
             }
-            a.hitbox
-                .y
-                .partial_cmp(&b.hitbox.y)
-                .unwrap_or(std::cmp::Ordering::Equal)
         });
+        let mut slots: Vec<Option<VerticalSegment>> = segments.into_iter().map(Some).collect();
+        let segments: Vec<VerticalSegment> = order
+            .into_iter()
+            .map(|index| slots[index].take().expect("each index is sorted once"))
+            .collect();
 
         self.segments = self.merge_segments(segments);
 
@@ -1958,26 +1967,6 @@ impl ICompactionAlgorithm for NetworkSimplexCompaction {
     }
 }
 
-/// Java `Double.compare`: `-0.0` is less than `0.0`, and NaN is equal to itself and greater
-/// than every other value.
-fn java_double_compare(a: f64, b: f64) -> Ordering {
-    if a < b {
-        Ordering::Less
-    } else if a > b {
-        Ordering::Greater
-    } else {
-        // `Double.doubleToLongBits`, which maps every NaN to the same value.
-        let bits = |value: f64| {
-            if value.is_nan() {
-                0x7ff8_0000_0000_0000_i64
-            } else {
-                value.to_bits() as i64
-            }
-        };
-        bits(a).cmp(&bits(b))
-    }
-}
-
 fn cnode_center_x(node: &CNodeRef) -> f64 {
     let node_ref = node.borrow();
     node_ref.hitbox.x + node_ref.hitbox.width / 2.0
@@ -2147,15 +2136,6 @@ fn junction_points_at(edge: &LEdgeRef, x: f64) -> Vec<(LEdgeRef, usize)> {
         .filter(|(_, junction_point)| compare_fuzzy::eq(junction_point.x, x))
         .map(|(index, _)| (edge.clone(), index))
         .collect()
-}
-
-fn fuzzy_cmp(left: f64, right: f64) -> std::cmp::Ordering {
-    if compare_fuzzy::eq(left, right) {
-        std::cmp::Ordering::Equal
-    } else {
-        left.partial_cmp(&right)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    }
 }
 
 fn arc_key<T>(value: &Arc<Mutex<T>>) -> usize {

@@ -60,9 +60,9 @@ impl CubicSplineInterpolator {
             d[i] = di;
         }
 
+        // Java `KVector.sum` starts from `(0, 0)`, so `-0.0 + -0.0` gives `0.0` as in Java.
         for i in 0..n {
-            let mut bend1 = points[i];
-            bend1.add(&d[i]);
+            let bend1 = KVector::sum(&[d[i], points[i]]);
             let mut bend2 = points[(i + 1) % n];
             bend2.sub(&d[(i + 1) % n]);
             spline.add_curve_points(points[i], bend1, bend2, points[(i + 1) % n]);
@@ -117,8 +117,7 @@ impl CubicSplineInterpolator {
         d[0] = d0;
         d[n] = dn;
 
-        let mut t0 = points[0];
-        t0.add(&d[0]);
+        let t0 = KVector::sum(&[points[0], d[0]]);
         let mut tn = points[n];
         tn.sub(&d[n]);
         t[0] = t0;
@@ -143,8 +142,7 @@ impl CubicSplineInterpolator {
         }
 
         for i in 0..n {
-            let mut bend1 = points[i];
-            bend1.add(&d[i]);
+            let bend1 = KVector::sum(&[points[i], d[i]]);
             let mut bend2 = points[i + 1];
             bend2.sub(&d[i + 1]);
             spline.add_curve_points(points[i], bend1, bend2, points[i + 1]);

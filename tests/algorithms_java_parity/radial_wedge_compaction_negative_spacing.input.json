@@ -1,0 +1,73 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "org.eclipse.elk.radial",
+    "org.eclipse.elk.radial.compactor": "WEDGE_COMPACTION",
+    "org.eclipse.elk.spacing.nodeNode": -19.0
+  },
+  "children": [
+    {
+      "id": "n0",
+      "width": 30,
+      "height": 20
+    },
+    {
+      "id": "n1",
+      "width": 30,
+      "height": 20
+    },
+    {
+      "id": "n2",
+      "width": 30,
+      "height": 20
+    },
+    {
+      "id": "n3",
+      "width": 30,
+      "height": 20
+    },
+    {
+      "id": "n4",
+      "width": 30,
+      "height": 20
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n1"
+      ]
+    },
+    {
+      "id": "e1",
+      "sources": [
+        "n1"
+      ],
+      "targets": [
+        "n2"
+      ]
+    },
+    {
+      "id": "e2",
+      "sources": [
+        "n2"
+      ],
+      "targets": [
+        "n3"
+      ]
+    },
+    {
+      "id": "e3",
+      "sources": [
+        "n3"
+      ],
+      "targets": [
+        "n4"
+      ]
+    }
+  ]
+}

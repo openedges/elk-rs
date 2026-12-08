@@ -105,7 +105,9 @@ impl ElkMath {
     pub fn powd(a: f64, b: i32) -> f64 {
         let mut result = 1.0;
         let mut base = a;
-        let mut exp = if b >= 0 { b } else { -b };
+        // Java `-b` wraps for `Integer.MIN_VALUE`, so the loop does not run and the result is
+        // `1 / 1`. `wrapping_neg` keeps that instead of panicking in debug builds.
+        let mut exp = if b >= 0 { b } else { b.wrapping_neg() };
         while exp > 0 {
             if exp % 2 == 0 {
                 base *= base;
@@ -125,7 +127,9 @@ impl ElkMath {
     pub fn powf(a: f32, b: i32) -> f32 {
         let mut result = 1.0f32;
         let mut base = a;
-        let mut exp = if b >= 0 { b } else { -b };
+        // Java `-b` wraps for `Integer.MIN_VALUE`, so the loop does not run and the result is
+        // `1 / 1`. `wrapping_neg` keeps that instead of panicking in debug builds.
+        let mut exp = if b >= 0 { b } else { b.wrapping_neg() };
         while exp > 0 {
             if exp % 2 == 0 {
                 base *= base;

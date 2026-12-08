@@ -15,6 +15,9 @@ use crate::org::eclipse::elk::core::options::{
     PortConstraints, PortLabelPlacement, PortSide, ShapeCoords, SizeConstraint, SizeOptions,
     TopdownNodeTypes, TopdownSizeApproximator,
 };
+use crate::org::eclipse::elk::core::util::java_parse::{
+    java_enum_ordinal, java_enum_set_ordinals, java_parse_double, java_split, java_trim,
+};
 use crate::org::eclipse::elk::core::util::{
     EnumSet, EnumSetType, ExclusiveBounds, IndividualSpacings,
 };
@@ -1543,53 +1546,27 @@ fn property_default_any<T: Clone + Send + Sync + 'static>(
         .map(|value| Arc::new(value) as Arc<dyn Any + Send + Sync>)
 }
 
+/// Java `LayoutOptionData.enumForString`: the constant with the exact name, or the ordinal.
 fn enum_parser<T: Copy + Send + Sync + fmt::Debug + 'static>(variants: &'static [T]) -> ParserFn {
-    let entries: Vec<(String, Arc<dyn Any + Send + Sync>)> = variants
-        .iter()
-        .map(|&v| {
-            (
-                normalize_enum_token(&format!("{:?}", v)),
-                Arc::new(v) as Arc<dyn Any + Send + Sync>,
-            )
-        })
-        .collect();
+    let names = enum_choices(variants);
     Arc::new(move |value| {
-        let trimmed = value.trim();
-        if trimmed.is_empty() {
-            return None;
-        }
-        if let Ok(index) = trimmed.parse::<usize>() {
-            return entries.get(index).map(|(_, arc)| Arc::clone(arc));
-        }
-        let mut stack_buf = [0u8; 64];
-        if let Some(norm) = normalize_enum_token_stack(trimmed, &mut stack_buf) {
-            for (key, arc) in &entries {
-                if key.as_bytes() == norm {
-                    return Some(Arc::clone(arc));
-                }
-            }
-            return None;
-        }
-        let normalized = normalize_enum_token(trimmed);
-        for (key, arc) in &entries {
-            if *key == normalized {
-                return Some(Arc::clone(arc));
-            }
-        }
-        None
+        let ordinal = java_enum_ordinal(value, names.iter().map(String::as_str))?;
+        Some(Arc::new(variants[ordinal]) as Arc<dyn Any + Send + Sync>)
     })
 }
 
+/// Java `LayoutOptionData.enumSetForStringArray`.
 fn enumset_parser<T: EnumSetType + Copy + Send + Sync + fmt::Debug + 'static>(
     variants: &'static [T],
 ) -> ParserFn {
-    let entries: Vec<(String, T)> = variants
-        .iter()
-        .map(|&v| (normalize_enum_token(&format!("{:?}", v)), v))
-        .collect();
+    let names = enum_choices(variants);
     Arc::new(move |value| {
-        parse_enumset_from_entries(value, &entries)
-            .map(|parsed| Arc::new(parsed) as Arc<dyn Any + Send + Sync>)
+        let ordinals = java_enum_set_ordinals(value, names.iter().map(String::as_str))?;
+        let mut set = EnumSet::none_of();
+        for ordinal in ordinals {
+            set.insert(variants[ordinal]);
+        }
+        Some(Arc::new(set) as Arc<dyn Any + Send + Sync>)
     })
 }
 
@@ -1631,42 +1608,51 @@ fn object_parser<T: 'static>() -> Option<ParserFn> {
     None
 }
 
+/// Removes the characters that Java's `KVector.parse` and `Spacing.parse` skip at the start and
+/// at the end.
+fn strip_value_delimiters(value: &str) -> &str {
+    let start_delimiters = ['(', '[', '{', '"', '\'', ' ', '\t', '\r', '\n'];
+    let end_delimiters = [')', ']', '}', '"', '\'', ' ', '\t', '\r', '\n'];
+    value
+        .trim_start_matches(start_delimiters)
+        .trim_end_matches(end_delimiters)
+}
+
+/// Java `KVector.parse`.
 fn parse_kvector_value(value: &str) -> Option<KVector> {
-    let chars: Vec<char> = value.chars().collect();
-    let mut start = 0usize;
-    while start < chars.len() && is_delim(chars[start], "([{\"' \t\r\n") {
-        start += 1;
-    }
-    let mut end = chars.len();
-    while end > 0 && is_delim(chars[end - 1], ")]}\"' \t\r\n") {
-        end -= 1;
-    }
-    if start >= end {
+    let stripped = strip_value_delimiters(value);
+    if stripped.is_empty() {
         return None;
     }
-    let slice: String = chars[start..end].iter().collect();
-    let tokens: Vec<&str> = slice.split(&[',', ';', '\r', '\n'][..]).collect();
+    let tokens = java_split(stripped, |c| matches!(c, ',' | ';' | '\r' | '\n'), false);
     if tokens.len() != 2 {
         return None;
     }
-    let x = tokens[0].trim().parse::<f64>().ok()?;
-    let y = tokens[1].trim().parse::<f64>().ok()?;
+    let x = java_parse_double(java_trim(tokens[0]))?;
+    let y = java_parse_double(java_trim(tokens[1]))?;
     Some(KVector::with_values(x, y))
 }
 
+/// Java `KVectorChain.parse`. A last number without a partner is ignored.
 fn parse_kvector_chain_value(value: &str) -> Option<KVectorChain> {
-    let tokens: Vec<&str> = value
-        .split(&[',', ';', '(', ')', '[', ']', '{', '}', ' ', '\t', '\n'][..])
-        .collect();
+    let tokens = java_split(
+        value,
+        |c| {
+            matches!(
+                c,
+                ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}' | ' ' | '\t' | '\n'
+            )
+        },
+        false,
+    );
     let mut chain = KVectorChain::new();
     let mut xy = 0usize;
     let mut x = 0.0;
     for token in tokens {
-        let token = token.trim();
-        if token.is_empty() {
+        if java_trim(token).is_empty() {
             continue;
         }
-        let parsed = token.parse::<f64>().ok()?;
+        let parsed = java_parse_double(token)?;
         if xy.is_multiple_of(2) {
             x = parsed;
         } else {
@@ -1677,40 +1663,28 @@ fn parse_kvector_chain_value(value: &str) -> Option<KVectorChain> {
     Some(chain)
 }
 
+/// Java `Spacing.parse`: `key=value` pairs separated by `,` or `;`. Every pair must have
+/// exactly one `=` and a number, and unknown keys are ignored.
 fn parse_spacing_value(value: &str) -> Option<(f64, f64, f64, f64)> {
-    let chars: Vec<char> = value.chars().collect();
-    let mut start = 0usize;
-    while start < chars.len() && is_delim(chars[start], "([{\"' \t\r\n") {
-        start += 1;
-    }
-    let mut end = chars.len();
-    while end > 0 && is_delim(chars[end - 1], ")]}\"' \t\r\n") {
-        end -= 1;
-    }
-    if start >= end {
-        return None;
-    }
-    let slice: String = chars[start..end].iter().collect();
-    let tokens: Vec<&str> = slice.split(&[',', ';'][..]).collect();
     let mut top = 0.0;
     let mut left = 0.0;
     let mut bottom = 0.0;
     let mut right = 0.0;
-    for token in tokens {
-        let token = token.trim();
-        if token.is_empty() {
-            continue;
-        }
-        let mut parts = token.splitn(2, '=');
-        let key = parts.next().unwrap_or("").trim();
-        let value = parts.next()?.trim();
-        let parsed = value.parse::<f64>().ok()?;
-        match key {
-            "top" => top = parsed,
-            "left" => left = parsed,
-            "bottom" => bottom = parsed,
-            "right" => right = parsed,
-            _ => {}
+    let stripped = strip_value_delimiters(value);
+    if !stripped.is_empty() {
+        for token in java_split(stripped, |c| c == ',' || c == ';', false) {
+            let key_and_value = java_split(token, |c| c == '=', false);
+            if key_and_value.len() != 2 {
+                return None;
+            }
+            let parsed = java_parse_double(java_trim(key_and_value[1]))?;
+            match java_trim(key_and_value[0]) {
+                "top" => top = parsed,
+                "left" => left = parsed,
+                "bottom" => bottom = parsed,
+                "right" => right = parsed,
+                _ => {}
+            }
         }
     }
     Some((top, right, bottom, left))
@@ -1720,80 +1694,6 @@ fn parse_individual_spacings_value(value: &str) -> Option<IndividualSpacings> {
     let mut spacings = IndividualSpacings::new();
     spacings.parse(value).ok()?;
     Some(spacings)
-}
-
-fn is_delim(ch: char, delims: &str) -> bool {
-    delims.chars().any(|value| value == ch)
-}
-
-#[inline]
-fn normalize_enum_token_stack<'a>(value: &str, buf: &'a mut [u8; 64]) -> Option<&'a [u8]> {
-    let mut len = 0usize;
-    for b in value.bytes() {
-        if b.is_ascii_alphanumeric() {
-            if len >= buf.len() {
-                return None;
-            }
-            buf[len] = b.to_ascii_uppercase();
-            len += 1;
-        }
-    }
-    Some(&buf[..len])
-}
-
-fn parse_enum_from_entries<T: Copy>(value: &str, entries: &[(String, T)]) -> Option<T> {
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if let Ok(index) = trimmed.parse::<usize>() {
-        return entries.get(index).map(|&(_, v)| v);
-    }
-    let mut stack_buf = [0u8; 64];
-    if let Some(norm) = normalize_enum_token_stack(trimmed, &mut stack_buf) {
-        for &(ref key, v) in entries {
-            if key.as_bytes() == norm {
-                return Some(v);
-            }
-        }
-        return None;
-    }
-    let normalized = normalize_enum_token(trimmed);
-    for &(ref key, v) in entries {
-        if *key == normalized {
-            return Some(v);
-        }
-    }
-    None
-}
-
-fn parse_enumset_from_entries<T: EnumSetType + Copy>(
-    value: &str,
-    entries: &[(String, T)],
-) -> Option<EnumSet<T>> {
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
-        return Some(EnumSet::none_of());
-    }
-
-    let mut set = EnumSet::none_of();
-    for token in trimmed.split(|ch: char| ch == '[' || ch == ']' || ch == ',' || ch.is_whitespace())
-    {
-        if token.trim().is_empty() {
-            continue;
-        }
-        let parsed = parse_enum_from_entries(token, entries)?;
-        set.insert(parsed);
-    }
-    Some(set)
-}
-
-fn normalize_enum_token(value: &str) -> String {
-    value
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .collect::<String>()
-        .to_ascii_uppercase()
 }
 
 fn enum_choices<T: fmt::Debug>(variants: &'static [T]) -> Vec<String> {

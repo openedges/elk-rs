@@ -1,0 +1,124 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered"
+  },
+  "children": [
+    {
+      "id": "a",
+      "width": 700.0,
+      "height": 0.0,
+      "layoutOptions": {
+        "elk.portConstraints": "FIXED_RATIO",
+        "elk.nodeSize.constraints": "PORTS"
+      },
+      "ports": [
+        {
+          "id": "p1",
+          "x": 0.0,
+          "y": -4.0,
+          "width": 4.0,
+          "height": 4.0,
+          "layoutOptions": {
+            "elk.port.side": "NORTH"
+          }
+        },
+        {
+          "id": "p2",
+          "x": 14.0,
+          "y": -4.0,
+          "width": 4.0,
+          "height": 4.0,
+          "layoutOptions": {
+            "elk.port.side": "NORTH"
+          }
+        }
+      ],
+      "x": 12.0,
+      "y": 39.33333333333333
+    },
+    {
+      "id": "b",
+      "width": 20.0,
+      "height": 20.0,
+      "x": 732.0,
+      "y": 12.0
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "sources": [
+        "p1"
+      ],
+      "targets": [
+        "b"
+      ],
+      "sections": [
+        {
+          "id": "e1_s0",
+          "startPoint": {
+            "x": 14.0,
+            "y": 35.33333333333333
+          },
+          "endPoint": {
+            "x": 732.0,
+            "y": 18.666666666666664
+          },
+          "bendPoints": [
+            {
+              "x": 14.0,
+              "y": 15.333333333333332
+            },
+            {
+              "x": 722.0,
+              "y": 15.333333333333332
+            },
+            {
+              "x": 722.0,
+              "y": 18.666666666666668
+            }
+          ],
+          "incomingShape": "p1",
+          "outgoingShape": "b"
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e2",
+      "sources": [
+        "p2"
+      ],
+      "targets": [
+        "b"
+      ],
+      "sections": [
+        {
+          "id": "e2_s0",
+          "startPoint": {
+            "x": 28.0,
+            "y": 35.33333333333333
+          },
+          "endPoint": {
+            "x": 732.0,
+            "y": 25.333333333333332
+          },
+          "bendPoints": [
+            {
+              "x": 28.0,
+              "y": 25.333333333333332
+            }
+          ],
+          "incomingShape": "p2",
+          "outgoingShape": "b"
+        }
+      ],
+      "container": "root"
+    }
+  ],
+  "x": 0.0,
+  "y": 0.0,
+  "width": 764.0,
+  "height": 51.33333333333333
+}

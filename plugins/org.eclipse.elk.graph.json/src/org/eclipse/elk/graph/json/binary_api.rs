@@ -30,7 +30,10 @@ use org_eclipse_elk_graph::org::eclipse::elk::graph::{
     ElkPortRef, ElkShape,
 };
 
-use super::json_importer::{parse_direction_option, resolve_property_optional};
+use super::json_importer::{
+    is_include_children_option, is_true_option, parse_direction_option, resolve_property_optional,
+    size_constraints_have_ports_and_port_labels,
+};
 use super::layout_api::{catch_layout, ensure_initialized};
 
 pub const MAGIC: u32 = 0x454C_4B42; // "ELKB"
@@ -320,26 +323,25 @@ impl<'a> BinaryOptionSetter<'a> {
             if scope == OptionScope::RootNode
                 && canonical_id == CoreOptions::HIERARCHY_HANDLING.id()
             {
-                self.include_children_hint = value.trim().eq_ignore_ascii_case("INCLUDE_CHILDREN");
+                self.include_children_hint = is_include_children_option(value);
             }
             if matches!(scope, OptionScope::RootNode | OptionScope::ChildNode) {
                 if canonical_id == CoreOptions::INSIDE_SELF_LOOPS_ACTIVATE.id()
-                    && value.trim().eq_ignore_ascii_case("true")
+                    && is_true_option(value)
                 {
                     self.needs_fallback = true;
                     return;
                 }
-                if canonical_id == CoreOptions::NODE_SIZE_CONSTRAINTS.id() {
-                    let upper = value.to_ascii_uppercase();
-                    if upper.contains("PORTS") && upper.contains("PORT_LABELS") {
-                        self.needs_fallback = true;
-                        return;
-                    }
+                if canonical_id == CoreOptions::NODE_SIZE_CONSTRAINTS.id()
+                    && size_constraints_have_ports_and_port_labels(value)
+                {
+                    self.needs_fallback = true;
+                    return;
                 }
             }
             if scope == OptionScope::Edge
                 && canonical_id == CoreOptions::INSIDE_SELF_LOOPS_YO.id()
-                && value.trim().eq_ignore_ascii_case("true")
+                && is_true_option(value)
             {
                 self.needs_fallback = true;
                 return;
@@ -1795,7 +1797,8 @@ mod tests {
     }
 
     /// The reference values went through a JSON text round trip, which `serde_json` only
-    /// parses back exactly with its `float_roundtrip` feature.
+    /// parses back exactly with its `float_roundtrip` feature: the last bit can differ, so the
+    /// tolerance grows with the value (one unit in the last place of `1e7` is `1.9e-9`).
     fn assert_matches_json(actual: f64, expected: &Value, label: &str) {
         // `null` in the JSON output is a value that is not finite.
         if expected.is_null() {
@@ -1807,7 +1810,7 @@ mod tests {
         }
         let expected = expected.as_f64().unwrap();
         assert!(
-            (actual - expected).abs() <= 1e-9,
+            (actual - expected).abs() <= 1e-9 * expected.abs().max(1.0),
             "{label}: expected {expected}, got {actual}"
         );
     }
@@ -1992,9 +1995,12 @@ mod tests {
 
     /// Whether `layout_json` takes a graph with sections in its input: the end point of the
     /// first section of an edge without a port says where its port is on a node with fixed
-    /// port sides, and the random layout rejects an edge with two sections.
+    /// port sides, the fixed layout computes junction points from the sections, and the
+    /// random layout rejects an edge with two sections.
     fn takes_input_sections(name: &str) -> bool {
-        name.starts_with("edge_section_end_point_") || name == "random_two_sections"
+        name.starts_with("edge_section_end_point_")
+            || name.starts_with("fixed_junction_point_")
+            || name == "random_two_sections"
     }
 
     /// Whether the case is an error of the JSON importer for an edge that the JS encoder does

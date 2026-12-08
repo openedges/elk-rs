@@ -157,3 +157,41 @@ fn test_find_best_edge_containment_with_unconnected_edge() {
     let edge = ElkGraphUtil::create_edge(None);
     ElkGraphUtil::find_best_edge_containment(&edge);
 }
+
+#[test]
+fn test_all_incident_edges_for_shape_lists_incoming_edges_first() {
+    // Java `ElkGraphUtil.allIncidentEdges(ElkConnectableShape)`: the incoming edges of the
+    // shape, then its outgoing edges, without the edges of the ports of a node.
+    let graph = ElkGraphUtil::create_graph();
+    let node = ElkGraphUtil::create_node(Some(graph.clone()));
+    let other = ElkGraphUtil::create_node(Some(graph.clone()));
+    let port = ElkGraphUtil::create_port(Some(node.clone()));
+    let node_shape = ElkConnectableShapeRef::Node(node.clone());
+    let port_shape = ElkConnectableShapeRef::Port(port.clone());
+    let other_shape = ElkConnectableShapeRef::Node(other.clone());
+
+    let out_of_node =
+        create_edge_without_containment(Some(node_shape.clone()), Some(other_shape.clone()));
+    let into_node =
+        create_edge_without_containment(Some(other_shape.clone()), Some(node_shape.clone()));
+    let out_of_port =
+        create_edge_without_containment(Some(port_shape.clone()), Some(other_shape.clone()));
+    let into_port = create_edge_without_containment(Some(other_shape), Some(port_shape.clone()));
+
+    let same =
+        |actual: Vec<org_eclipse_elk_graph::org::eclipse::elk::graph::ElkEdgeRef>,
+         expected: &[&org_eclipse_elk_graph::org::eclipse::elk::graph::ElkEdgeRef]| {
+            assert_eq!(actual.len(), expected.len());
+            for (actual, expected) in actual.iter().zip(expected) {
+                assert!(Rc::ptr_eq(actual, expected));
+            }
+        };
+    same(
+        ElkGraphUtil::all_incident_edges_for_shape(&node_shape),
+        &[&into_node, &out_of_node],
+    );
+    same(
+        ElkGraphUtil::all_incident_edges_for_shape(&port_shape),
+        &[&into_port, &out_of_port],
+    );
+}

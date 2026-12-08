@@ -1,0 +1,117 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered"
+  },
+  "children": [
+    {
+      "id": "a",
+      "width": 20,
+      "height": 20,
+      "layoutOptions": {
+        "elk.nodeSize.constraints": "[PORTS,\u0001NODE_LABELS]",
+        "elk.nodeSize.minimum": "(80, 70)"
+      },
+      "labels": [
+        {
+          "text": "x",
+          "width": 50,
+          "height": 10
+        }
+      ],
+      "ports": [
+        {
+          "id": "p0",
+          "width": 5,
+          "height": 5
+        },
+        {
+          "id": "p1",
+          "width": 5,
+          "height": 5
+        },
+        {
+          "id": "p2",
+          "width": 5,
+          "height": 5
+        },
+        {
+          "id": "p3",
+          "width": 5,
+          "height": 5
+        },
+        {
+          "id": "p4",
+          "width": 5,
+          "height": 5
+        },
+        {
+          "id": "p5",
+          "width": 5,
+          "height": 5
+        }
+      ]
+    },
+    {
+      "id": "b",
+      "width": 30,
+      "height": 30
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "p0"
+      ],
+      "targets": [
+        "b"
+      ]
+    },
+    {
+      "id": "e1",
+      "sources": [
+        "p1"
+      ],
+      "targets": [
+        "b"
+      ]
+    },
+    {
+      "id": "e2",
+      "sources": [
+        "p2"
+      ],
+      "targets": [
+        "b"
+      ]
+    },
+    {
+      "id": "e3",
+      "sources": [
+        "p3"
+      ],
+      "targets": [
+        "b"
+      ]
+    },
+    {
+      "id": "e4",
+      "sources": [
+        "p4"
+      ],
+      "targets": [
+        "b"
+      ]
+    },
+    {
+      "id": "e5",
+      "sources": [
+        "p5"
+      ],
+      "targets": [
+        "b"
+      ]
+    }
+  ]
+}

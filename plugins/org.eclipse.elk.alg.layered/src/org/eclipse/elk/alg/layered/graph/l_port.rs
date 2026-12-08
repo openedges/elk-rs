@@ -159,12 +159,13 @@ impl LPort {
     pub fn absolute_anchor(&self) -> Option<KVector> {
         let owner = self.node()?;
         let mut owner_guard = owner.lock();
-        let mut sum = KVector::new();
-        let owner_pos = owner_guard.shape().position_ref();
-        let port_pos = self.shape.position_ref();
-        sum.x = owner_pos.x + port_pos.x + self.anchor.x;
-        sum.y = owner_pos.y + port_pos.y + self.anchor.y;
-        Some(sum)
+        let owner_pos = *owner_guard.shape().position_ref();
+        // Java `KVector.sum`, which starts from `(0, 0)`.
+        Some(KVector::sum(&[
+            owner_pos,
+            *self.shape.position_ref(),
+            self.anchor,
+        ]))
     }
 
     pub fn margin(&mut self) -> &mut LMargin {

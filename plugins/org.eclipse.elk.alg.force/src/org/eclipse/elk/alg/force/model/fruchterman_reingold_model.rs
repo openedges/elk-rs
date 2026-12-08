@@ -38,6 +38,12 @@ impl FruchtermanReingoldModel {
     }
 }
 
+/// The error for a negative number of iterations, for which ELK Java does not finish.
+const NEGATIVE_ITERATIONS_MESSAGE: &str =
+    "org.eclipse.elk.core.UnsupportedConfigurationException: The Fruchterman-Reingold model \
+     does not finish with a negative number of iterations: the temperature rises in every \
+     iteration. ELK Java does not finish for the same graph.";
+
 impl ForceModel for FruchtermanReingoldModel {
     fn base(&mut self) -> &mut AbstractForceModel {
         &mut self.base
@@ -48,11 +54,13 @@ impl ForceModel for FruchtermanReingoldModel {
             .get_property(ForceOptions::TEMPERATURE)
             .unwrap_or(0.001);
         let iterations = graph.get_property(ForceOptions::ITERATIONS).unwrap_or(300);
-        if iterations > 0 {
-            self.threshold = self.temperature / (iterations as f64);
-        } else {
-            self.threshold = self.temperature;
+        // Java divides by the `int` without a check: 0 gives an infinite threshold and ends the
+        // layout after one iteration, a negative number raises the temperature in every
+        // iteration, so that Java does not finish.
+        if iterations < 0 && self.temperature > 0.0 {
+            panic!("{NEGATIVE_ITERATIONS_MESSAGE}");
         }
+        self.threshold = self.temperature / f64::from(iterations);
 
         let n = graph.nodes.len() as f64;
         let mut total_width = 0.0;

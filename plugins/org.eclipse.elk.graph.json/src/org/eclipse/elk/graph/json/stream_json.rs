@@ -35,7 +35,8 @@ use org_eclipse_elk_graph::org::eclipse::elk::graph::{
 };
 
 use super::json_importer::{
-    parse_direction_option, resolve_property_optional, serde_json_map_is_sorted, write_i64,
+    is_include_children_option, is_true_option, parse_direction_option, resolve_property_optional,
+    serde_json_map_is_sorted, size_constraints_have_ports_and_port_labels, write_i64,
     write_json_f64, write_json_str, write_point, write_u64,
 };
 use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
@@ -210,29 +211,27 @@ impl StreamOptionSetter {
                     return;
                 }
                 if is_root && canonical_id == CoreOptions::HIERARCHY_HANDLING.id() {
-                    self.include_children_hint = matches!(val, OptVal::Str(_))
-                        && val_str.trim().eq_ignore_ascii_case("INCLUDE_CHILDREN");
+                    self.include_children_hint =
+                        matches!(val, OptVal::Str(_)) && is_include_children_option(val_str);
                 }
                 if is_node {
                     if canonical_id == CoreOptions::INSIDE_SELF_LOOPS_ACTIVATE.id()
-                        && val_str.trim().eq_ignore_ascii_case("true")
+                        && is_true_option(val_str)
                     {
                         self.needs_fallback = true;
                         return;
                     }
                     if canonical_id == CoreOptions::NODE_SIZE_CONSTRAINTS.id()
                         && matches!(val, OptVal::Str(_))
+                        && size_constraints_have_ports_and_port_labels(val_str)
                     {
-                        let upper = val_str.to_ascii_uppercase();
-                        if upper.contains("PORTS") && upper.contains("PORT_LABELS") {
-                            self.needs_fallback = true;
-                            return;
-                        }
+                        self.needs_fallback = true;
+                        return;
                     }
                 }
                 if is_edge
                     && canonical_id == CoreOptions::INSIDE_SELF_LOOPS_YO.id()
-                    && val_str.trim().eq_ignore_ascii_case("true")
+                    && is_true_option(val_str)
                 {
                     self.needs_fallback = true;
                     return;

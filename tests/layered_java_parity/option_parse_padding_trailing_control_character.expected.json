@@ -1,0 +1,54 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.padding": "top=1\u0001"
+  },
+  "children": [
+    {
+      "id": "a",
+      "width": 20.0,
+      "height": 20.0,
+      "x": 0.0,
+      "y": 1.0
+    },
+    {
+      "id": "b",
+      "width": 20.0,
+      "height": 20.0,
+      "x": 40.0,
+      "y": 1.0
+    }
+  ],
+  "edges": [
+    {
+      "id": "e",
+      "sources": [
+        "a"
+      ],
+      "targets": [
+        "b"
+      ],
+      "sections": [
+        {
+          "id": "e_s0",
+          "startPoint": {
+            "x": 20.0,
+            "y": 11.0
+          },
+          "endPoint": {
+            "x": 40.0,
+            "y": 11.0
+          },
+          "incomingShape": "a",
+          "outgoingShape": "b"
+        }
+      ],
+      "container": "root"
+    }
+  ],
+  "x": 0.0,
+  "y": 0.0,
+  "width": 60.0,
+  "height": 21.0
+}

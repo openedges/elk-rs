@@ -1,0 +1,16 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "fixed"
+  },
+  "children": [
+    {
+      "id": "a",
+      "width": 20,
+      "height": 20,
+      "layoutOptions": {
+        "elk.position": "1,\u00a02"
+      }
+    }
+  ]
+}

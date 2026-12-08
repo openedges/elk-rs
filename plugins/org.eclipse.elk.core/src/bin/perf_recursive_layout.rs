@@ -6,7 +6,12 @@ use org_eclipse_elk_core::org::eclipse::elk::core::options::{
     BoxLayouterOptions, CoreOptions, FixedLayouterOptions, RandomLayouterOptions,
 };
 use org_eclipse_elk_core::org::eclipse::elk::core::recursive_graph_layout_engine::RecursiveGraphLayoutEngine;
-use org_eclipse_elk_core::org::eclipse::elk::core::util::NullElkProgressMonitor;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::{
+    ElkUtil, IGraphElementVisitor, NullElkProgressMonitor,
+};
+use org_eclipse_elk_core::org::eclipse::elk::core::validation::{
+    GraphValidator, LayoutOptionValidator,
+};
 use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ElkGraphUtil;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::{ElkConnectableShapeRef, ElkNodeRef};
 
@@ -101,17 +106,51 @@ fn build_graph(
     root
 }
 
-fn run_layout(root: &ElkNodeRef, iterations: usize, warmup: usize) -> (u128, f64) {
+/// Like Java's `DiagramLayoutEngine`, which runs the validators that `validateGraph` and
+/// `validateOptions` ask for before the layout. `RecursiveGraphLayoutEngine` does not validate.
+fn validate(root: &ElkNodeRef, validate_graph: bool, validate_options: bool) {
+    let mut option_validator = LayoutOptionValidator::new();
+    let mut graph_validator = GraphValidator::new();
+    let mut visitors: Vec<&mut dyn IGraphElementVisitor> = Vec::new();
+    if validate_options {
+        visitors.push(&mut option_validator);
+    }
+    if validate_graph {
+        visitors.push(&mut graph_validator);
+    }
+    if visitors.is_empty() {
+        return;
+    }
+    ElkUtil::apply_visitors(root, &mut visitors);
+    if let Err(error) = ElkUtil::check_visitor_issues(&visitors) {
+        panic!("{error}");
+    }
+}
+
+fn layout_once(
+    root: &ElkNodeRef,
+    engine: &mut RecursiveGraphLayoutEngine,
+    validation: (bool, bool),
+) {
+    validate(root, validation.0, validation.1);
+    let mut monitor = NullElkProgressMonitor;
+    engine.layout(root, &mut monitor);
+}
+
+fn run_layout(
+    root: &ElkNodeRef,
+    iterations: usize,
+    warmup: usize,
+    validation: (bool, bool),
+) -> (u128, f64) {
     let mut engine = RecursiveGraphLayoutEngine::new();
     for _ in 0..warmup {
-        let mut monitor = NullElkProgressMonitor;
-        engine.layout(root, &mut monitor);
+        layout_once(root, &mut engine, validation);
     }
 
     let start = Instant::now();
     for _ in 0..iterations {
-        let mut monitor = NullElkProgressMonitor;
-        engine.layout(root, &mut monitor);
+        layout_once(root, &mut engine, validation);
     }
     let elapsed = start.elapsed();
     let nanos = elapsed.as_nanos().max(1);
@@ -132,7 +171,12 @@ fn main() {
     let root = build_graph(nodes, edges, &algorithm, validate_graph, validate_options);
     let total_elements = nodes + edges + 1;
 
-    let (elapsed_nanos, avg_nanos) = run_layout(&root, iterations, warmup);
+    let (elapsed_nanos, avg_nanos) = run_layout(
+        &root,
+        iterations,
+        warmup,
+        (validate_graph, validate_options),
+    );
     let ops = total_elements.saturating_mul(iterations) as f64;
     let ops_per_sec = ops / (elapsed_nanos as f64 / 1_000_000_000.0);
     let avg_ms = avg_nanos / 1_000_000.0;

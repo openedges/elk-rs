@@ -1,4 +1,18 @@
+use std::rc::Rc;
+
 use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef;
+
+/// The error for a layer that never overlaps while it is contracted, for which ELK Java does not
+/// finish.
+pub const ENDLESS_CONTRACTION_MESSAGE: &str =
+    "org.eclipse.elk.core.UnsupportedConfigurationException: \
+     The radial compaction does not finish: the nodes of a radius never overlap another node \
+     while they are contracted. This happens for a compaction step size of 0 or less, or for a \
+     negative node spacing. ELK Java does not finish for the same graph.";
+
+/// Contraction steps that are added to the computed limit, so that rounding does not stop a
+/// contraction that Java finishes.
+const STEP_LIMIT_SLACK: f64 = 16.0;
 
 pub struct AbstractRadiusExtensionCompaction {
     compaction_step: i32,
@@ -230,6 +244,127 @@ impl AbstractRadiusExtensionCompaction {
         overlapping
     }
 
+    /// The number of contraction steps after which the nodes of `layer` can no longer start to
+    /// overlap. Java contracts a layer until it overlaps (`while (!isOverlapping)`) and does not
+    /// finish when it never does; the caller stops with [`ENDLESS_CONTRACTION_MESSAGE`] after this
+    /// many steps. `fixed` holds the nodes that the layer is compared with, and `radius_limit` the
+    /// largest distance between the upper left corners of the root and a node that
+    /// `RadialCompaction` counts as an overlap.
+    ///
+    /// The positions after any number of steps are known in advance:
+    /// - With a positive step, a node moves toward the centre of the root until it is at most one
+    ///   step away. Then it jumps between two positions on both sides of the centre (or becomes
+    ///   NaN on the centre), so the layer repeats its positions every two steps.
+    /// - With a step of 0, the nodes stay where they are.
+    /// - With a negative step, every node moves away from the root on a straight line at a constant
+    ///   speed. Two boxes overlap only while their offset is in a bounded range, and the distance
+    ///   of a node to the root is below a limit only in a bounded interval.
+    pub fn contraction_step_limit(
+        &self,
+        root: &ElkNodeRef,
+        layer: &[ElkNodeRef],
+        fixed: &[ElkNodeRef],
+        radius_limit: Option<f64>,
+    ) -> f64 {
+        let step = f64::from(self.compaction_step);
+        if step == 0.0 {
+            return STEP_LIMIT_SLACK;
+        }
+        let (root_cx, root_cy) = node_center(root);
+        if step > 0.0 {
+            let mut max_length = 0.0_f64;
+            for node in layer {
+                let (cx, cy) = node_center(node);
+                let (dx, dy) = (cx - root_cx, cy - root_cy);
+                let length = (dx * dx + dy * dy).sqrt();
+                if length.is_finite() {
+                    max_length = max_length.max(length);
+                }
+            }
+            return (max_length / step).ceil() * (1.0 + 1e-9) + STEP_LIMIT_SLACK;
+        }
+
+        // A node on the centre of the root becomes NaN in the first step and overlaps nothing.
+        let speed = -step;
+        let moving: Vec<([f64; 4], [f64; 2])> = layer
+            .iter()
+            .filter_map(|node| {
+                let (cx, cy) = node_center(node);
+                let (dx, dy) = (cx - root_cx, cy - root_cy);
+                let length = (dx * dx + dy * dy).sqrt();
+                (length.is_finite() && length > 0.0).then(|| {
+                    (
+                        node_geometry(node),
+                        [dx * speed / length, dy * speed / length],
+                    )
+                })
+            })
+            .collect();
+        let fixed: Vec<[f64; 4]> = fixed
+            .iter()
+            .filter(|node| !layer.iter().any(|moving| Rc::ptr_eq(moving, node)))
+            .map(node_geometry)
+            .collect();
+        let root_geometry = node_geometry(root);
+
+        let mut limit = 0.0_f64;
+        for (i, (geometry, velocity)) in moving.iter().enumerate() {
+            for (other, other_velocity) in &moving[i + 1..] {
+                let relative = [
+                    velocity[0] - other_velocity[0],
+                    velocity[1] - other_velocity[1],
+                ];
+                limit = limit.max(self.overlap_end(geometry, other, relative));
+            }
+            for other in &fixed {
+                limit = limit.max(self.overlap_end(geometry, other, *velocity));
+            }
+            if let Some(radius_limit) = radius_limit {
+                limit = limit.max(radius_end(
+                    geometry,
+                    &root_geometry,
+                    *velocity,
+                    radius_limit,
+                ));
+            }
+        }
+        limit * (1.0 + 1e-9) + STEP_LIMIT_SLACK
+    }
+
+    /// The last step at which the box `first`, which moves by `velocity` against the box `second`
+    /// in every step, can overlap it ([`Self::overlap_bounds`] with the spacing), or 0 if it cannot
+    /// overlap it in a later step or never stops overlapping it.
+    fn overlap_end(&self, first: &[f64; 4], second: &[f64; 4], velocity: [f64; 2]) -> f64 {
+        // The boxes overlap only while the offset of the upper left corners is between the
+        // negative width (height) of the first box and the width (height) of the second.
+        let range = |first_size: f64, second_size: f64| {
+            (
+                -(first_size + self.spacing).max(0.0),
+                (second_size + self.spacing).max(0.0),
+            )
+        };
+        let Some((x_start, x_end)) = steps_in_range(
+            first[0] - second[0],
+            velocity[0],
+            range(first[2], second[2]),
+        ) else {
+            return 0.0;
+        };
+        let Some((y_start, y_end)) = steps_in_range(
+            first[1] - second[1],
+            velocity[1],
+            range(first[3], second[3]),
+        ) else {
+            return 0.0;
+        };
+        let (start, end) = (x_start.max(y_start), x_end.min(y_end));
+        if start < end && end.is_finite() && end > 0.0 {
+            end
+        } else {
+            0.0
+        }
+    }
+
     pub fn get_compaction_step(&self) -> i32 {
         self.compaction_step
     }
@@ -254,6 +389,50 @@ fn node_center(node: &ElkNodeRef) -> (f64, f64) {
         shape.x() + shape.width() / 2.0,
         shape.y() + shape.height() / 2.0,
     )
+}
+
+fn node_geometry(node: &ElkNodeRef) -> [f64; 4] {
+    let mut node_mut = node.borrow_mut();
+    let shape = node_mut.connectable().shape();
+    [shape.x(), shape.y(), shape.width(), shape.height()]
+}
+
+/// The steps `k` for which `offset + k * velocity` is in the open `range`, widened a little
+/// against rounding, or `None` if there are none.
+fn steps_in_range(offset: f64, velocity: f64, (low, high): (f64, f64)) -> Option<(f64, f64)> {
+    if low.is_nan() || high.is_nan() || low >= high {
+        return None;
+    }
+    let tolerance = 1e-9 * (low.abs() + high.abs() + offset.abs() + 1.0);
+    let (low, high) = (low - tolerance, high + tolerance);
+    if velocity == 0.0 {
+        return (low < offset && offset < high).then_some((f64::NEG_INFINITY, f64::INFINITY));
+    }
+    let (first, second) = ((low - offset) / velocity, (high - offset) / velocity);
+    Some((first.min(second), first.max(second)))
+}
+
+/// The last step at which the distance between the upper left corners of the root and of a node
+/// that moves by `velocity` in every step can be at most `limit`, or 0.
+fn radius_end(node: &[f64; 4], root: &[f64; 4], velocity: [f64; 2], limit: f64) -> f64 {
+    let limit = limit + 1e-9 * (limit.abs() + 1.0);
+    if limit.is_nan() || limit < 0.0 {
+        return 0.0;
+    }
+    let (qx, qy) = (node[0] - root[0], node[1] - root[1]);
+    let a = velocity[0] * velocity[0] + velocity[1] * velocity[1];
+    let b = 2.0 * (qx * velocity[0] + qy * velocity[1]);
+    let c = qx * qx + qy * qy - limit * limit;
+    let discriminant = b * b - 4.0 * a * c;
+    if discriminant.is_nan() || discriminant < 0.0 || a == 0.0 {
+        return 0.0;
+    }
+    let end = (-b + discriminant.sqrt()) / (2.0 * a);
+    if end.is_finite() && end > 0.0 {
+        end
+    } else {
+        0.0
+    }
 }
 
 fn node_bounds(node: &ElkNodeRef, spacing: f64) -> (f64, f64, f64, f64) {

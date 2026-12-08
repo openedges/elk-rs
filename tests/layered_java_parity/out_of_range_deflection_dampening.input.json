@@ -1,0 +1,206 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "org.eclipse.elk.layered.nodePlacement.strategy": "LINEAR_SEGMENTS",
+    "org.eclipse.elk.layered.nodePlacement.linearSegments.deflectionDampening": -1.0
+  },
+  "children": [
+    {
+      "id": "n0",
+      "width": 30,
+      "height": 20
+    },
+    {
+      "id": "n1",
+      "width": 37,
+      "height": 25
+    },
+    {
+      "id": "n2",
+      "width": 44,
+      "height": 20,
+      "labels": [
+        {
+          "id": "l2",
+          "text": "lab",
+          "width": 20,
+          "height": 8
+        }
+      ]
+    },
+    {
+      "id": "n3",
+      "width": 30,
+      "height": 25,
+      "ports": [
+        {
+          "id": "p3a",
+          "width": 4,
+          "height": 4
+        },
+        {
+          "id": "p3b",
+          "width": 4,
+          "height": 4
+        }
+      ]
+    },
+    {
+      "id": "n4",
+      "width": 37,
+      "height": 20,
+      "children": [
+        {
+          "id": "n40",
+          "width": 37,
+          "height": 20
+        },
+        {
+          "id": "n41",
+          "width": 44,
+          "height": 25
+        }
+      ],
+      "edges": [
+        {
+          "id": "ie",
+          "sources": [
+            "n40"
+          ],
+          "targets": [
+            "n41"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n5",
+      "width": 44,
+      "height": 25
+    },
+    {
+      "id": "n6",
+      "width": 30,
+      "height": 20
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n1"
+      ]
+    },
+    {
+      "id": "e1",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n2"
+      ],
+      "labels": [
+        {
+          "id": "el",
+          "text": "e",
+          "width": 12,
+          "height": 6
+        }
+      ]
+    },
+    {
+      "id": "e2",
+      "sources": [
+        "n1"
+      ],
+      "targets": [
+        "n3"
+      ]
+    },
+    {
+      "id": "e3",
+      "sources": [
+        "n2"
+      ],
+      "targets": [
+        "p3a"
+      ]
+    },
+    {
+      "id": "e4",
+      "sources": [
+        "p3b"
+      ],
+      "targets": [
+        "n4"
+      ]
+    },
+    {
+      "id": "e5",
+      "sources": [
+        "n4"
+      ],
+      "targets": [
+        "n5"
+      ]
+    },
+    {
+      "id": "e6",
+      "sources": [
+        "n5"
+      ],
+      "targets": [
+        "n6"
+      ]
+    },
+    {
+      "id": "e7",
+      "sources": [
+        "n6"
+      ],
+      "targets": [
+        "n0"
+      ]
+    },
+    {
+      "id": "e8",
+      "sources": [
+        "n1"
+      ],
+      "targets": [
+        "n5"
+      ]
+    },
+    {
+      "id": "e9",
+      "sources": [
+        "n2"
+      ],
+      "targets": [
+        "n6"
+      ]
+    },
+    {
+      "id": "e10",
+      "sources": [
+        "n3"
+      ],
+      "targets": [
+        "n3"
+      ]
+    },
+    {
+      "id": "e11",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n6"
+      ]
+    }
+  ]
+}

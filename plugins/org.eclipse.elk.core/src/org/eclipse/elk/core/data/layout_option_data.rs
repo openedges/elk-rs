@@ -4,6 +4,9 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use crate::org::eclipse::elk::core::data::ILayoutMetaData;
+use crate::org::eclipse::elk::core::util::java_parse::{
+    java_enum_ordinal, java_equals_ignore_case_ascii, java_parse_double, java_parse_int,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LayoutOptionType {
@@ -192,22 +195,18 @@ impl LayoutOptionData {
 
         match self.inner.option_type {
             LayoutOptionType::Boolean => {
-                if value_string.eq_ignore_ascii_case("true") {
+                if java_equals_ignore_case_ascii(value_string, "true") {
                     Some(Arc::new(true))
-                } else if value_string.eq_ignore_ascii_case("false") {
+                } else if java_equals_ignore_case_ascii(value_string, "false") {
                     Some(Arc::new(false))
                 } else {
                     None
                 }
             }
-            LayoutOptionType::Int => value_string
-                .parse::<i32>()
-                .ok()
+            // Java `Integer.valueOf` and `Double.valueOf`.
+            LayoutOptionType::Int => java_parse_int(value_string)
                 .map(|value| Arc::new(value) as Arc<dyn Any + Send + Sync>),
-            LayoutOptionType::Double => value_string
-                .trim_matches(|c: char| c <= '\u{0020}')
-                .parse::<f64>()
-                .ok()
+            LayoutOptionType::Double => java_parse_double(value_string)
                 .map(|value| Arc::new(value) as Arc<dyn Any + Send + Sync>),
             LayoutOptionType::String => {
                 Some(Arc::new(value_string.to_string()) as Arc<dyn Any + Send + Sync>)
@@ -236,23 +235,19 @@ impl LayoutOptionData {
 
         match self.inner.option_type {
             LayoutOptionType::Boolean => {
-                if value_string.eq_ignore_ascii_case("true") {
+                if java_equals_ignore_case_ascii(value_string, "true") {
                     Some(PropertyValue::Bool(true))
-                } else if value_string.eq_ignore_ascii_case("false") {
+                } else if java_equals_ignore_case_ascii(value_string, "false") {
                     Some(PropertyValue::Bool(false))
                 } else {
                     None
                 }
             }
-            LayoutOptionType::Int => value_string.parse::<i32>().ok().map(PropertyValue::Int),
-            LayoutOptionType::Double => value_string
-                .trim_matches(|c: char| c <= '\u{0020}')
-                .parse::<f64>()
-                .ok()
-                .map(PropertyValue::Float),
-            LayoutOptionType::String => Some(PropertyValue::Resolved(Arc::new(
-                value_string.to_string(),
-            ))),
+            LayoutOptionType::Int => java_parse_int(value_string).map(PropertyValue::Int),
+            LayoutOptionType::Double => java_parse_double(value_string).map(PropertyValue::Float),
+            LayoutOptionType::String => {
+                Some(PropertyValue::Resolved(Arc::new(value_string.to_string())))
+            }
             LayoutOptionType::Enum | LayoutOptionType::EnumSet | LayoutOptionType::Object => {
                 let parser = self.inner.parser.as_ref()?;
                 parser(value_string).map(PropertyValue::Resolved)
@@ -461,14 +456,8 @@ impl LayoutOptionDataBuilder {
                 .collect(),
         );
         self.parser = Some(Arc::new(move |value| {
-            let constant = constants
-                .iter()
-                .find(|(name, _)| *name == value)
-                .or_else(|| {
-                    let index = value.parse::<i32>().ok()?;
-                    constants.get(usize::try_from(index).ok()?)
-                });
-            constant.map(|(_, constant)| Arc::new(constant.clone()) as Arc<dyn Any + Send + Sync>)
+            let ordinal = java_enum_ordinal(value, constants.iter().map(|(name, _)| *name))?;
+            Some(Arc::new(constants[ordinal].1.clone()) as Arc<dyn Any + Send + Sync>)
         }));
         self
     }

@@ -1,6 +1,9 @@
-use crate::org::eclipse::elk::core::math::kvector::KVector;
+use std::hash::{Hash, Hasher};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+use crate::org::eclipse::elk::core::math::kvector::KVector;
+use crate::org::eclipse::elk::core::util::java_math::java_double_to_long_bits;
+
+#[derive(Clone, Copy, Debug)]
 pub struct ElkRectangle {
     pub x: f64,
     pub y: f64,
@@ -116,5 +119,28 @@ impl std::fmt::Display for ElkRectangle {
             "Rect[x={},y={},w={},h={}]",
             self.x, self.y, self.width, self.height
         )
+    }
+}
+
+/// Java `ElkRectangle.equals`: `Objects.equals` of the boxed coordinates, which compares them
+/// with `Double.doubleToLongBits`. Unlike `==`, `NaN` equals `NaN` and `0.0` differs from `-0.0`.
+impl PartialEq for ElkRectangle {
+    fn eq(&self, other: &Self) -> bool {
+        self.java_bits() == other.java_bits()
+    }
+}
+
+impl Eq for ElkRectangle {}
+
+/// Consistent with [`PartialEq`], like Java's `hashCode`.
+impl Hash for ElkRectangle {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.java_bits().hash(state);
+    }
+}
+
+impl ElkRectangle {
+    fn java_bits(&self) -> [i64; 4] {
+        [self.x, self.y, self.width, self.height].map(java_double_to_long_bits)
     }
 }

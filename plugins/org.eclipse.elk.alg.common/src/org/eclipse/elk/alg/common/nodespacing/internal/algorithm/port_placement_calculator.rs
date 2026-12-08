@@ -3,6 +3,14 @@ use crate::org::eclipse::elk::alg::common::nodespacing::internal::port_context::
 use org_eclipse_elk_core::org::eclipse::elk::core::options::{
     PortAlignment, PortConstraints, PortSide, SizeOptions,
 };
+use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::Property;
+use std::sync::LazyLock;
+
+/// Copy of layered's `InternalProperties.PORT_RATIO_OR_POSITION`, as in Java's
+/// `PortPlacementCalculator.PORT_RATIO_OR_POSITION`. It has the same id, so it reads the value
+/// that layered sets on its ports. Other graphs do not set it and read 0.
+pub static PORT_RATIO_OR_POSITION: LazyLock<Property<f64>> =
+    LazyLock::new(|| Property::with_default("portRatioOrPosition", 0.0));
 
 /// Actually places ports.
 ///

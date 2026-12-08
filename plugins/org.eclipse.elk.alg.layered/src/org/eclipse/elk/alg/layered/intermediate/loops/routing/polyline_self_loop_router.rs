@@ -1,5 +1,6 @@
 use org_eclipse_elk_core::org::eclipse::elk::core::math::kvector::KVector;
 use org_eclipse_elk_core::org::eclipse::elk::core::math::kvector_chain::KVectorChain;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::guava_fuzzy_equals;
 
 #[derive(Default)]
 pub struct PolylineSelfLoopRouter;
@@ -48,10 +49,10 @@ impl PolylineSelfLoopRouter {
     }
 
     fn are_orthogonally_routed(previous: &KVector, corner: &KVector, next: &KVector) -> bool {
-        let vertical_horizontal = (previous.x - corner.x).abs() <= Self::TOLERANCE
-            && (corner.y - next.y).abs() <= Self::TOLERANCE;
-        let horizontal_vertical = (previous.y - corner.y).abs() <= Self::TOLERANCE
-            && (corner.x - next.x).abs() <= Self::TOLERANCE;
+        let vertical_horizontal = guava_fuzzy_equals(previous.x, corner.x, Self::TOLERANCE)
+            && guava_fuzzy_equals(corner.y, next.y, Self::TOLERANCE);
+        let horizontal_vertical = guava_fuzzy_equals(previous.y, corner.y, Self::TOLERANCE)
+            && guava_fuzzy_equals(corner.x, next.x, Self::TOLERANCE);
 
         vertical_horizontal || horizontal_vertical
     }

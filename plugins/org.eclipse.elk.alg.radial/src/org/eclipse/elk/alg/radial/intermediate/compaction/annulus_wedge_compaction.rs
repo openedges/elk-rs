@@ -5,6 +5,7 @@ use rustc_hash::FxHashMap;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::core_options::CoreOptions;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef;
 
+use crate::org::eclipse::elk::alg::radial::intermediate::compaction::abstract_radius_extension_compaction::ENDLESS_CONTRACTION_MESSAGE;
 use crate::org::eclipse::elk::alg::radial::intermediate::compaction::{
     AbstractRadiusExtensionCompaction, IRadialCompactor,
 };
@@ -47,8 +48,30 @@ impl AnnulusWedgeCompaction {
             &current_radius_nodes,
         );
         let mut was_contracted = false;
+        let mut steps = 0.0;
+        let mut step_limit = None;
 
         while !is_overlapping {
+            // Java contracts until the layer overlaps and does not finish when it never does.
+            let limit = *step_limit.get_or_insert_with(|| {
+                // `overlapping` tests the right contour of the left neighbour and the left
+                // contour of the right neighbour. More nodes only raise the limit, so take both
+                // contours of both neighbours.
+                let mut fixed = predecessors.to_vec();
+                for contours in [&self.left_contour, &self.right_contour] {
+                    for parent in [radial_predecessor, radial_successor] {
+                        if let Some(contour) = contours.get(&node_key(parent)) {
+                            fixed.extend(contour.iter().cloned());
+                        }
+                    }
+                }
+                self.base
+                    .contraction_step_limit(root, &current_radius_nodes, &fixed, None)
+            });
+            if steps > limit {
+                panic!("{ENDLESS_CONTRACTION_MESSAGE}");
+            }
+            steps += 1.0;
             self.base.contract_layer(root, &current_radius_nodes, true);
             was_contracted = true;
             is_overlapping = self.overlapping(

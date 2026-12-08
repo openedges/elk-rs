@@ -23,6 +23,13 @@ impl DCPolyomino {
         let p_width = compute_low_res_dimension(comp_dims.x, cell_size_x);
         let p_height = compute_low_res_dimension(comp_dims.y, cell_size_y);
         drop(comp_guard);
+        // Java allocates `new long[pHeight][...]` in `TwoBitGrid.reinitialize`. A negative
+        // height comes from a negative aspect ratio, which divides the cell height.
+        if p_height < 0 {
+            panic!("{NEGATIVE_GRID_HEIGHT_MESSAGE}");
+        }
+        let p_width = usize::try_from(p_width).unwrap_or(0);
+        let p_height = p_height as usize;
 
         let mut poly = Polyomino::new(p_width, p_height);
         poly.reinitialize(p_width, p_height);
@@ -226,11 +233,18 @@ impl PolyominoLike for DCPolyomino {
     }
 }
 
-fn compute_low_res_dimension(dim: f64, cell_size: f64) -> usize {
+/// The error for a polyomino with a negative height.
+const NEGATIVE_GRID_HEIGHT_MESSAGE: &str = "org.eclipse.elk.core.UnsupportedGraphException: The \
+     grid of a component has a negative height. This happens for a negative aspect ratio; ELK \
+     Java fails for the same graph with a NegativeArraySizeException.";
+
+/// Java `computeLowResDimension`: Java's `(int)` cast, which saturates like Rust's `as`, and
+/// `int` arithmetic.
+fn compute_low_res_dimension(dim: f64, cell_size: f64) -> i32 {
     let cell_fit = dim / cell_size;
-    let fit_truncated = cell_fit.trunc() as usize;
-    if cell_fit > fit_truncated as f64 {
-        fit_truncated + 1
+    let fit_truncated = cell_fit as i32;
+    if cell_fit > f64::from(fit_truncated) {
+        fit_truncated.wrapping_add(1)
     } else {
         fit_truncated
     }
