@@ -192,7 +192,7 @@ See [`CHANGELOG.md`](CHANGELOG.md) for the `0.12.6` release notes, [`tests/optim
 
 - **Rust `1.97.1`** (`rust-toolchain.toml` / `mise.toml`), with `wasm32-unknown-unknown` target for WASM builds
 - **Node.js `24`** (`mise.toml`) for JS tests and NAPI/WASM packaging
-- **[wasm-pack](https://rustwasm.github.io/wasm-pack/)** and **[@napi-rs/cli](https://napi.rs/)** (for building the npm package locally)
+- **[wasm-pack](https://rustwasm.github.io/wasm-pack/)** and **[@napi-rs/cli](https://napi.rs/)** `3.12.0` (`mise.toml`) for building the npm package locally (`plugins/org.eclipse.elk.js/build.sh`)
 - Full parity runs against Java ELK require JDK 21 and Maven (see [`TESTING.md`](TESTING.md) § 1)
 
 ### Rust Workspace

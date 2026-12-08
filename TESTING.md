@@ -29,6 +29,7 @@ directory structure, exception cases), see [`tests/PARITY.md`](tests/PARITY.md).
 | ripgrep (`rg`) | any | file discovery in `scripts/check_algorithm_*_parity.sh`, `summarize_java_parity_status.sh` (not preinstalled on GitHub runners; `parity.yml` installs it) |
 | Node.js | 24 (`mise.toml`) | JS tests, parity tests; npm 11.5.1+ for publishing |
 | wasm-pack | latest | WASM build (`wasm32-unknown-unknown` target required) |
+| @napi-rs/cli | 3.12.0 (`mise.toml`; `release.yml` installs the same pin) | Native addon build (`napi build` in `build.sh` and `release.yml`) |
 
 The 0.12.x npm package requires Node.js 18+ and modern browsers with WebAssembly
 reference types and 128-bit SIMD (Chrome 96+, Firefox 89+, Safari 16.4+).

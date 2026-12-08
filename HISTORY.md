@@ -5,6 +5,13 @@
 
 ## 0.12.6 릴리스: 0.12.5 이후 계층 레이아웃 패리티 수정과 공개 전 검토 (2026-12-06 ~ 2026-12-08)
 
+### `build.sh`의 native addon 빌드: `@napi-rs/cli` 고정 (2026-12-09)
+
+- 사용자 요청("@napi-rs/cli 설치해서 build.sh 고쳐 주세요")에 따라 고쳤다. `plugins/org.eclipse.elk.js/build.sh`는 native addon을 `npx napi build`로 빌드했다. `npx`는 PATH를 보지 않아, 프로젝트에 `@napi-rs/cli`가 없으면 관계없는 npm 패키지 `napi`를 찾다가 `ENOVERSIONS`로 실패한다(PATH에 mise shim `napi`가 있어도 같다, 확인함).
+- 수정: `mise.toml`에 `"npm:@napi-rs/cli" = "3.12.0"`(지금의 latest, `release.yml`이 고정 없이 받던 버전)을 더하고, `build.sh`는 PATH의 `napi`를 직접 부른다(없으면 `mise install` 안내와 함께 건너뛴다). `release.yml`도 preflight가 `mise.toml`에서 같은 버전을 읽어 `npm install -g "@napi-rs/cli@<pin>"`으로 설치한다(이전에는 늘 latest). 다른 workflow는 `mise.toml`을 설치하지 않는다.
+- 이 머신에서는 `mise install`의 npm backend(aube)가 provenance 확인 중 Sigstore TUF 서버 연결에서 `bad protocol version`으로 실패했다(같은 주소를 curl로는 받는다). 이 한 번만 `MISE_NPM_PACKAGE_MANAGER=npm mise install`로 설치하고, 같은 버전을 따로 설치해 `npm audit signatures`로 registry 서명 68개·provenance attestation 51개가 확인됨을 봤다. 설정 파일은 바꾸지 않았다.
+- 검증: `build.sh` 전체가 성공해 WASM 두 개와 `elk-layout.darwin-arm64.node`(`7,438,976 B`)를 만들고 `npm/darwin-arm64/`에 복사했다. 그 결과물로 Vitest 297/297, 3-way JS parity NAPI·Web WASM·Node CJS WASM 각 550/550 Java 일치, Node `v18.15.0`·`v24.22.1` 실패 400개 뒤 같은 배치, `npm pack --dry-run` 28개 파일(공개한 `0.12.6`과 같은 수). napi CLI가 `dist/index.d.ts`를 빈 파일로 만들지만 `dist/`는 git이 무시하고 npm `files`에도 없다. `release.yml`은 actionlint·shellcheck 오류 0건.
+
 ### 릴리스 준비 (`0.12.6`, 2026-12-08)
 
 - 사용자 요청("배포 해 주세요")에 따라 아래 단계들을 `0.12.6`으로 공개한다. `0.12.5`가 이미 공개되어 있어 공개 수정판은 patch를 올린다(`VERSIONING.md` § 1).

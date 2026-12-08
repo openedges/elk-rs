@@ -8,3 +8,5 @@ java = "temurin-21.0.13+9.0.LTS"
 maven = "3.9.16"
 node = "24"
 rust = { version = "1.97.1", profile = "minimal", components = ["rustfmt", "clippy"] }
+# The napi command that builds the native addon (plugins/org.eclipse.elk.js/build.sh, release.yml).
+"npm:@napi-rs/cli" = "3.12.0"

@@ -50,6 +50,7 @@ jobs:
       publish: ${{ steps.version.outputs.publish }}
       node: ${{ steps.pins.outputs.node }}
       rust: ${{ steps.pins.outputs.rust }}
+      napi_cli: ${{ steps.pins.outputs.napi_cli }}
     steps:
       - uses: actions/checkout@v7
       - id: pins
@@ -57,12 +58,16 @@ jobs:
         run: |
           node=$(sed -n 's/^node = "\(.*\)"/\1/p' mise.toml)
           rust=$(sed -n 's/^rust = { version = "\([^"]*\)".*/\1/p' mise.toml)
+          napi_cli=$(sed -n 's/^"npm:@napi-rs\/cli" = "\(.*\)"/\1/p' mise.toml)
           channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
-          test -n "$node" && test -n "$rust" || { echo "mise.toml: node or rust pin missing" >&2; exit 1; }
+          test -n "$node" && test -n "$rust" && test -n "$napi_cli" || { echo "mise.toml: node, rust or @napi-rs/cli pin missing" >&2; exit 1; }
           test "$rust" = "$channel" || { echo "rust-toolchain.toml ($channel) does not match mise.toml ($rust)" >&2; exit 1; }
-          echo "node=$node" >> "$GITHUB_OUTPUT"
-          echo "rust=$rust" >> "$GITHUB_OUTPUT"
-          echo "node $node, rust $rust"
+          {
+            echo "node=$node"
+            echo "rust=$rust"
+            echo "napi_cli=$napi_cli"
+          } >> "$GITHUB_OUTPUT"
+          echo "node $node, rust $rust, @napi-rs/cli $napi_cli"
       - id: version
         name: the package version against the tag
         run: |
@@ -132,7 +137,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y musl-tools
       - name: Install napi-cli
-        run: npm install -g @napi-rs/cli
+        run: npm install -g "@napi-rs/cli@${{ needs.preflight.outputs.napi_cli }}"
       - name: Build the NAPI binding
         working-directory: plugins/org.eclipse.elk.napi
         env:

@@ -34,8 +34,10 @@ fi
 
 # 2. Native addon build
 echo "--- Building native addon ---"
-if command -v npx >/dev/null 2>&1 && [ -f "$NAPI_DIR/Cargo.toml" ]; then
-  (cd "$NAPI_DIR" && CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_STRIP=symbols npx napi build --release --platform --output-dir "$DIST_DIR")
+# `napi` is @napi-rs/cli, pinned in mise.toml. Not `npx napi`: npx does not look on PATH and
+# would fetch the unrelated npm package `napi`.
+if command -v napi >/dev/null 2>&1 && [ -f "$NAPI_DIR/Cargo.toml" ]; then
+  (cd "$NAPI_DIR" && CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_STRIP=symbols napi build --release --platform --output-dir "$DIST_DIR")
   # Copy to platform package directory for local dev/publish
   PLATFORM_DIR="$SCRIPT_DIR/npm"
   if [ -d "$PLATFORM_DIR" ]; then
@@ -51,8 +53,8 @@ if command -v npx >/dev/null 2>&1 && [ -f "$NAPI_DIR/Cargo.toml" ]; then
   fi
   echo "Native addon build complete."
 else
-  echo "WARNING: npx/napi not found or napi crate missing. Skipping native build."
-  echo "Install with: npm install -g @napi-rs/cli"
+  echo "WARNING: napi (@napi-rs/cli) not found or napi crate missing. Skipping native build."
+  echo "Install with: mise install (version pinned in mise.toml)"
 fi
 
 echo "=== Build complete ==="
