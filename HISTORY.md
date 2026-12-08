@@ -5,6 +5,10 @@
 
 ## 0.12.6 릴리스: 0.12.5 이후 계층 레이아웃 패리티 수정과 공개 전 검토 (2026-12-06 ~ 2026-12-08)
 
+### 에이전트 지침 파일을 `AGENTS.md` 하나로 정리 (2026-12-09)
+
+- 사용자 요청(".rules, CLAUDE.md, GEMINI.md 를 없애고 AGENTS.md 만 남겨주세요")에 따라 `AGENTS.md`·`CLAUDE.md`·`GEMINI.md`가 가리키던 `.rules`를 일반 파일 `AGENTS.md`로 옮기고 `.rules`와 두 symlink를 지웠다. 내용은 그대로이고, 성능 측정 기록 규칙의 "CLAUDE.md 성능 기준선"만 "AGENTS.md 성능 기준선"으로 고쳤다. 이 문서의 이전 기록에 나오는 `.rules`·`CLAUDE.md`는 그때의 파일 이름이다.
+
 ### `build.sh`의 native addon 빌드: `@napi-rs/cli` 고정 (2026-12-09)
 
 - 사용자 요청("@napi-rs/cli 설치해서 build.sh 고쳐 주세요")에 따라 고쳤다. `plugins/org.eclipse.elk.js/build.sh`는 native addon을 `npx napi build`로 빌드했다. `npx`는 PATH를 보지 않아, 프로젝트에 `@napi-rs/cli`가 없으면 관계없는 npm 패키지 `napi`를 찾다가 `ENOVERSIONS`로 실패한다(PATH에 mise shim `napi`가 있어도 같다, 확인함).
