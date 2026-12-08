@@ -7,11 +7,11 @@ elk-rs is a Rust port of Java ELK (Eclipse Layout Kernel) and also provides an e
 - **ELK Java** (`external/elk`): pinned to `v0.12.2`, commit `cd287dc28adc79628ebaaee93d4e47b9e54f4622`
 - **elkjs** (`external/elkjs`): pinned to `0.12.2`, commit `4ef2a1def157aab8a5ba6ae0807f888c982f8f7d`
 - **elk-models** (`external/elk-models`): pinned to the parity corpus commit (`ac5af2ba511c0037e4f347e8bd91f013950951c7`)
-- **Working tree**: all Rust crates and npm packages `0.12.5` (ELK `v0.12.2` / `elkjs 0.12.2` + `0.12.4` 9-phase optimizations + ELK `0.12.2` parity bugfixes `#1`–`#4`); the JS test dependency is exact `elkjs@0.12.2`. See [CHANGELOG](CHANGELOG.md), [optimization report](tests/optimization_0_13_0.md), and [port validation](tests/upgrade_0_12_2.md).
-- **Previous published package versions**: `0.12.0` (release workflow 39357332958, 2026-10-20), `0.12.1` (`v0.12.1`, 2026-10-23, [release validation](tests/release_0_12_1.md)), `0.12.2` (`v0.12.2`, 2026-11-03, release workflow 41587772631, [release validation](tests/release_0_12_2.md)) on Java ELK `0.12.0`; `0.12.3` (`v0.12.3`, 2026-11-30, [port validation](tests/upgrade_0_12_2.md)) and `0.12.4` (`v0.12.4`, 2026-12-02, [optimization report](tests/optimization_0_13_0.md)) on Java ELK `0.12.2`.
-- **Initial release tag**: [`v0.12.0`](https://github.com/openedges/elk-rs/releases/tag/v0.12.0), pointing to the original release commit `22fbee45`. The mistaken `v0.12.0+rs.7` tag was removed and the existing Release renamed, preserving all seven assets. A build-only revision of that same package version would be `v0.12.0+rs.1`; published package patches use `v0.12.1`, `v0.12.2`, `v0.12.3`, `v0.12.4`, `v0.12.5`, and so on.
-- **Verification**: warning-free build/Clippy/WASM, 1,255 Rust tests passed (0 failed, 2 ignored), 12/12 strict metadata/wiring parity, 1,989/1,989 full model parity (0 drift), strict full phase-step trace across all 1,998 inputs and 196,407 intermediate states (`byte_certified=1,997`, `status: pass`), 1,998/1,998 release `memory_allocations` (0 B retained), Vitest suite expanded to 74 tests (70/70 verified on `0.12.4` + 4 new `0.12.5` regression tests in `testElk0125.test.js`), and 550/550 3-way JS parity across NAPI, Web WASM, and Node CJS WASM against ELK `v0.12.2`; see [CHANGELOG](CHANGELOG.md), [optimization report](tests/optimization_0_13_0.md), and [phase report](tests/phase_trace_audit.md). Historical 0.12.0 results remain in the [upgrade report](tests/upgrade_0_12_0.md).
-- **Node.js & browser runtime**: the 0.12.5 npm package requires Node.js 18+ (minimum 18.0.0 / 18.15.0 verified) and modern browsers with WebAssembly reference types and 128-bit SIMD (Chrome 96+, Firefox 89+, Safari 16.4+); development and release builds use pinned Node.js 24. Node.js 16 is unsupported because the standard WASM artifact requires reference types unavailable there without experimental flags.
+- **Working tree**: all Rust crates and npm packages `0.12.6` (ELK `v0.12.2` / `elkjs 0.12.2` + `0.12.4` 9-phase optimizations + ELK `0.12.2` parity fixes, also outside the model corpus, + deep-graph stack and WASM recovery fixes); the JS test dependency is exact `elkjs@0.12.2`. See [CHANGELOG](CHANGELOG.md), [optimization report](tests/optimization_0_13_0.md), and [port validation](tests/upgrade_0_12_2.md).
+- **Previous published package versions**: `0.12.0` (release workflow 39357332958, 2026-10-20), `0.12.1` (`v0.12.1`, 2026-10-23, [release validation](tests/release_0_12_1.md)), `0.12.2` (`v0.12.2`, 2026-11-03, release workflow 41587772631, [release validation](tests/release_0_12_2.md)) on Java ELK `0.12.0`; `0.12.3` (`v0.12.3`, 2026-11-30, [port validation](tests/upgrade_0_12_2.md)) `0.12.4` (`v0.12.4`, 2026-12-02, [optimization report](tests/optimization_0_13_0.md)) and `0.12.5` (`v0.12.5`, 2026-12-05) on Java ELK `0.12.2`.
+- **Initial release tag**: [`v0.12.0`](https://github.com/openedges/elk-rs/releases/tag/v0.12.0), pointing to the original release commit `22fbee45`. The mistaken `v0.12.0+rs.7` tag was removed and the existing Release renamed, preserving all seven assets. A build-only revision of that same package version would be `v0.12.0+rs.1`; published package patches use `v0.12.1`, `v0.12.2`, `v0.12.3`, `v0.12.4`, `v0.12.5`, `v0.12.6`, and so on.
+- **Verification**: warning-free build/Clippy/WASM, 1,440 Rust tests passed (0 failed, 2 ignored), 12/12 strict metadata/wiring parity, 1,989/1,989 full model parity (0 drift), strict full phase-step trace across all 1,998 inputs and 196,407 intermediate states (`status: pass`), 1,998/1,998 release `memory_allocations` (0 B retained), 297/297 Vitest tests, 148 layered and 30 other-algorithm reference cases checked again with unmodified ELK Java `0.12.2`, and 550/550 3-way JS parity across NAPI, Web WASM, and Node CJS WASM against ELK `v0.12.2`; see [CHANGELOG](CHANGELOG.md), [optimization report](tests/optimization_0_13_0.md), and [phase report](tests/phase_trace_audit.md). Historical 0.12.0 results remain in the [upgrade report](tests/upgrade_0_12_0.md).
+- **Node.js & browser runtime**: the 0.12.6 npm package requires Node.js 18+ (18.15.0 and 24 verified for 0.12.6, 18.0.0 for earlier 0.12.x releases) and modern browsers with WebAssembly reference types and 128-bit SIMD (Chrome 96+, Firefox 89+, Safari 16.4+); development and release builds use pinned Node.js 24. Node.js 16 is unsupported because the standard WASM artifact requires reference types unavailable there without experimental flags.
 - **License**: `EPL-2.0 OR GPL-3.0-or-later`, with the upstream conditional secondary-license notice preserved in `LICENSE` and `NOTICE`
 
 
@@ -37,14 +37,15 @@ elk-rs 0.12.2  =  ELK Java 0.12.0 + further elk-rs fixes
 elk-rs 0.12.3  =  ELK Java 0.12.1 + 0.12.2 port + optimizations
 elk-rs 0.12.4  =  ELK Java 0.12.2 + Track A~B 9-phase optimizations
 elk-rs 0.12.5  =  ELK Java 0.12.2 + parity bugfixes (#1-#4) & alias fallback guards
+elk-rs 0.12.6  =  ELK Java 0.12.2 + parity fixes outside the corpus, deep-graph stack & WASM recovery
 ```
 
 | Project | Working-tree target | Previous published version |
 |---------|---------------------|-------------------------------|
 | ELK Java reference | 0.12.2 | 0.12.2 |
 | elkjs reference | 0.12.2 | 0.12.2 |
-| elk-rs (Rust crates) | 0.12.5 | 0.12.4 |
-| elk-rs (npm) | 0.12.5 | 0.12.4 |
+| elk-rs (Rust crates) | 0.12.6 | 0.12.5 |
+| elk-rs (npm) | 0.12.6 | 0.12.5 |
 
 **Rules:**
 - A new ELK `MAJOR.MINOR` port resets `PATCH` to ELK's patch number (`0.12.0`)
@@ -230,7 +231,7 @@ main                        <- development branch (always build/test/parity gree
 │   ├─ v0.11.0+rs.1         <- internal patch tag
 │   └─ v0.11.0+rs.6         <- first registry publish
 ├─ custom/0.11.0            <- extension line (-ext.N tags, never published)
-├─ releases/0.12.0          <- current 0.12.x line (v0.12.0 .. v0.12.5)
+├─ releases/0.12.0          <- current 0.12.x line (v0.12.0 .. v0.12.6)
 ├─ port/*                   <- ELK version porting work branches (e.g. port/0.12.0, deleted after merge)
 ├─ feature/*                <- elk-rs feature development (NAPI, optimizations, etc.)
 └─ fix/*                    <- bug fixes and version-bump PRs (short-lived; never named release/* or releases/*)
@@ -276,6 +277,7 @@ releases/0.12.0:
   v0.12.3                 <- ELK 0.12.1 + 0.12.2 port + API-compatible optimizations
   v0.12.4                 <- Track A~B 9-phase performance optimizations on ELK 0.12.2
   v0.12.5                 <- ELK 0.12.2 parity bugfixes (#1-#4) & alias fallback guards
+  v0.12.6                 <- parity fixes outside the corpus, deep-graph stack & WASM recovery
 ```
 
 **Rules:**

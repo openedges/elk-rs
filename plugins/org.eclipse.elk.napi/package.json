@@ -1,6 +1,6 @@
 {
   "name": "elk-layout-napi",
-  "version": "0.12.5",
+  "version": "0.12.6",
   "private": true,
   "napi": {
     "binaryName": "elk-layout",

@@ -5,7 +5,9 @@ All notable changes to elk-rs are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions correspond to the target ELK Java version (see `VERSIONING.md`).
 
-## [Unreleased]
+## [0.12.6] - 2026-12-08
+
+ELK Java `v0.12.2` / `elkjs 0.12.2` parity and robustness release. Hierarchical layered layouts and many behaviours outside the model corpus (layered options, mrtree, radial, rectpacking, the other algorithms and the JSON importer) now match ELK Java `0.12.2`, and graphs that Java rejects fail with the Java exception. Deep graphs no longer overflow the native stack, and the WASM build replaces its instance after a failed layout. The public JSON, facade and npm APIs are unchanged; model parity stays at `1,989 / 1,989` with zero drift.
 
 ### Fixed
 
