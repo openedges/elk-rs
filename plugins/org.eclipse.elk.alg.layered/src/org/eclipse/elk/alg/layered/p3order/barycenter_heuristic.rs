@@ -17,6 +17,7 @@ use crate::org::eclipse::elk::alg::layered::p3order::counting::IInitializable;
 use crate::org::eclipse::elk::alg::layered::p3order::cross_min_snapshot::CrossMinSnapshot;
 use crate::org::eclipse::elk::alg::layered::p3order::forster_constraint_resolver::ForsterConstraintResolver;
 use crate::org::eclipse::elk::alg::layered::p3order::i_crossing_minimization_heuristic::ICrossingMinimizationHeuristic;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 pub struct BarycenterHeuristic {
     pub(crate) port_ranks: Vec<f64>,
@@ -402,7 +403,16 @@ impl BarycenterHeuristic {
                             state.summed_weight = local_sum;
                             state.degree = local_deg;
                         }
-                        self.calculate_barycenter_snap(snap, fixed_flat, forward, port_ranks, random, flat_to_node);
+                        ensure_sufficient_stack(|| {
+                            self.calculate_barycenter_snap(
+                                snap,
+                                fixed_flat,
+                                forward,
+                                port_ranks,
+                                random,
+                                flat_to_node,
+                            )
+                        });
                         let fixed_ni = snap.node_graph_id_of(fixed_flat) as usize;
                         let (degree, weight) = self.bary_state(fixed_li, fixed_ni)
                             .map(|s| (s.degree, s.summed_weight))
@@ -462,14 +472,16 @@ impl BarycenterHeuristic {
                     let assoc_flat = snap.node_flat_index(&associate);
                     let assoc_li = snap.node_layer_of(assoc_flat) as usize;
                     if assoc_li == li {
-                        self.calculate_barycenter_snap(
-                            snap,
-                            assoc_flat,
-                            forward,
-                            port_ranks,
-                            random,
-                            flat_to_node,
-                        );
+                        ensure_sufficient_stack(|| {
+                            self.calculate_barycenter_snap(
+                                snap,
+                                assoc_flat,
+                                forward,
+                                port_ranks,
+                                random,
+                                flat_to_node,
+                            )
+                        });
                         let assoc_ni = snap.node_graph_id_of(assoc_flat) as usize;
                         let (degree, weight) = self
                             .bary_state(assoc_li, assoc_ni)
@@ -556,7 +568,9 @@ impl BarycenterHeuristic {
 
                 if self.same_layer_check(&fixed_node, node) {
                     if !Arc::ptr_eq(&fixed_node, node) {
-                        self.calculate_barycenter_lock(&fixed_node, forward, port_ranks, random);
+                        ensure_sufficient_stack(|| {
+                            self.calculate_barycenter_lock(&fixed_node, forward, port_ranks, random)
+                        });
                         let fli = self.layer_index_of(&fixed_node);
                         let fni = self.node_id_of(&fixed_node);
                         let (degree, weight) = self.bary_state(fli, fni)
@@ -601,7 +615,9 @@ impl BarycenterHeuristic {
         if let Some(associates) = associates {
             for associate in associates {
                 if self.same_layer_check(&associate, node) {
-                    self.calculate_barycenter_lock(&associate, forward, port_ranks, random);
+                    ensure_sufficient_stack(|| {
+                        self.calculate_barycenter_lock(&associate, forward, port_ranks, random)
+                    });
                     let ali = self.layer_index_of(&associate);
                     let ani = self.node_id_of(&associate);
                     let (degree, weight) = self.bary_state(ali, ani)

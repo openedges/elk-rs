@@ -250,6 +250,16 @@ pub fn wasm_memory() -> JsValue {
     wasm_bindgen::memory()
 }
 
+/// Expose the exports of the WebAssembly instance to JS, among them the `__stack_pointer`
+/// global (`build.rs`). A layout that fails ends in a trap, which leaves the stack pointer where
+/// the failing call was: about 4 KB of the 1 MiB stack for an error, up to all of it for a graph
+/// that is too deep. JS sets the pointer back to its value between calls after an error;
+/// otherwise every later call fails once the stack is used up.
+#[wasm_bindgen]
+pub fn wasm_exports() -> JsValue {
+    wasm_bindgen::exports()
+}
+
 /// Ensure the reusable input scratch buffer has at least `min_cap` bytes and return its
 /// byte offset in WASM linear memory.
 ///

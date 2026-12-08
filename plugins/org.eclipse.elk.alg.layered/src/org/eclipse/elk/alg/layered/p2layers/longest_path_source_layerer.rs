@@ -8,6 +8,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::util::IElkProgressMonitor;
 use crate::org::eclipse::elk::alg::layered::graph::{LGraph, LGraphRef, LNodeRef, Layer};
 use crate::org::eclipse::elk::alg::layered::intermediate::IntermediateProcessorStrategy;
 use crate::org::eclipse::elk::alg::layered::LayeredPhases;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 static BASELINE_PROCESSING_CONFIGURATION: LazyLock<
     LayoutProcessorConfiguration<LayeredPhases, LGraph>,
@@ -70,7 +71,8 @@ impl LongestPathSourceLayerer {
                 if Arc::ptr_eq(&source_node, node) {
                     continue;
                 }
-                let source_height = self.visit(&source_node, graph, graph_ref);
+                let source_height =
+                    ensure_sufficient_stack(|| self.visit(&source_node, graph, graph_ref));
                 max_height = max_height.max(source_height + 1);
             }
         }

@@ -8,6 +8,7 @@ use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef;
 use crate::org::eclipse::elk::alg::vertiflex::options::VertiFlexOptions;
 use crate::org::eclipse::elk::alg::vertiflex::vertiflex_layout_phases::VertiFlexLayoutPhases;
 use crate::org::eclipse::elk::alg::vertiflex::vertiflex_util::VertiFlexUtil;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 pub struct NodeYPlacer {
     layer_distance: f64,
@@ -47,7 +48,7 @@ impl NodeYPlacer {
             min_height + self.layer_distance + height + margins_bottom.max(self.node_node_spacing);
         for edge in VertiFlexUtil::outgoing_edges(node) {
             let child = VertiFlexUtil::target_node(&edge);
-            self.set_y_levels(&child, new_min_height);
+            ensure_sufficient_stack(|| self.set_y_levels(&child, new_min_height));
         }
     }
 }

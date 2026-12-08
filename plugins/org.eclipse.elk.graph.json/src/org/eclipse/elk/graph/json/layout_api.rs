@@ -10,6 +10,7 @@ use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use org_eclipse_elk_alg_common::org::eclipse::elk::alg::common::compaction::options::PolyominoOptions;
@@ -50,6 +51,9 @@ use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::GraphFeature;
 
 use crate::org::eclipse::elk::graph::json::json_importer::write_json_value_js;
 use crate::org::eclipse::elk::graph::json::JsonImporter;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::{
+    ensure_layout_stack, ensure_sufficient_stack, run_on_new_stack,
+};
 
 fn provider_pool<F>(creator: F) -> Arc<InstancePool<Box<dyn AbstractLayoutProvider>>>
 where
@@ -351,7 +355,9 @@ fn apply_global_options_recursive(
         if let Some(arr) = element.get_mut(*arr_key) {
             if let Some(items) = arr.as_array_mut() {
                 for item in items {
-                    apply_global_options_recursive(item, global_opts, canonical_ids);
+                    ensure_sufficient_stack(|| {
+                        apply_global_options_recursive(item, global_opts, canonical_ids)
+                    });
                 }
             }
         }
@@ -433,7 +439,9 @@ fn reference_apply_global_options_recursive(element: &mut Value, global_opts: &M
         if let Some(arr) = element.get_mut(*arr_key) {
             if let Some(items) = arr.as_array_mut() {
                 for item in items {
-                    reference_apply_global_options_recursive(item, global_opts);
+                    ensure_sufficient_stack(|| {
+                        reference_apply_global_options_recursive(item, global_opts)
+                    });
                 }
             }
         }
@@ -509,33 +517,122 @@ pub fn layout_json_into(
             return Ok(());
         }
 
-        let input_value: Value = serde_json::from_str(graph_json)
-            .map_err(|err| format!("Failed to parse graph JSON: {err}"))?;
-        let defaults = Rc::new(GlobalOptions::parse(options_json)?);
-        let shared = Rc::new(RefCell::new(input_value));
-        let (mut importer, root) = layout_imported_graph(&shared, &defaults)?;
-
-        if defaults.is_empty()
-            && importer
-                .try_transfer_and_serialize_into(&root, graph_json.len(), out)
-                .map_err(|err| format!("{err}"))?
-        {
-            return Ok(());
-        }
-
-        defaults.materialize(&mut shared.borrow_mut());
-        importer
-            .transfer_layout(&root)
-            .map_err(|err| format!("{err}"))?;
-        let output = std::mem::take(&mut *shared.borrow_mut());
-        let est = graph_json.len().saturating_mul(2).max(256);
-        if out.capacity() < est {
-            out.reserve(est);
-        }
-        write_json_value_js(&mut *out, &output)
-            .map_err(|err| format!("Failed to serialize JSON: {err}"))?;
-        Ok(())
+        let input_value: Value = match serde_json::from_str(graph_json) {
+            Ok(value) => value,
+            Err(err) if err.to_string().starts_with("recursion limit exceeded") => {
+                return layout_deeply_nested_json_into(graph_json, options_json, out);
+            }
+            Err(err) => return Err(format!("Failed to parse graph JSON: {err}")),
+        };
+        layout_json_value_into(input_value, graph_json.len(), options_json, out)
     })
+}
+
+/// The DOM path of [`layout_json_into`], for a graph read from `input_len` bytes of JSON.
+fn layout_json_value_into(
+    input_value: Value,
+    input_len: usize,
+    options_json: &str,
+    out: &mut Vec<u8>,
+) -> Result<(), String> {
+    let defaults = Rc::new(GlobalOptions::parse(options_json)?);
+    let shared = Rc::new(RefCell::new(input_value));
+    let (mut importer, root) = layout_imported_graph(&shared, &defaults)?;
+
+    if defaults.is_empty()
+        && importer
+            .try_transfer_and_serialize_into(&root, input_len, out)
+            .map_err(|err| format!("{err}"))?
+    {
+        return Ok(());
+    }
+
+    defaults.materialize(&mut shared.borrow_mut());
+    importer
+        .transfer_layout(&root)
+        .map_err(|err| format!("{err}"))?;
+    let output = std::mem::take(&mut *shared.borrow_mut());
+    let est = input_len.saturating_mul(2).max(256);
+    if out.capacity() < est {
+        out.reserve(est);
+    }
+    write_json_value_js(&mut *out, &output)
+        .map_err(|err| format!("Failed to serialize JSON: {err}"))?;
+    Ok(())
+}
+
+/// Nesting levels of JSON objects and arrays that a graph may have. A level of the hierarchy of a
+/// graph is two of them (a node and its `children`). ELK Java and elkjs read the graph recursively
+/// and fail much earlier.
+const MAX_JSON_NESTING: usize = 100_000;
+
+/// Stack for each nesting level of the JSON values, whose reading, writing, copying and dropping
+/// recurse once per level. The whole path used about 2.5 KiB a level in a debug build and 0.45 KiB
+/// in a release build (a hierarchy of 2,000 and 10,000 levels). Not more than needed: on Windows
+/// the stack of a new segment (a fiber) is committed memory.
+const STACK_PER_JSON_NESTING: usize = if cfg!(debug_assertions) {
+    4 * 1024
+} else {
+    1024
+};
+
+/// Stack of the DOM path besides the nesting of the JSON values. Its walks over the graph continue
+/// on further segments when they run short (`ensure_sufficient_stack`).
+const STACK_FOR_DEEP_JSON_BASE: usize = 1024 * 1024;
+
+/// The DOM path for a graph nested deeper than the 128 levels that `serde_json` reads by default
+/// (about 63 levels of hierarchy), which ELK Java and elkjs read: the graph is read without that
+/// limit, and the whole path, whose JSON values recurse once per level, runs on one stack segment
+/// sized for the depth. The streaming path reads any depth itself; this is for global options and
+/// for the graphs that the streaming path leaves to the DOM path.
+fn layout_deeply_nested_json_into(
+    graph_json: &str,
+    options_json: &str,
+    out: &mut Vec<u8>,
+) -> Result<(), String> {
+    let nesting = json_nesting_depth(graph_json.as_bytes());
+    if nesting > MAX_JSON_NESTING {
+        return Err(format!(
+            "Failed to parse graph JSON: nested {nesting} levels deep, more than {MAX_JSON_NESTING}"
+        ));
+    }
+    let stack = STACK_FOR_DEEP_JSON_BASE + nesting * STACK_PER_JSON_NESTING;
+    run_on_new_stack(stack, || {
+        let mut deserializer = serde_json::Deserializer::from_str(graph_json);
+        deserializer.disable_recursion_limit();
+        let input_value = Value::deserialize(&mut deserializer)
+            .and_then(|value| deserializer.end().map(|()| value))
+            .map_err(|err| format!("Failed to parse graph JSON: {err}"))?;
+        layout_json_value_into(input_value, graph_json.len(), options_json, out)
+    })
+}
+
+/// The deepest nesting of JSON objects and arrays in `json`.
+fn json_nesting_depth(json: &[u8]) -> usize {
+    let (mut depth, mut deepest) = (0usize, 0usize);
+    let (mut in_string, mut escaped) = (false, false);
+    for &byte in json {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match byte {
+            b'"' => in_string = true,
+            b'{' | b'[' => {
+                depth += 1;
+                deepest = deepest.max(depth);
+            }
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    deepest
 }
 
 /// The same pipeline for callers that already own JSON values. Layout options,
@@ -564,7 +661,8 @@ pub fn layout_value(input_value: Value, options_json: &str) -> Result<Value, Str
 }
 
 pub(crate) fn catch_layout<T>(operation: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    let result = panic::catch_unwind(AssertUnwindSafe(operation));
+    // Outside the new stack segment, so that a failure to allocate it is caught as well.
+    let result = panic::catch_unwind(AssertUnwindSafe(|| ensure_layout_stack(operation)));
     match result {
         Ok(inner) => inner,
         Err(payload) => {
@@ -717,6 +815,50 @@ pub fn known_layout_categories() -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_nesting_depth_skips_strings() {
+        assert_eq!(json_nesting_depth(br#"{}"#), 1);
+        assert_eq!(json_nesting_depth(br#"[{"x":[1,[2]]},{}]"#), 4);
+        assert_eq!(json_nesting_depth(br#"{"a":"[[{{","b":"\"[["}"#), 1);
+        assert_eq!(json_nesting_depth(br#""[[" "#), 0);
+    }
+
+    #[test]
+    fn the_deeply_nested_path_lays_out_like_the_dom_path() {
+        // The same graph through both paths: global options keep it off the streaming path.
+        let graph = json!({"id":"root","children":[
+            {"id":"p","children":[{"id":"a","width":10,"height":10},{"id":"b","width":10,"height":10}],
+             "edges":[{"id":"e","sources":["a"],"targets":["b"]}]},
+            {"id":"c","width":10,"height":10}],
+            "edges":[{"id":"f","sources":["p"],"targets":["c"]}]})
+        .to_string();
+        for options in [
+            r#"{"elk.direction":"DOWN"}"#,
+            r#"{"elk.algorithm":"mrtree"}"#,
+        ] {
+            let mut expected = Vec::new();
+            layout_json_into(&graph, options, &mut expected).unwrap();
+            let mut actual = Vec::new();
+            catch_layout(|| layout_deeply_nested_json_into(&graph, options, &mut actual)).unwrap();
+            assert_eq!(
+                String::from_utf8(actual),
+                String::from_utf8(expected),
+                "{options}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_graph_nested_too_deeply_is_reported() {
+        let graph = format!(
+            "{}{}",
+            "[".repeat(MAX_JSON_NESTING + 1),
+            "]".repeat(MAX_JSON_NESTING + 1)
+        );
+        let error = layout_json(&graph, r#"{"elk.direction":"DOWN"}"#).unwrap_err();
+        assert!(error.contains("more than 100000"), "{error}");
+    }
 
     // These tests assert which execution path a single isolated invocation took.
     // Other simultaneous callers may legitimately exhaust its helper budget.

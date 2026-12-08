@@ -36,6 +36,7 @@ use crate::org::eclipse::elk::alg::layered::graph::{
 };
 use crate::org::eclipse::elk::alg::layered::intermediate::bi_linked_hash_multi_map::BiLinkedHashMultiMap;
 use crate::org::eclipse::elk::alg::layered::options::{LayeredOptions, NodePromotionStrategy};
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 const MISSING_EDGE_MESSAGE: &str = "org.eclipse.elk.core.UnsupportedGraphException: The model \
      order node promotion needs an edge that a node does not have.";
@@ -758,7 +759,7 @@ impl NodePromotionRun {
             };
             let master_node_index = node_index_in_range(master_node_id, self.layers.len());
             if self.layers[master_node_index] == node_layer_pos {
-                let promotion = self.promote_node(master_node_index);
+                let promotion = ensure_sufficient_stack(|| self.promote_node(master_node_index));
                 dummydiff = dummydiff.wrapping_add(promotion.0);
                 max_width_not_exceeded = max_width_not_exceeded && promotion.1;
             }

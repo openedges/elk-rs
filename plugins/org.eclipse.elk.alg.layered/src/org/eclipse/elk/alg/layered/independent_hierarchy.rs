@@ -25,6 +25,7 @@ use super::elk_layered::ElkLayered;
 use super::graph::transform::{ElkGraphTransformer, IGraphTransformer};
 use super::graph::LGraphRef;
 use super::layered_layout_provider::apply_layered_algorithm_defaults;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 const MAX_THREADS: usize = 8;
 static ACTIVE_HELPERS: AtomicUsize = AtomicUsize::new(0);
@@ -522,7 +523,9 @@ fn collect(
     });
     let children: Vec<_> = hierarchical_children
         .iter()
-        .map(|child| collect(child, Some(index), priority, planes, ready))
+        .map(|child| {
+            ensure_sufficient_stack(|| collect(child, Some(index), priority, planes, ready))
+        })
         .collect();
     if children.is_empty() {
         ready.push((priority, Reverse(index)));

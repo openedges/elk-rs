@@ -12,6 +12,7 @@ use crate::org::eclipse::elk::alg::layered::graph::{
 use crate::org::eclipse::elk::alg::layered::intermediate::IntermediateProcessorStrategy;
 use crate::org::eclipse::elk::alg::layered::options::LayeredOptions;
 use crate::org::eclipse::elk::alg::layered::LayeredPhases;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 static BASELINE_PROCESSING_CONFIGURATION: LazyLock<
     LayoutProcessorConfiguration<LayeredPhases, LGraph>,
@@ -113,7 +114,7 @@ impl CoffmanGrahamLayerer {
                     }
                 }
             }
-            self.dfs(start, &target);
+            ensure_sufficient_stack(|| self.dfs(start, &target));
         }
 
         if node_index < self.node_mark.len() {

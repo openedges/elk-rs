@@ -15,6 +15,7 @@ use crate::org::eclipse::elk::alg::layered::options::{
     CrossingMinimizationStrategy, CycleBreakingStrategy, LayerConstraint, LayeredOptions,
     LayeringStrategy, OrderingStrategy,
 };
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 /// Graph visitor which visits the root node and sets interactive options and pseudo coordinates
 /// for the layered algorithm.
@@ -325,8 +326,12 @@ impl InteractiveLayeredGraphVisitor {
                 set_prop(&node, LayeredOptions::LAYERING_LAYER_ID, Some((layer + 1) as i32));
                 if layer + 1 < layer_nodes.len() {
                     layer_nodes[layer + 1].push(node.clone());
-                    self.shift_other_nodes(&node, layer + 1, layer_nodes, false);
-                    self.shift_other_nodes(&node, layer + 1, layer_nodes, true);
+                    ensure_sufficient_stack(|| {
+                        self.shift_other_nodes(&node, layer + 1, layer_nodes, false)
+                    });
+                    ensure_sufficient_stack(|| {
+                        self.shift_other_nodes(&node, layer + 1, layer_nodes, true)
+                    });
                 } else {
                     layer_nodes.push(vec![node]);
                 }

@@ -24,6 +24,7 @@ use crate::org::eclipse::elk::alg::layered::options::{
 };
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_constraints::PortConstraints;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::elk_trace::ElkTrace;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 pub struct ElkGraphLayoutTransferrer<'a> {
     origin_store: &'a OriginStore,
@@ -354,7 +355,7 @@ impl<'a> ElkGraphLayoutTransferrer<'a> {
 
         // 10. Recursively process nested subgraphs
         for nested_graph in &nested_graphs {
-            self.apply_layout(nested_graph);
+            ensure_sufficient_stack(|| self.apply_layout(nested_graph));
         }
 
         // Like Java, edges that were not part of the layout (for instance edges that leave

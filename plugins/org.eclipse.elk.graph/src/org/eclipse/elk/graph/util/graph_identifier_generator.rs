@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 use crate::org::eclipse::elk::graph::{
     ElkEdgeRef, ElkEdgeSectionRef, ElkGraphElementRef, ElkLabelRef, ElkNodeRef, ElkPortRef,
 };
@@ -94,7 +95,7 @@ impl GraphIdentifierGenerator {
             self.validate_edge(&edge);
         }
         for child in contents.children {
-            self.validate_identifiers(&child);
+            ensure_sufficient_stack(|| self.validate_identifiers(&child));
         }
     }
 
@@ -108,7 +109,7 @@ impl GraphIdentifierGenerator {
     fn validate_label(&mut self, label: &ElkLabelRef) {
         self.validate_graph_element(&ElkGraphElementRef::Label(label.clone()));
         for child in label_labels(label) {
-            self.validate_label(&child);
+            ensure_sufficient_stack(|| self.validate_label(&child));
         }
     }
 
@@ -162,7 +163,7 @@ impl GraphIdentifierGenerator {
             self.generate_edge(&edge);
         }
         for child in contents.children {
-            self.generate_identifiers(&child);
+            ensure_sufficient_stack(|| self.generate_identifiers(&child));
         }
     }
 
@@ -179,7 +180,7 @@ impl GraphIdentifierGenerator {
             ElementType::Label,
         );
         for child in label_labels(label) {
-            self.generate_label(&child);
+            ensure_sufficient_stack(|| self.generate_label(&child));
         }
     }
 
@@ -519,7 +520,7 @@ fn collect_graph_elements(
         collect_edge_elements(&edge, out);
     }
     for child in contents.children {
-        collect_graph_elements(&child, true, out);
+        ensure_sufficient_stack(|| collect_graph_elements(&child, true, out));
     }
 }
 
@@ -533,7 +534,7 @@ fn collect_port_elements(port: &ElkPortRef, out: &mut Vec<ElkGraphElementRef>) {
 fn collect_label_elements(label: &ElkLabelRef, out: &mut Vec<ElkGraphElementRef>) {
     out.push(ElkGraphElementRef::Label(label.clone()));
     for child in label_labels(label) {
-        collect_label_elements(&child, out);
+        ensure_sufficient_stack(|| collect_label_elements(&child, out));
     }
 }
 
@@ -551,6 +552,6 @@ fn collect_edge_sections(node: &ElkNodeRef, out: &mut Vec<ElkEdgeSectionRef>) {
         out.extend(edge_contents(&edge).sections);
     }
     for child in contents.children {
-        collect_edge_sections(&child, out);
+        ensure_sufficient_stack(|| collect_edge_sections(&child, out));
     }
 }

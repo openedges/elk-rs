@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_processor::ILayoutProcessor;
 use org_eclipse_elk_core::org::eclipse::elk::core::math::kvector_chain::KVectorChain;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::edge_routing::EdgeRouting;
@@ -9,6 +7,7 @@ use crate::org::eclipse::elk::alg::layered::graph::{LEdge, LGraph, LNode, LNodeR
 use crate::org::eclipse::elk::alg::layered::intermediate::breaking_point_info::BreakingPointInfoRef;
 use crate::org::eclipse::elk::alg::layered::options::{InternalProperties, LayeredOptions};
 use crate::org::eclipse::elk::alg::layered::p5edges::splines::SplineSegmentRef;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 pub struct BreakingPointRemover;
 
@@ -53,12 +52,12 @@ impl BreakingPointRemover {
         let (start, end, node_start_edge, start_end_edge, original_edge, prev) = {
             let bp_info_guard = bp_info.lock();
             (
-                bp_info_guard.start.clone(),
-                bp_info_guard.end.clone(),
+                bp_info_guard.start(),
+                bp_info_guard.end(),
                 bp_info_guard.node_start_edge.clone(),
                 bp_info_guard.start_end_edge.clone(),
                 bp_info_guard.original_edge.clone(),
-                bp_info_guard.prev.clone(),
+                bp_info_guard.prev(),
             )
         };
 
@@ -248,7 +247,7 @@ impl BreakingPointRemover {
         LNode::set_layer(&start, None);
 
         if let Some(prev) = prev {
-            Self::remove(&prev, edge_routing);
+            ensure_sufficient_stack(|| Self::remove(&prev, edge_routing));
         }
     }
 }
@@ -263,7 +262,7 @@ fn is_end(node: &LNodeRef) -> bool {
         return false;
     };
     let bp_info_guard = bp_info.lock();
-    Arc::ptr_eq(&bp_info_guard.end, node)
+    bp_info_guard.is_end(node)
 }
 
 fn add_null_safe(container: &mut KVectorChain, to_add: Option<KVectorChain>) -> bool {

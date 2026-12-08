@@ -10,6 +10,7 @@ use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::{MapPropertyHol
 use crate::org::eclipse::elk::alg::spore::options::{
     CompactionStrategy, SpanningTreeCostFunction, TreeConstructionStrategy,
 };
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 pub struct Graph {
     properties: MapPropertyHolder,
@@ -105,6 +106,6 @@ impl Graph {
 fn collect_tree_nodes(map: &mut HashMap<KVector, Node>, tree: &Tree<Node>) {
     map.insert(tree.node.original_vertex, tree.node.clone());
     for child in &tree.children {
-        collect_tree_nodes(map, child);
+        ensure_sufficient_stack(|| collect_tree_nodes(map, child));
     }
 }

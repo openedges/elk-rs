@@ -9,6 +9,7 @@ use crate::org::eclipse::elk::core::data::{
     LayoutOptionTarget, LayoutOptionType, LayoutOptionVisibility,
 };
 use crate::org::eclipse::elk::core::options::CoreOptions;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 pub struct LayoutDataContentAssist;
 
@@ -278,7 +279,9 @@ fn get_relevant_node(element: &ElkGraphElementRef) -> Option<ElkNodeRef> {
             while let Some(ElkGraphElementRef::Label(parent_label)) = parent {
                 parent = parent_label.borrow().parent();
             }
-            parent.and_then(|parent_element| get_relevant_node(&parent_element))
+            parent.and_then(|parent_element| {
+                ensure_sufficient_stack(|| get_relevant_node(&parent_element))
+            })
         }
     }
 }

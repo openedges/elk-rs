@@ -38,6 +38,7 @@ use super::json_importer::{
     parse_direction_option, resolve_property_optional, serde_json_map_is_sorted, write_i64,
     write_json_f64, write_json_str, write_point, write_u64,
 };
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 const MAX_NESTING_DEPTH: usize = 128;
 
@@ -1265,8 +1266,9 @@ impl<'a> StreamParser<'a> {
                             self.sc.pos += 1;
                         } else {
                             loop {
-                                let child_idx =
-                                    self.parse_node(Some(node.clone()), node_idx, depth + 1)?;
+                                let child_idx = ensure_sufficient_stack(|| {
+                                    self.parse_node(Some(node.clone()), node_idx, depth + 1)
+                                })?;
                                 local_children.push(child_idx);
                                 self.sc.skip_ws();
                                 match self.sc.peek()? {
@@ -1549,7 +1551,7 @@ impl<'a> StreamParser<'a> {
 
         for ci in children_start..children_start + children_len {
             let child_idx = self.graph.child_indices[ci];
-            self.attach_edges_dfs(child_idx)?;
+            ensure_sufficient_stack(|| self.attach_edges_dfs(child_idx))?;
         }
         Some(())
     }
@@ -1990,7 +1992,7 @@ impl<'a> StreamGraph<'a> {
                     out.push(b',');
                 }
                 let child_idx = self.child_indices[cs + i];
-                self.write_node(child_idx, out);
+                ensure_sufficient_stack(|| self.write_node(child_idx, out));
             }
             out.push(b']');
             first = false;

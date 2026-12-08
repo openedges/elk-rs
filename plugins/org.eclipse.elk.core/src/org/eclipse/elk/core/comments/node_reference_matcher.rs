@@ -8,6 +8,7 @@ use crate::org::eclipse::elk::core::comments::i_bounds_provider::IBoundsProvider
 use crate::org::eclipse::elk::core::comments::i_data_provider::IDataProvider;
 use crate::org::eclipse::elk::core::comments::i_matcher::IMatcher;
 use crate::org::eclipse::elk::core::util::Pair;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 type CommentTextProvider<C> = Rc<dyn Fn(&C) -> String>;
 type TargetNameProvider<T> = Rc<dyn Fn(&T) -> String>;
@@ -200,7 +201,7 @@ where
 
         if include_hierarchy {
             for sub_provider in data_provider.provide_sub_hierarchies() {
-                self.preprocess(&*sub_provider, true);
+                ensure_sufficient_stack(|| self.preprocess(&*sub_provider, true));
             }
         }
     }

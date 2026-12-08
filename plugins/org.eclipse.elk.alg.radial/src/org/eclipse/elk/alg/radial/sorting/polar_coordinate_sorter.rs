@@ -7,6 +7,7 @@ use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef;
 use crate::org::eclipse::elk::alg::radial::options::RadialOptions;
 use crate::org::eclipse::elk::alg::radial::radial_util::RadialUtil;
 use crate::org::eclipse::elk::alg::radial::sorting::{IDSorter, IRadialSorter};
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 const DEGREE_45: f64 = 0.25 * PI;
 const DEGREE_90: f64 = 0.5 * PI;
@@ -119,7 +120,9 @@ impl PolarCoordinateSorter {
                 Self::sort_with_offset(&mut node_successors, DEGREE_90);
             }
 
-            next_layer_id = Self::set_id_for_nodes(&mut node_successors, next_layer_id);
+            next_layer_id = ensure_sufficient_stack(|| {
+                Self::set_id_for_nodes(&mut node_successors, next_layer_id)
+            });
         }
         id
     }

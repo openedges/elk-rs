@@ -3,6 +3,7 @@ use org_eclipse_elk_graph::org::eclipse::elk::graph::util::elk_mutex::Mutex;
 
 use org_eclipse_elk_core::org::eclipse::elk::core::math::kvector::KVector;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::MapPropertyHolder;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 use super::{DCComponent, DCComponentRef, DCComponentWeak, DCElementRef};
 
@@ -12,6 +13,17 @@ pub struct DCGraph {
     components: Vec<DCComponentRef>,
     dimensions: KVector,
     inset: f64,
+}
+
+// The graph of a node is a property of the node, and the components of the graph (also through
+// the properties of the graph) hold the graphs of the nodes below: for a deep hierarchy, one drop
+// per level. Drop them on a stack with room for them.
+impl Drop for DCGraph {
+    fn drop(&mut self) {
+        let components = std::mem::take(&mut self.components);
+        let properties = std::mem::take(&mut self.properties);
+        ensure_sufficient_stack(move || drop((components, properties)));
+    }
 }
 
 impl DCGraph {

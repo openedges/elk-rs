@@ -7,6 +7,7 @@ use crate::org::eclipse::elk::alg::radial::intermediate::compaction::{
 use crate::org::eclipse::elk::alg::radial::options::RadialOptions;
 use crate::org::eclipse::elk::alg::radial::radial_util::RadialUtil;
 use crate::org::eclipse::elk::alg::radial::sorting::IRadialSorter;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 #[derive(Default)]
 pub struct RadialCompaction {
@@ -46,7 +47,7 @@ impl RadialCompaction {
             sorter.sort(&mut next_level_nodes);
         }
         self.last_radius = self.calculate_radius(root, &nodes[0]);
-        self.contract(root, next_level_nodes);
+        ensure_sufficient_stack(|| self.contract(root, next_level_nodes));
     }
 
     fn calculate_radius(&self, root: &ElkNodeRef, node: &ElkNodeRef) -> f64 {

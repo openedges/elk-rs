@@ -14,6 +14,7 @@ use crate::org::eclipse::elk::alg::radial::options::{AnnulusWedgeCriteria, Radia
 use crate::org::eclipse::elk::alg::radial::radial_layout_phases::RadialLayoutPhases;
 use crate::org::eclipse::elk::alg::radial::radial_util::RadialUtil;
 use crate::org::eclipse::elk::alg::radial::sorting::IRadialSorter;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 const CIRCLE_DEGREES: i32 = 360;
 const DEGREE_TO_RAD: f64 = PI / 180.0;
@@ -214,18 +215,20 @@ impl EadesRadial {
             };
             let child_wedge = s * soa.wedge_space[child_idx];
 
-            Self::position_nodes_soa(
-                soa,
-                child_idx,
-                root,
-                radius,
-                sorter,
-                successor_cache,
-                current_radius + radius,
-                alpha,
-                alpha + child_wedge,
-                optimal_offset,
-            );
+            ensure_sufficient_stack(|| {
+                Self::position_nodes_soa(
+                    soa,
+                    child_idx,
+                    root,
+                    radius,
+                    sorter,
+                    successor_cache,
+                    current_radius + radius,
+                    alpha,
+                    alpha + child_wedge,
+                    optimal_offset,
+                )
+            });
             alpha += child_wedge;
         }
     }

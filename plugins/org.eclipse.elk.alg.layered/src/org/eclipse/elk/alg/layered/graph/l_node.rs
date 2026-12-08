@@ -6,6 +6,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::math::kvector::KVector;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_side::PortSide;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::pair::Pair;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::Property;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 use org_eclipse_elk_core::org::eclipse::elk::core::options::port_constraints::PortConstraints;
 
@@ -594,6 +595,16 @@ impl LNode {
         })
     }
 
+}
+
+// A graph drops its nodes, and a node drops the graph nested in it: for a deep hierarchy, one call
+// per level. Drop the nested graph on a stack with room for it.
+impl Drop for LNode {
+    fn drop(&mut self) {
+        if let Some(nested_graph) = self.nested_graph.take() {
+            ensure_sufficient_stack(move || drop(nested_graph));
+        }
+    }
 }
 
 impl fmt::Display for LNode {

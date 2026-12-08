@@ -30,6 +30,7 @@ use org_eclipse_elk_graph::org::eclipse::elk::graph::{
 use super::json_adapter::{JsonAdapter, JsonId};
 use super::json_import_exception::{JsonImportError, JsonImportException};
 use super::layout_api::GlobalOptions;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 type JsonResult<T> = Result<T, JsonImportError>;
 
@@ -711,13 +712,15 @@ impl JsonImporter {
                                     index.nodes.get(&child_path)
                                 };
                                 if let Some(child_node) = child_ref {
-                                    self.write_node_object(
-                                        child_node,
-                                        child_obj,
-                                        &child_path,
-                                        index,
-                                        out,
-                                    );
+                                    ensure_sufficient_stack(|| {
+                                        self.write_node_object(
+                                            child_node,
+                                            child_obj,
+                                            &child_path,
+                                            index,
+                                            out,
+                                        )
+                                    });
                                 } else {
                                     write_json_value(out, item);
                                 }
@@ -1308,7 +1311,7 @@ impl JsonImporter {
         if let Some(children) = JsonAdapter::opt_json_array(json_obj, "children") {
             for child_value in children.iter() {
                 if let Some(child_obj) = child_value.as_object() {
-                    self.transform_edges(child_obj)?;
+                    ensure_sufficient_stack(|| self.transform_edges(child_obj))?;
                 }
             }
         }
@@ -3099,7 +3102,7 @@ impl JsonImporter {
         let ancestor = parent.as_ref().and_then(|p| self.shape_ancestor(p));
         let (dx, dy) = ancestor
             .as_ref()
-            .map(|a| self.resolve_global_xy(a))
+            .map(|a| ensure_sufficient_stack(|| self.resolve_global_xy(a)))
             .unwrap_or((0.0, 0.0));
         let (gx, gy) = (lx + dx, ly + dy);
         self.global_x_map.borrow_mut().insert(key, gx);
@@ -3543,7 +3546,7 @@ fn write_json_value(out: &mut Vec<u8>, v: &Value) {
                 if i > 0 {
                     out.push(b',');
                 }
-                write_json_value(out, item);
+                ensure_sufficient_stack(|| write_json_value(out, item));
             }
             out.push(b']');
         }

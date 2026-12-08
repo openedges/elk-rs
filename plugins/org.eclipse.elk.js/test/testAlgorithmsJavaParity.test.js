@@ -66,6 +66,12 @@ const errorCases = {
     'org.eclipse.elk.core.UnsupportedGraphException: Graph must not contain hyperedges.',
   force_port_without_side:
     'org.eclipse.elk.core.UnsupportedConfigurationException: Label and node size calculator can only be used with ports that have port sides assigned.',
+  // Java ends with `StringIndexOutOfBoundsException` in `FanProcessor`.
+  mrtree_fan_identifier_lengths:
+    'org.eclipse.elk.core.UnsupportedGraphException: Nodes with more than one parent give the nodes of a level identifiers of different lengths',
+  // Java ends with `StackOverflowError` in `NodePlacer.secondWalk`.
+  mrtree_sibling_cycle:
+    'org.eclipse.elk.core.UnsupportedGraphException: Nodes with more than one parent make the siblings of a level form a cycle',
   // Java ends with `StackOverflowError`.
   radial_cycle:
     'org.eclipse.elk.core.UnsupportedGraphException: The edges that can be reached from the root node form a cycle',
@@ -122,7 +128,7 @@ describe('Java reference cases of the other algorithms (ELK 0.12.2 parity)', () 
       .map((fileName) => fileName.replace('.input.json', ''))
       .sort();
     expect(inputs).toEqual(Object.keys(javaResults).sort());
-    expect(layoutCases).toHaveLength(14);
+    expect(layoutCases).toHaveLength(22);
     expect(Object.keys(errorCases).sort()).toEqual(
       Object.keys(javaResults).filter((name) => javaResults[name] !== 'layout').sort(),
     );

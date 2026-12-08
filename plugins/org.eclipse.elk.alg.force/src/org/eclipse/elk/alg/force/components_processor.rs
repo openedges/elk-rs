@@ -5,6 +5,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::{java_max, j
 
 use crate::org::eclipse::elk::alg::force::graph::{FEdgeId, FGraph, FNodeId};
 use crate::org::eclipse::elk::alg::force::options::{ForceOptions, InternalProperties};
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 pub struct ComponentsProcessor;
 
@@ -300,12 +301,32 @@ impl ComponentsProcessor {
 
             if let Some(src) = source_nid {
                 if src != nid {
-                    Self::dfs(src, Some(nid), graph, comp_nodes, comp_edges, visited, incidence);
+                    ensure_sufficient_stack(|| {
+                        Self::dfs(
+                            src,
+                            Some(nid),
+                            graph,
+                            comp_nodes,
+                            comp_edges,
+                            visited,
+                            incidence,
+                        )
+                    });
                 }
             }
             if let Some(tgt) = target_nid {
                 if tgt != nid {
-                    Self::dfs(tgt, Some(nid), graph, comp_nodes, comp_edges, visited, incidence);
+                    ensure_sufficient_stack(|| {
+                        Self::dfs(
+                            tgt,
+                            Some(nid),
+                            graph,
+                            comp_nodes,
+                            comp_edges,
+                            visited,
+                            incidence,
+                        )
+                    });
                 }
             }
             comp_edges.push(eid);

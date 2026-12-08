@@ -24,6 +24,7 @@ use crate::org::eclipse::elk::alg::layered::options::{
     GraphProperties, InternalProperties, LayeredOptions, PortType,
 };
 use crate::org::eclipse::elk::alg::layered::p5edges::orthogonal::OrthogonalRoutingGenerator;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 #[derive(Clone)]
 pub struct CrossHierarchyEdge {
@@ -306,12 +307,14 @@ impl CompoundGraphPreprocessor {
         for node in layerless_nodes {
             let nested_graph = node.lock().nested_graph();
             if let Some(nested_graph) = nested_graph {
-                let child_ports = self.transform_hierarchy_edges(
-                    &nested_graph,
-                    Some(node.clone()),
-                    cross_hierarchy_map,
-                    dummy_node_map,
-                );
+                let child_ports = ensure_sufficient_stack(|| {
+                    self.transform_hierarchy_edges(
+                        &nested_graph,
+                        Some(node.clone()),
+                        cross_hierarchy_map,
+                        dummy_node_map,
+                    )
+                });
                 contained_external_ports.extend(child_ports);
 
                 self.process_inside_self_loops(

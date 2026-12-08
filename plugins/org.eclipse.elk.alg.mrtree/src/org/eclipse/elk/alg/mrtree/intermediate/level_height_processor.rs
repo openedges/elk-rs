@@ -4,6 +4,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::util::IElkProgressMonitor;
 
 use crate::org::eclipse::elk::alg::mrtree::graph::{TGraphRef, TNodeRef};
 use crate::org::eclipse::elk::alg::mrtree::options::{InternalProperties, MrTreeOptions};
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 #[derive(Default)]
 pub struct LevelHeightProcessor {
@@ -81,6 +82,8 @@ impl LevelHeightProcessor {
 
         sub_task.done();
 
-        self.set_level_height(&mut next_level, progress_monitor, direction);
+        ensure_sufficient_stack(|| {
+            self.set_level_height(&mut next_level, progress_monitor, direction)
+        });
     }
 }

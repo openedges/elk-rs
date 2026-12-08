@@ -12,6 +12,7 @@ use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef;
 use crate::org::eclipse::elk::alg::vertiflex::internal_properties::InternalProperties;
 use crate::org::eclipse::elk::alg::vertiflex::vertiflex_layout_phases::VertiFlexLayoutPhases;
 use crate::org::eclipse::elk::alg::vertiflex::vertiflex_util::VertiFlexUtil;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 pub struct BendEdgeRouter;
 
@@ -76,7 +77,7 @@ impl BendEdgeRouter {
                 create_bend_point(&section, end_x, bend_height);
             }
 
-            Self::route_edges(&target, path);
+            ensure_sufficient_stack(|| Self::route_edges(&target, path));
         }
         path.pop();
     }

@@ -7,6 +7,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_phase::ILayoutP
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::layout_processor_configuration::LayoutProcessorConfiguration;
 use org_eclipse_elk_core::org::eclipse::elk::core::math::kvector::KVector;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::direction::Direction;
+use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::java_double_compare;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::{IElkProgressMonitor, Pair};
 
 use crate::org::eclipse::elk::alg::mrtree::graph::{TEdgeRef, TGraphRef, TNodeRef};
@@ -249,6 +250,8 @@ fn nd_level_max(nd: &FxHashMap<usize, NodeData>, node: &TNodeRef) -> f64 {
 struct IncidentEdge<'a> {
     edge: &'a TEdgeRef,
     cycle_inducing: bool,
+    /// The x coordinate of the source, by which Java `getAllIncomingEdges` sorts.
+    source_x: f64,
 }
 
 struct SpecialEdge<'a> {
@@ -299,7 +302,12 @@ fn classify_edges<'a>(
         let source_level = source_data.map(|d| d.level).unwrap_or(0);
         let target_level = target_data.map(|d| d.level).unwrap_or(0);
 
-        if source_level != target_level {
+        // Java compares the `Integer` levels of the two nodes with `!=`, by identity: the
+        // levels from -128 to 127 are cached objects, and two nodes have different objects for
+        // a larger level, so an edge within such a level counts as one between two levels.
+        let different_levels = source_level != target_level
+            || (!(-128..=127).contains(&source_level) && !Arc::ptr_eq(&source, &target));
+        if different_levels {
             // With index-named nodes and at most one incoming edge per target,
             // every source/target display-name pair is already unique.
             check_names |= !source_data.is_some_and(|d| d.name_is_index)
@@ -311,6 +319,7 @@ fn classify_edges<'a>(
             let entry = IncidentEdge {
                 edge,
                 cycle_inducing: dir_vec.dot_product(&edge_vec) <= 0.0,
+                source_x: source_pos.x,
             };
             if let Some(data) = source_data.filter(|data| !data.is_super_root) {
                 let target_coord = if direction.is_horizontal() {
@@ -366,22 +375,12 @@ fn build_level_nodes(
             levels[level as usize].push(node.clone());
         }
     }
-    // Pre-sort each level by position
+    // Pre-sort each level by position (Java `Double.compare`, a stable sort)
     for level_vec in &mut levels {
         if direction.is_horizontal() {
-            level_vec.sort_by(|a, b| {
-                nd_pos(nd, a)
-                    .y
-                    .partial_cmp(&nd_pos(nd, b).y)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            });
+            level_vec.sort_by(|a, b| java_double_compare(nd_pos(nd, a).y, nd_pos(nd, b).y));
         } else {
-            level_vec.sort_by(|a, b| {
-                nd_pos(nd, a)
-                    .x
-                    .partial_cmp(&nd_pos(nd, b).x)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            });
+            level_vec.sort_by(|a, b| java_double_compare(nd_pos(nd, a).x, nd_pos(nd, b).x));
         }
     }
     levels
@@ -514,8 +513,6 @@ impl EdgeRouter {
             let target_level = nd_level(nd, target);
             let level_diff = target_level - source_level;
             if level_diff > 1 {
-                // Track last bend point locally to avoid re-locking edge per level
-                let mut has_bends = false;
                 let source_pos = nd_pos(nd, source);
                 let target_pos = nd_pos(nd, target);
                 for cur_level in (source_level + 1)..target_level {
@@ -549,11 +546,16 @@ impl EdgeRouter {
                     }
 
                     if !next_level_nodes.is_empty() {
-                        // Use locally tracked state instead of locking edge
-                        let start = if has_bends {
-                            KVector::new() // matches what get_last() would return for placeholder
-                        } else {
-                            source_pos
+                        // Java: the last bend point, which the start points or an earlier level
+                        // of this edge placed, or else the position of the source.
+                        let start = {
+                            let guard = edge.lock();
+                            let bends = guard.bend_points_ref();
+                            if bends.is_empty() {
+                                source_pos
+                            } else {
+                                bends.get_last()
+                            }
                         };
 
                         let last_node = next_level_nodes.last().unwrap();
@@ -603,7 +605,6 @@ impl EdgeRouter {
                         bends.add_vector(KVector::new());
                         (first_index, second_index)
                     };
-                    has_bends = true;
 
                     let key = TreeUtil::get_unique_long(cur_level, index as i32);
                     let neighbor_one = if index == 0 {
@@ -853,16 +854,14 @@ impl EdgeRouter {
             }
             let outs = &mut incident[data.index].outgoing;
             if outs.len() > 1 {
+                // Java `getAllOutgoingEdges` sorts by the x coordinate of the target, and then
+                // the edges are sorted by their first point, the target: both sorts are stable.
                 if direction.is_horizontal() {
                     outs.sort_by(|a, b| {
-                        a.1.partial_cmp(&b.1)
-                            .unwrap_or(std::cmp::Ordering::Equal)
-                            .then_with(|| {
-                                a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal)
-                            })
+                        java_double_compare(a.1, b.1).then_with(|| java_double_compare(a.2, b.2))
                     });
                 } else {
-                    outs.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+                    outs.sort_by(|a, b| java_double_compare(a.1, b.1));
                 }
             }
             let compact_level_ascension = {
@@ -947,22 +946,25 @@ impl EdgeRouter {
             } else {
                 ins.clear();
                 ins.extend_from_slice(incoming);
-                // Sort by last bend point (bends may exist from start_points/special_edges)
-                if direction.is_horizontal() {
-                    ins.sort_by(|a, b| {
-                        TreeUtil::get_last_point(a.edge)
-                            .y
-                            .partial_cmp(&TreeUtil::get_last_point(b.edge).y)
-                            .unwrap_or(std::cmp::Ordering::Equal)
-                    });
-                } else {
-                    ins.sort_by(|a, b| {
-                        TreeUtil::get_last_point(a.edge)
-                            .x
-                            .partial_cmp(&TreeUtil::get_last_point(b.edge).x)
-                            .unwrap_or(std::cmp::Ordering::Equal)
-                    });
-                }
+                // Java `getAllIncomingEdges` sorts by the x coordinate of the source, and then
+                // the edges are sorted by their last point (bends may exist from the start
+                // points and the special edges); both sorts are stable.
+                ins.sort_by(|a, b| java_double_compare(a.source_x, b.source_x));
+                let mut keyed: Vec<(f64, IncidentEdge<'_>)> = ins
+                    .iter()
+                    .map(|entry| {
+                        let last = TreeUtil::get_last_point(entry.edge);
+                        let key = if direction.is_horizontal() {
+                            last.y
+                        } else {
+                            last.x
+                        };
+                        (key, *entry)
+                    })
+                    .collect();
+                keyed.sort_by(|a, b| java_double_compare(a.0, b.0));
+                ins.clear();
+                ins.extend(keyed.into_iter().map(|(_, entry)| entry));
                 ins.as_slice()
             };
 

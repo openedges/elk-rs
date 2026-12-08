@@ -5,6 +5,7 @@ use crate::org::eclipse::elk::alg::common::spore::node::Node;
 use crate::org::eclipse::elk::alg::common::tree::Tree;
 use crate::org::eclipse::elk::alg::common::utils::SVGImage;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::java_math::guava_fuzzy_compare;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 pub struct DepthFirstCompaction;
 
@@ -31,7 +32,7 @@ fn compact_tree(
     // Only shared access is needed here; the tree is traversed single-threaded.
     let root = unsafe { &*root_ptr };
     for child in &mut tree.children {
-        compact_tree(child, root_ptr, orthogonal, svg);
+        ensure_sufficient_stack(|| compact_tree(child, root_ptr, orthogonal, svg));
     }
 
     for idx in 0..tree.children.len() {
@@ -88,8 +89,9 @@ fn get_min_underlap(
 
     for c in &tree.children {
         if !std::ptr::eq(c, child) {
-            min_underlap =
-                min_underlap.min(get_min_underlap(c, child, min_underlap, compaction_vector));
+            min_underlap = min_underlap.min(ensure_sufficient_stack(|| {
+                get_min_underlap(c, child, min_underlap, compaction_vector)
+            }));
         }
     }
 
@@ -138,12 +140,9 @@ fn min_underlap_with_subtree(
             min_underlap = min_underlap.min(root.distance(c, compaction_vector));
         }
 
-        min_underlap = min_underlap.min(min_underlap_with_subtree(
-            root,
-            child,
-            min_underlap,
-            compaction_vector,
-        ));
+        min_underlap = min_underlap.min(ensure_sufficient_stack(|| {
+            min_underlap_with_subtree(root, child, min_underlap, compaction_vector)
+        }));
     }
 
     min_underlap
@@ -152,7 +151,7 @@ fn min_underlap_with_subtree(
 fn translate_subtree(tree: &mut Tree<Node>, compaction_vector: &KVector) {
     tree.node.translate(compaction_vector);
     for child in &mut tree.children {
-        translate_subtree(child, compaction_vector);
+        ensure_sufficient_stack(|| translate_subtree(child, compaction_vector));
     }
 }
 
@@ -183,7 +182,7 @@ fn draw_tree(tree: &Tree<Node>, svg: &mut SVGImage, mark: Option<&Tree<Node>>) {
                 "stroke=\"blue\" stroke-width=\"2\"",
             );
         }
-        draw_tree(child, svg, mark);
+        ensure_sufficient_stack(|| draw_tree(child, svg, mark));
     }
 }
 

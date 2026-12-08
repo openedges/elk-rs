@@ -1,8 +1,38 @@
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct OutlineNode {
     relative_x: f64,
     absolute_y: f64,
     next: Option<Box<OutlineNode>>,
+}
+
+// The outline of a deep tree is a long list: copy and drop it with a loop, not one call per node.
+impl Clone for OutlineNode {
+    fn clone(&self) -> Self {
+        let mut points = Vec::new();
+        let mut current = Some(self);
+        while let Some(node) = current {
+            points.push((node.relative_x, node.absolute_y));
+            current = node.next();
+        }
+        let mut next = None;
+        for (relative_x, absolute_y) in points.into_iter().rev() {
+            next = Some(Box::new(OutlineNode {
+                relative_x,
+                absolute_y,
+                next,
+            }));
+        }
+        *next.expect("an outline has a node")
+    }
+}
+
+impl Drop for OutlineNode {
+    fn drop(&mut self) {
+        let mut next = self.next.take();
+        while let Some(mut node) = next {
+            next = node.next.take();
+        }
+    }
 }
 
 impl OutlineNode {

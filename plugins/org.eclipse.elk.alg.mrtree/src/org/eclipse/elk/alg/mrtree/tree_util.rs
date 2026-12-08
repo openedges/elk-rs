@@ -7,6 +7,90 @@ use org_eclipse_elk_core::org::eclipse::elk::core::options::direction::Direction
 
 use crate::org::eclipse::elk::alg::mrtree::graph::{TEdgeRef, TGraphRef, TNodeRef};
 use crate::org::eclipse::elk::alg::mrtree::options::{InternalProperties, MrTreeOptions};
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
+
+/// Java walks a node once for every path from the root to it. A DAG can have so many paths that
+/// Java takes minutes or runs out of memory; the layout fails instead. A tree has one path to
+/// each node and never fails.
+const MAX_PATHS: u64 = 10_000_000;
+
+pub(crate) const LEVEL_CYCLE_MESSAGE: &str = "org.eclipse.elk.core.UnsupportedGraphException: \
+     The edges of the tree form a cycle, so its levels do not end.";
+const TOO_MANY_PATHS_MESSAGE: &str = "org.eclipse.elk.core.UnsupportedGraphException: Nodes \
+     with more than one parent give the tree too many paths from its root to lay it out.";
+
+/// Checks the walk from `root` along `successors` over the nodes `0..node_count`, which Java
+/// makes visiting a node once for every path to it. Fails with `cycle_message` if the walk does
+/// not end, and if it visits more than `MAX_PATHS` nodes.
+pub(crate) fn check_paths<'a>(
+    node_count: usize,
+    root: usize,
+    successors: impl Fn(usize) -> &'a [usize],
+    cycle_message: &str,
+) -> PathWalk {
+    // Depth-first search in post order: 0 not seen, 1 on the path, 2 done.
+    let mut state = vec![0u8; node_count];
+    let mut post_order: Vec<usize> = Vec::with_capacity(node_count);
+    let mut stack: Vec<(usize, usize)> = vec![(root, 0)];
+    let mut reached_again = false;
+    state[root] = 1;
+    while let Some(top) = stack.last_mut() {
+        let (node, position) = *top;
+        let Some(&successor) = successors(node).get(position) else {
+            state[node] = 2;
+            post_order.push(node);
+            stack.pop();
+            continue;
+        };
+        top.1 += 1;
+        match state[successor] {
+            0 => {
+                state[successor] = 1;
+                stack.push((successor, 0));
+            }
+            1 => panic!("{cycle_message}"),
+            _ => reached_again = true,
+        }
+    }
+    // In a tree, each node has one path from the root.
+    if !reached_again {
+        return PathWalk {
+            visits: post_order.len() as u64,
+            post_order,
+        };
+    }
+
+    // The number of paths from the root to each node, in topological order.
+    let mut paths = vec![0u64; node_count];
+    paths[root] = 1;
+    let mut total = 0u64;
+    for &node in post_order.iter().rev() {
+        total = total.saturating_add(paths[node]);
+        for &successor in successors(node) {
+            paths[successor] = paths[successor].saturating_add(paths[node]);
+        }
+    }
+    check_visits(total, node_count);
+    PathWalk {
+        visits: total,
+        post_order,
+    }
+}
+
+/// The result of [`check_paths`].
+pub(crate) struct PathWalk {
+    /// The number of visits of the walk: the number of paths from the root to each node, summed.
+    pub(crate) visits: u64,
+    /// The nodes that the walk reaches, each after the nodes that it leads to.
+    pub(crate) post_order: Vec<usize>,
+}
+
+/// Fails if a walk over `node_count` nodes has visited them more than `MAX_PATHS` times.
+pub(crate) fn check_visits(visits: u64, node_count: usize) {
+    if visits > MAX_PATHS && visits > node_count as u64 {
+        panic!("{TOO_MANY_PATHS_MESSAGE}");
+    }
+}
 
 pub struct TreeUtil;
 
@@ -51,7 +135,7 @@ impl TreeUtil {
         }
         let parent = node.lock().parent();
         if let Some(parent) = parent {
-            return Self::root_distance(&parent, root) + 1;
+            return ensure_sufficient_stack(|| Self::root_distance(&parent, root)) + 1;
         }
         0
     }
@@ -119,7 +203,7 @@ impl TreeUtil {
         }
         let mut nodes = Vec::new();
         for child in children {
-            nodes.extend(Self::get_subtree(&child));
+            nodes.extend(ensure_sufficient_stack(|| Self::get_subtree(&child)));
         }
         nodes.push(node.clone());
         nodes
@@ -353,7 +437,7 @@ impl TreeUtil {
                 let guard = node.lock();
                 next_level.extend(guard.children_copy());
             }
-            return Self::get_left_most(&next_level, depth - 1);
+            return ensure_sufficient_stack(|| Self::get_left_most(&next_level, depth - 1));
         }
 
         if depth < 0 {
@@ -363,7 +447,7 @@ impl TreeUtil {
                 next_level.extend(guard.children_copy());
             }
             if !next_level.is_empty() {
-                return Self::get_left_most(&next_level, depth);
+                return ensure_sufficient_stack(|| Self::get_left_most(&next_level, depth));
             }
         }
 

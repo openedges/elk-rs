@@ -12,6 +12,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::util::{ElkUtil, IElkProgressM
 use crate::org::eclipse::elk::alg::spore::graph::Graph;
 use crate::org::eclipse::elk::alg::spore::p2processingorder::cost_function::GraphCostFunction;
 use crate::org::eclipse::elk::alg::spore::spore_phases::SPOrEPhases;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 pub struct MinSTPhase {
     node_map: HashMap<KVector, Node>,
@@ -94,7 +95,7 @@ fn add_node(root: &mut Tree<Node>, t_tree: &Tree<KVector>, node_map: &HashMap<KV
     for child in &t_tree.children {
         if let Some(node) = node_map.get(&child.node) {
             let mut child_tree = Tree::new(node.clone());
-            add_node(&mut child_tree, child, node_map);
+            ensure_sufficient_stack(|| add_node(&mut child_tree, child, node_map));
             root.children.push(child_tree);
         }
     }

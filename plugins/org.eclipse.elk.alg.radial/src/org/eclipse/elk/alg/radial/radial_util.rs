@@ -17,6 +17,7 @@ use org_eclipse_elk_graph::org::eclipse::elk::graph::{ElkConnectableShapeRef, El
 use crate::org::eclipse::elk::alg::radial::internal_properties::InternalProperties;
 use crate::org::eclipse::elk::alg::radial::options::AnnulusWedgeCriteria;
 use crate::org::eclipse::elk::alg::radial::p1position::wedge::AnnulusWedgeByNodeSpace;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 pub struct RadialUtil;
 
@@ -140,7 +141,7 @@ impl RadialUtil {
 
     pub fn find_root_of_node(node: &ElkNodeRef) -> ElkNodeRef {
         match Self::get_tree_parent(node) {
-            Some(parent) => Self::find_root_of_node(&parent),
+            Some(parent) => ensure_sufficient_stack(|| Self::find_root_of_node(&parent)),
             None => node.clone(),
         }
     }
@@ -204,7 +205,7 @@ impl RadialUtil {
         }
         let successors = Self::get_successors(node);
         for child in &successors {
-            Self::build_successors_recursive(child, successor_cache);
+            ensure_sufficient_stack(|| Self::build_successors_recursive(child, successor_cache));
         }
         successor_cache.insert(key, successors);
     }
@@ -267,7 +268,14 @@ impl RadialUtil {
         let child_space = successors
             .iter()
             .map(|child| {
-                Self::build_caches_recursive(child, wedge_criteria, successor_cache, wedge_cache)
+                ensure_sufficient_stack(|| {
+                    Self::build_caches_recursive(
+                        child,
+                        wedge_criteria,
+                        successor_cache,
+                        wedge_cache,
+                    )
+                })
             })
             .sum();
         let space = match wedge_criteria {
@@ -317,7 +325,8 @@ impl RadialUtil {
             let diameter = (width * width + height * height).sqrt();
             largest_child_size = largest_child_size.max(diameter);
 
-            let largest_child = Self::find_largest_node_in_graph(&child);
+            let largest_child =
+                ensure_sufficient_stack(|| Self::find_largest_node_in_graph(&child));
             largest_child_size = largest_child_size.max(largest_child);
         }
         largest_child_size

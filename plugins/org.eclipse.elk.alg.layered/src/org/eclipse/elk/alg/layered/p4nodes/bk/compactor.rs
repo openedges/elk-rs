@@ -14,6 +14,7 @@ use super::neighborhood_information::NeighborhoodInformation;
 use super::threshold_strategy::{
     NullThresholdStrategy, SimpleThresholdStrategy, ThresholdStrategy,
 };
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 static BK_REVERSE_SINK_QUEUE: LazyLock<bool> =
     LazyLock::new(|| std::env::var_os("ELK_BK_REVERSE_SINK_QUEUE").is_some());
@@ -95,7 +96,7 @@ impl BKCompactor {
             if let Some(neighbor_id) = neighbor_opt {
                 let neighbor_root = bal.root[neighbor_id];
 
-                self.place_block(neighbor_root, bal, ni);
+                ensure_sufficient_stack(|| self.place_block(neighbor_root, bal, ni));
 
                 thresh = self
                     .threshold_strategy

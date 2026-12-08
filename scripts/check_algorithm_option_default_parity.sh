@@ -112,6 +112,10 @@ java_unknown_mode_file="$tmp_dir/java_unknown_mode.tsv"
                 if (compact ~ /Property</ && match(static_buf, /"org\.eclipse\.elk[^"]+"/)) {
                     id = substr(static_buf, RSTART + 1, RLENGTH - 2)
                     property_id[static_name_pending] = id
+                } else if (match(compact, /Property::from_property\([A-Za-z_][A-Za-z0-9_]*::[A-Z0-9_]+/)) {
+                    # Java `new Property<>(CoreOptions.X, default)`: the id of the other property.
+                    id = substr(compact, RSTART + 24, RLENGTH - 24)
+                    property_id[static_name_pending] = "@alias:" id
                 }
 
                 in_static = 0

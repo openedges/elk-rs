@@ -8,6 +8,7 @@ use crate::org::eclipse::elk::alg::mrtree::options::{
     InternalProperties, MrTreeOptions, OrderWeighting,
 };
 use crate::org::eclipse::elk::alg::mrtree::tree_layout_phases::TreeLayoutPhases;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 pub struct NodeOrderer {
     weighting: OrderWeighting,
@@ -67,22 +68,18 @@ impl ILayoutPhase<TreeLayoutPhases, TGraphRef> for NodeOrderer {
 
     fn get_layout_processor_configuration(
         &self,
-        graph: &TGraphRef,
+        _graph: &TGraphRef,
     ) -> Option<LayoutProcessorConfiguration<TreeLayoutPhases, TGraphRef>> {
         let mut config = LayoutProcessorConfiguration::create();
+        // Java runs the fan processor for every weighting; for the model order it only fails
+        // where Java fails.
         config
             .before(TreeLayoutPhases::P2NodeOrdering)
-            .add(std::sync::Arc::new(IntermediateProcessorStrategy::RootProc));
-
-        // FanProc only needed for Fan/Descendants/Constraint weighting (not ModelOrder)
-        let weighting = {
-            let g = graph.lock();
-            g.get_property(MrTreeOptions::WEIGHTING).unwrap_or(OrderWeighting::ModelOrder)
-        };
-        if weighting != OrderWeighting::ModelOrder {
-            config.add(std::sync::Arc::new(IntermediateProcessorStrategy::FanProc));
-        }
-        config.add(std::sync::Arc::new(IntermediateProcessorStrategy::LevelProc));
+            .add(std::sync::Arc::new(IntermediateProcessorStrategy::RootProc))
+            .add(std::sync::Arc::new(IntermediateProcessorStrategy::FanProc))
+            .add(std::sync::Arc::new(
+                IntermediateProcessorStrategy::LevelProc,
+            ));
         Some(config)
     }
 }
@@ -151,12 +148,13 @@ impl NodeOrderer {
                 }
                 pos += 1;
 
-                let mut children = parent
-                    .lock().children_copy();
-                self.order_level_fan_descendants(
-                    &mut children,
-                    progress_monitor.sub_task(1.0 / size as f32),
-                );
+                let mut children = parent.lock().children_copy();
+                ensure_sufficient_stack(|| {
+                    self.order_level_fan_descendants(
+                        &mut children,
+                        progress_monitor.sub_task(1.0 / size as f32),
+                    )
+                });
 
                 // Pre-extract position keys to avoid locks in comparator
                 {
@@ -249,8 +247,10 @@ impl NodeOrderer {
                 let node_guard = node.lock();
                 node_guard.get_property(MrTreeOptions::POSITION_CONSTRAINT).unwrap_or(-1)
             };
+            // Java compares the position with the size of `inBoundNodes`, which shrinks as
+            // nodes are placed, not with the size of the level.
             if target_pos >= 0
-                && target_pos < len as i32
+                && (target_pos as usize) < in_bound_nodes.len()
                 && sorted_nodes[target_pos as usize].is_none()
             {
                 sorted_nodes[target_pos as usize] = Some(node);
@@ -340,12 +340,13 @@ impl NodeOrderer {
 
         let size = inners.len().max(1);
         for parent in inners {
-            let mut children = parent
-                .lock().children_copy();
-            self.order_level_constraint(
-                &mut children,
-                progress_monitor.sub_task(1.0 / size as f32),
-            );
+            let mut children = parent.lock().children_copy();
+            ensure_sufficient_stack(|| {
+                self.order_level_constraint(
+                    &mut children,
+                    progress_monitor.sub_task(1.0 / size as f32),
+                )
+            });
             // Pre-extract position keys to avoid locks in comparator
             {
                 let pos_keys: Vec<i32> = children

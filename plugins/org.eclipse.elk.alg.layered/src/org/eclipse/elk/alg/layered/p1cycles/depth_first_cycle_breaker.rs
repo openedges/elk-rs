@@ -9,6 +9,7 @@ use crate::org::eclipse::elk::alg::layered::graph::{LEdge, LGraph, LNodeRef};
 use crate::org::eclipse::elk::alg::layered::intermediate::IntermediateProcessorStrategy;
 use crate::org::eclipse::elk::alg::layered::options::InternalProperties;
 use crate::org::eclipse::elk::alg::layered::LayeredPhases;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 static INTERMEDIATE_PROCESSING_CONFIGURATION: LazyLock<
     LayoutProcessorConfiguration<LayeredPhases, LGraph>,
@@ -64,7 +65,7 @@ impl DepthFirstCycleBreaker {
             if target_index < self.active.len() && self.active[target_index] {
                 self.edges_to_reverse.push(edge);
             } else {
-                self.dfs(&target_node);
+                ensure_sufficient_stack(|| self.dfs(&target_node));
             }
         }
 

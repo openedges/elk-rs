@@ -344,3 +344,32 @@ describe('hierarchical layered parity with ELK 0.12.2', () => {
     }
   });
 });
+
+// A hierarchy of `depth` levels: each node holds a sibling of the next one and the next one, with
+// an edge between the two.
+function deepHierarchy(depth) {
+  const innermost = { id: `n${depth}`, width: 10, height: 10 };
+  let node = innermost;
+  for (let level = depth - 1; level >= 0; level--) {
+    node = {
+      id: `n${level}`,
+      width: 10,
+      height: 10,
+      children: [{ id: `s${level}`, width: 10, height: 10 }, node],
+      edges: [{ id: `e${level}`, sources: [`s${level}`], targets: [`n${level + 1}`] }],
+    };
+  }
+  return { id: 'root', children: [node] };
+}
+
+describe('hierarchy deeper than 63 levels with global layout options', () => {
+  // `serde_json` reads 128 levels of nesting by default; with global options the graph is read
+  // into JSON values, which failed with `recursion limit exceeded`. elkjs lays it out.
+  it('lays out like elkjs on every backend', async () => {
+    const options = { layoutOptions: { 'elk.direction': 'DOWN' } };
+    const reference = await elkjs.layout(deepHierarchy(100), options);
+    for (const [, elk] of backends) {
+      expectGeometryCloseTo(await elk.layout(deepHierarchy(100), options), reference);
+    }
+  });
+});

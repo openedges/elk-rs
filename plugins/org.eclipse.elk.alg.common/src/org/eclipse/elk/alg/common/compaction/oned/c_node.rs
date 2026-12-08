@@ -17,6 +17,20 @@ pub struct CNode {
     pub start_pos: f64,
 }
 
+// A node holds the nodes it constrains, so the last owner of a long chain of constraints (such as
+// the nodes of a long path compacted by post-compaction) drops one node per link. Drop the chain
+// in a loop instead of recursively.
+impl Drop for CNode {
+    fn drop(&mut self) {
+        let mut pending = std::mem::take(&mut self.constraints);
+        while let Some(node) = pending.pop() {
+            if let Ok(node) = Rc::try_unwrap(node) {
+                pending.append(&mut node.into_inner().constraints);
+            }
+        }
+    }
+}
+
 impl CNode {
     pub fn create(graph: &CGraphRef, hitbox: ElkRectangle) -> CNodeRef {
         let node = Rc::new(RefCell::new(CNode {

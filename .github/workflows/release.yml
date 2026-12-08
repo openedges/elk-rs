@@ -157,6 +157,9 @@ jobs:
           toolchain: ${{ needs.preflight.outputs.rust }}
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ needs.preflight.outputs.node }}
       - name: Install wasm-pack
         run: cargo install wasm-pack --locked
       - name: Build the WASM bundle of the main package
@@ -171,6 +174,7 @@ jobs:
           wasm-pack build --target nodejs --out-dir ../org.eclipse.elk.js/dist/wasm-node --release
           rm -f ../org.eclipse.elk.js/dist/wasm/.gitignore ../org.eclipse.elk.js/dist/wasm/package.json
           rm -f ../org.eclipse.elk.js/dist/wasm-node/.gitignore ../org.eclipse.elk.js/dist/wasm-node/package.json
+          node ../org.eclipse.elk.js/scripts/patch-wasm-glue.js ../org.eclipse.elk.js/dist
           ls -l ../org.eclipse.elk.js/dist/wasm ../org.eclipse.elk.js/dist/wasm-node
       - uses: actions/upload-artifact@v7
         with:
@@ -178,7 +182,40 @@ jobs:
           path: plugins/org.eclipse.elk.js/dist/
           if-no-files-found: error
 
+  # The bundle that is published replaces an instance after a failed layout. A job of its own, on
+  # the uploaded bundle, so that the test dependencies cannot change what is published.
+  wasm-test:
+    name: WASM bundle after failed layouts
+    needs: [preflight, wasm]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ needs.preflight.outputs.node }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: wasm
+          path: plugins/org.eclipse.elk.js/dist
+      # From the lock file, without the platform packages: it does not list them, and those of this
+      # version are not on the registry before this release.
+      - name: Install the test dependencies
+        working-directory: plugins/org.eclipse.elk.js
+        run: |
+          node -e "
+            const fs = require('fs');
+            for (const file of ['package.json', 'package-lock.json']) {
+              const json = JSON.parse(fs.readFileSync(file, 'utf8'));
+              delete (file === 'package.json' ? json : json.packages['']).optionalDependencies;
+              fs.writeFileSync(file, JSON.stringify(json, null, 2) + '\n');
+            }"
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Test the WASM bundle
+        working-directory: plugins/org.eclipse.elk.js
+        run: npx vitest run test/testWasmStackAfterErrors.test.js
+
   # A manual run rehearses the publish scripts (`--dry-run`) for whatever it was not asked to publish.
+  # Publishes nothing, so does not wait for `wasm-test`, whose failure fails the run anyway.
   rehearsal:
     name: dry run
     needs: [preflight, binaries, wasm]
@@ -218,7 +255,7 @@ jobs:
   # file and the `npm` environment, and npm attaches provenance to what it publishes.
   publish-npm:
     name: npm
-    needs: [preflight, binaries, wasm]
+    needs: [preflight, binaries, wasm, wasm-test]
     if: needs.preflight.outputs.publish == 'true' || inputs.publish_npm
     runs-on: ubuntu-latest
     environment: npm
@@ -258,6 +295,8 @@ jobs:
 
   # crates.io through Trusted Publishing: each crate trusts this repository, this file and the
   # `crates-io` environment; the auth action turns the OIDC identity into a 30-minute token.
+  # Does not wait for the npm bundles (`binaries`, `wasm`, `wasm-test`): the crates do not contain
+  # them, so a tag whose bundle fails can still publish its crates.
   publish-crates:
     name: crates.io
     needs: preflight

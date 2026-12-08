@@ -10,10 +10,12 @@ use crate::org::eclipse::elk::graph::{
 
 pub mod elk_mutex;
 mod graph_identifier_generator;
+pub mod stack;
 
 use self::elk_mutex::Mutex;
 
 pub use graph_identifier_generator::GraphIdentifierGenerator;
+pub use stack::{ensure_layout_stack, ensure_sufficient_stack, run_on_new_stack};
 
 pub struct ElkReflect;
 

@@ -7,6 +7,7 @@ use crate::org::eclipse::elk::alg::layered::graph::{
     LEdgeRef, LGraph, LGraphRef, LNode, LNodeRef, Layer, LayerRef,
 };
 use crate::org::eclipse::elk::alg::layered::options::LayeredOptions;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 pub struct HighDegreeNodeLayeringProcessor {
     degree_threshold: i32,
@@ -252,7 +253,9 @@ impl HighDegreeNodeLayeringProcessor {
             let Some(other) = other_node(&edge, root) else {
                 return -1;
             };
-            let subtree_height = self.is_tree_root(&other, ancestor_edges, descendant_edges);
+            let subtree_height = ensure_sufficient_stack(|| {
+                self.is_tree_root(&other, ancestor_edges, descendant_edges)
+            });
             if subtree_height == -1 {
                 return -1;
             }
@@ -282,7 +285,7 @@ fn move_tree(root: &LNodeRef, edges: EdgeSelector, layers: &[LayerRef]) {
         let Some(other) = other_node(&edge, root) else {
             continue;
         };
-        move_tree(&other, edges, &layers[1..]);
+        ensure_sufficient_stack(|| move_tree(&other, edges, &layers[1..]));
     }
 }
 

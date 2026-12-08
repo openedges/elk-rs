@@ -15,6 +15,7 @@ use org_eclipse_elk_graph::org::eclipse::elk::graph::{
 use crate::org::eclipse::elk::alg::radial::p2routing::IRadialEdgeRouter;
 use crate::org::eclipse::elk::alg::radial::radial_layout_phases::RadialLayoutPhases;
 use crate::org::eclipse::elk::alg::radial::radial_util::RadialUtil;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 /// Pre-extracted node geometry: (center_x, center_y, width, height)
 type NodeGeom = (f64, f64, f64, f64);
@@ -111,7 +112,7 @@ impl StraightLineEdgeRouter {
                 section_mut.set_end_y(target_y);
             }
 
-            Self::route_edges_cached(&target, geom);
+            ensure_sufficient_stack(|| Self::route_edges_cached(&target, geom));
         }
     }
 }

@@ -1,0 +1,110 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "mrtree",
+    "elk.mrtree.weighting": "MODEL_ORDER",
+    "elk.direction": "DOWN",
+    "elk.mrtree.edgeRoutingMode": "AVOID_OVERLAP",
+    "elk.mrtree.searchOrder": "DFS",
+    "elk.mrtree.compaction": true,
+    "elk.mrtree.edgeEndTextureLength": 20,
+    "elk.spacing.nodeNode": 20,
+    "elk.spacing.edgeNode": 3
+  },
+  "children": [
+    {
+      "id": "n0",
+      "width": 0,
+      "height": 10
+    },
+    {
+      "id": "n1",
+      "width": 0,
+      "height": 15
+    },
+    {
+      "id": "n2",
+      "width": 10,
+      "height": 10
+    },
+    {
+      "id": "n3",
+      "width": 0,
+      "height": 10
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n2"
+      ]
+    },
+    {
+      "id": "e1",
+      "sources": [
+        "n1"
+      ],
+      "targets": [
+        "n3"
+      ]
+    },
+    {
+      "id": "e2",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n2"
+      ]
+    },
+    {
+      "id": "e3",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n3"
+      ]
+    },
+    {
+      "id": "e4",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n3"
+      ]
+    },
+    {
+      "id": "e5",
+      "sources": [
+        "n1"
+      ],
+      "targets": [
+        "n0"
+      ]
+    },
+    {
+      "id": "e6",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n1"
+      ]
+    },
+    {
+      "id": "e7",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n3"
+      ]
+    }
+  ]
+}

@@ -5,6 +5,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use org_eclipse_elk_core::org::eclipse::elk::core::alg::i_layout_processor::ILayoutProcessor;
 use org_eclipse_elk_core::org::eclipse::elk::core::options::core_options::CoreOptions;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::IElkProgressMonitor;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef;
 
 use crate::org::eclipse::elk::alg::radial::intermediate::compaction::AbstractRadiusExtensionCompaction;
@@ -73,128 +74,16 @@ impl RadiusExtensionOverlapRemoval {
             );
         }
 
-        // Analytical O(n) jump: each node moves strictly along its fixed unit ray from root
-        // by `step` per iteration. Compute the exact minimum number of steps required to
-        // separate all currently overlapping adjacent pairs, jump to `k_max - 2`, and finish
-        // with the exact iterative check so we never overshoot. Java moves one step at a time
-        // and computes the direction again from the rounded position, so the positions after
-        // a jump can differ from Java's in the last bits (`TESTING.md` § 4.5).
-        if !repeated
-            && n >= 2
-            && step > 0.0
-            && AbstractRadiusExtensionCompaction::overlap_layer_soa_from(
-                &xs,
-                &ys,
-                &ws,
-                &hs,
-                spacing,
-                &mut overlap_hint,
-            )
-        {
-            let mut ux = Vec::with_capacity(n);
-            let mut uy = Vec::with_capacity(n);
-            let mut all_finite = true;
-            for i in 0..n {
-                let cx = xs[i] + ws[i] / 2.0;
-                let cy = ys[i] + hs[i] / 2.0;
-                let dx = cx - root_cx;
-                let dy = cy - root_cy;
-                let len = (dx * dx + dy * dy).sqrt();
-                let factor = step / len;
-                let vx = dx * factor;
-                let vy = dy * factor;
-                if !vx.is_finite() || !vy.is_finite() {
-                    all_finite = false;
-                    break;
-                }
-                ux.push(vx);
-                uy.push(vy);
-            }
-            if all_finite {
-                #[inline]
-                fn steps_to_separate_1d(a: f64, b: f64, lo: f64, hi: f64) -> usize {
-                    if !(a > lo && a < hi) {
-                        return 0;
-                    }
-                    let mut needed = if b > 0.0 {
-                        (hi - a) / b
-                    } else if b < 0.0 {
-                        (lo - a) / b
-                    } else {
-                        return 10_000;
-                    };
-                    // The corner test also separates a pair when its left or
-                    // top coordinates coincide. Do not jump past that crossing.
-                    let crossing = -a / b;
-                    if crossing > 0.0 {
-                        needed = needed.min(crossing);
-                    }
-                    if needed.is_nan() || needed <= 0.0 {
-                        0
-                    } else if !needed.is_finite() || needed >= 10_000.0 {
-                        10_000
-                    } else {
-                        needed.ceil() as usize
-                    }
-                }
-
-                let half_s = spacing / 2.0;
-                let mut k_max = 0usize;
-                for i in 0..n {
-                    let j = if i + 1 < n { i + 1 } else { 0 };
-                    // Gate on the exact overlap_layer_soa_from predicate so non-overlapping
-                    // pairs never contribute to k_max (even under 1-ULP boundary rounding).
-                    let x1 = xs[i] - half_s;
-                    let y1 = ys[i] - half_s;
-                    let w1 = ws[i] + spacing;
-                    let h1 = hs[i] + spacing;
-                    let x2 = xs[j] - half_s;
-                    let y2 = ys[j] - half_s;
-                    let w2 = ws[j] + spacing;
-                    let h2 = hs[j] + spacing;
-                    if !AbstractRadiusExtensionCompaction::overlap_bounds(
-                        (x1, y1, w1, h1),
-                        (x2, y2, w2, h2),
-                    ) {
-                        continue;
-                    }
-                    // x1 < x2 + w2  <=>  xs[i] - xs[j] < +(ws[j] + spacing)
-                    // x2 < x1 + w1  <=>  xs[i] - xs[j] > -(ws[i] + spacing)
-                    let kx = steps_to_separate_1d(
-                        xs[i] - xs[j],
-                        ux[i] - ux[j],
-                        -(ws[i] + spacing),
-                        ws[j] + spacing,
-                    );
-                    if kx == 0 {
-                        continue;
-                    }
-                    let ky = steps_to_separate_1d(
-                        ys[i] - ys[j],
-                        uy[i] - uy[j],
-                        -(hs[i] + spacing),
-                        hs[j] + spacing,
-                    );
-                    if ky == 0 {
-                        continue;
-                    }
-                    let k_pair = kx.min(ky);
-                    if k_pair > k_max {
-                        k_max = k_pair;
-                    }
-                }
-
-                let k_jump = k_max.min(10_000).saturating_sub(2);
-                if k_jump >= 4 {
-                    let kf = k_jump as f64;
-                    for i in 0..n {
-                        xs[i] += kf * ux[i];
-                        ys[i] += kf * uy[i];
-                    }
-                }
-            }
-        }
-
+        // Analytical O(n) jump: each node moves along its ray from the root by `step` per round.
+        // Estimate the rounds until every overlapping adjacent pair separates, jump to two rounds
+        // before (at most `FIRST_JUMP_ROUNDS`), and finish with the exact iterative check so we
+        // never overshoot. Java moves one step at a time and computes the direction again from
+        // the rounded position, so the positions after a jump can differ from Java's in the last
+        // bits (`TESTING.md` § 4.5). Where the rounds left would move more than
+        // `ROUND_BY_ROUND_MOVES` nodes, the next estimate jumps over all of them.
+        let round_by_round = Self::round_by_round_rounds(n);
+        let mut until_estimate = 0;
+        let mut first_estimate = true;
         while !repeated
             && AbstractRadiusExtensionCompaction::overlap_layer_soa_from(
                 &xs,
@@ -205,11 +94,37 @@ impl RadiusExtensionOverlapRemoval {
                 &mut overlap_hint,
             )
         {
+            if until_estimate == 0 && step > 0.0 {
+                let velocity: Vec<(usize, f64, f64)> = (0..n)
+                    .map(|i| Self::velocity(&xs, &ys, &ws, &hs, (root_cx, root_cy), step, i, 1.0))
+                    .collect();
+                let pairs = (0..n).map(|i| (i, if i + 1 < n { i + 1 } else { 0 }));
+                let k_jump = Self::rounds_to_jump(&xs, &ys, &ws, &hs, spacing, &velocity, pairs);
+                let jump = if k_jump > round_by_round {
+                    k_jump
+                } else if first_estimate && k_jump >= 4 {
+                    k_jump.min(FIRST_JUMP_ROUNDS)
+                } else {
+                    0
+                };
+                first_estimate = false;
+                if jump > 0 {
+                    Self::jump(jump, velocity.into_iter(), &mut xs, &mut ys);
+                    until_estimate = ROUNDS_AFTER_JUMP;
+                    continue;
+                }
+                until_estimate = round_by_round;
+            }
             // Java `while (overlapLayer(nodes)) contractLayer(nodes, false)` has no limit: a
             // large ring needs more than 10,000 steps, and a limit left its nodes overlapping.
+            let i = overlap_hint;
+            let j = if i + 1 < n { i + 1 } else { 0 };
+            let before = [xs[i], ys[i], xs[j], ys[j]];
             AbstractRadiusExtensionCompaction::contract_layer_soa(
                 root_cx, root_cy, &mut xs, &mut ys, &ws, &hs, step, false,
             );
+            Self::check_moved(before == [xs[i], ys[i], xs[j], ys[j]]);
+            until_estimate = until_estimate.saturating_sub(1);
         }
 
         // Write back positions — single borrow per node
@@ -276,15 +191,17 @@ impl RadiusExtensionOverlapRemoval {
             sorter.sort(&mut sorted);
         }
         // The next ring is a set in Java as here, so it holds every node once.
-        self.extend(
-            graph,
-            next_level_nodes,
-            progress_monitor,
-            successor_cache,
-            root_cx,
-            root_cy,
-            None,
-        );
+        ensure_sufficient_stack(|| {
+            self.extend(
+                graph,
+                next_level_nodes,
+                progress_monitor,
+                successor_cache,
+                root_cx,
+                root_cy,
+                None,
+            )
+        });
     }
 }
 
@@ -324,17 +241,49 @@ impl RadiusExtensionOverlapRemoval {
                 hs[slot] + spacing,
             )
         };
-        let overlapping = |xs: &[f64], ys: &[f64]| {
-            n >= 2
-                && (0..n).any(|i| {
-                    let next = entry_slot[if i + 1 < n { i + 1 } else { 0 }];
-                    AbstractRadiusExtensionCompaction::overlap_bounds(
-                        bounds(xs, ys, entry_slot[i]),
-                        bounds(xs, ys, next),
-                    )
-                })
+        let consecutive = |i: usize| (entry_slot[i], entry_slot[if i + 1 < n { i + 1 } else { 0 }]);
+        let overlapping_pair = |xs: &[f64], ys: &[f64]| {
+            if n < 2 {
+                return None;
+            }
+            (0..n).map(consecutive).find(|&(a, b)| {
+                AbstractRadiusExtensionCompaction::overlap_bounds(
+                    bounds(xs, ys, a),
+                    bounds(xs, ys, b),
+                )
+            })
         };
-        while overlapping(xs, ys) {
+
+        // A node moves once per entry in a round.
+        let mut moves = vec![0.0_f64; n];
+        for &slot in entry_slot {
+            moves[slot] += 1.0;
+        }
+        // The nodes move one round at a time like in Java, so that the positions keep every bit
+        // of Java's, unless the rounds left would move more than `ROUND_BY_ROUND_MOVES` nodes.
+        let round_by_round = Self::round_by_round_rounds(n);
+        let mut until_estimate = 0;
+        while let Some((a, b)) = overlapping_pair(xs, ys) {
+            if until_estimate == 0 && step > 0.0 {
+                let velocity: Vec<(usize, f64, f64)> = (0..n)
+                    .map(|slot| {
+                        let root = (root_cx, root_cy);
+                        Self::velocity(xs, ys, ws, hs, root, step, slot, moves[slot])
+                    })
+                    .collect();
+                let pairs = (0..n).map(consecutive);
+                let k_jump = Self::rounds_to_jump(xs, ys, ws, hs, spacing, &velocity, pairs);
+                if k_jump > round_by_round {
+                    let slots = velocity
+                        .into_iter()
+                        .filter(|&(slot, _, _)| moves[slot] > 0.0);
+                    Self::jump(k_jump, slots, xs, ys);
+                    until_estimate = ROUNDS_AFTER_JUMP;
+                    continue;
+                }
+                until_estimate = round_by_round;
+            }
+            let before = [xs[a], ys[a], xs[b], ys[b]];
             for &slot in entry_slot {
                 AbstractRadiusExtensionCompaction::contract_node_soa(
                     root_cx,
@@ -347,11 +296,196 @@ impl RadiusExtensionOverlapRemoval {
                     false,
                 );
             }
+            Self::check_moved(before == [xs[a], ys[a], xs[b], ys[b]]);
+            until_estimate = until_estimate.saturating_sub(1);
         }
         for (i, &slot) in entry_slot.iter().enumerate() {
             xs[i] = xs[slot];
             ys[i] = ys[slot];
         }
+    }
+
+    /// Rounds of `contractLayer` until the overlapping nodes in slots `a` and `b` separate when
+    /// each moves by its `(vx, vy)` per round: 0 when they do not overlap, infinity when they
+    /// never separate. Rounding aside, a node moves along the same ray in every round.
+    fn rounds_to_separate(
+        xs: &[f64],
+        ys: &[f64],
+        ws: &[f64],
+        hs: &[f64],
+        spacing: f64,
+        (a, vxa, vya): (usize, f64, f64),
+        (b, vxb, vyb): (usize, f64, f64),
+    ) -> f64 {
+        let half_s = spacing / 2.0;
+        // Gate on the exact overlap test, so that a pair that does not overlap never counts,
+        // even under 1-ULP rounding at the boundary. A node at the centre of the root moves to
+        // NaN and stops overlapping.
+        if !AbstractRadiusExtensionCompaction::overlap_bounds(
+            (
+                xs[a] - half_s,
+                ys[a] - half_s,
+                ws[a] + spacing,
+                hs[a] + spacing,
+            ),
+            (
+                xs[b] - half_s,
+                ys[b] - half_s,
+                ws[b] + spacing,
+                hs[b] + spacing,
+            ),
+        ) || ![vxa, vya, vxb, vyb].iter().all(|v| v.is_finite())
+        {
+            return 0.0;
+        }
+        // x1 < x2 + w2  <=>  xs[a] - xs[b] < +(ws[b] + spacing)
+        // x2 < x1 + w1  <=>  xs[a] - xs[b] > -(ws[a] + spacing)
+        let kx = rounds_to_separate_1d(
+            xs[a] - xs[b],
+            vxa - vxb,
+            -(ws[a] + spacing),
+            ws[b] + spacing,
+        );
+        let ky = rounds_to_separate_1d(
+            ys[a] - ys[b],
+            vya - vyb,
+            -(hs[a] + spacing),
+            hs[b] + spacing,
+        );
+        if kx == 0.0 || ky == 0.0 {
+            0.0
+        } else {
+            kx.min(ky)
+        }
+    }
+
+    /// Rounds of a ring of `entries` entries that move `ROUND_BY_ROUND_MOVES` nodes.
+    fn round_by_round_rounds(entries: usize) -> usize {
+        (ROUND_BY_ROUND_MOVES / entries.max(1)).max(ROUNDS_AFTER_JUMP)
+    }
+
+    /// `(slot, vx, vy)`: how far a round moves the node in `slot`, `moves` steps along the ray
+    /// from the centre of the root through its centre.
+    #[allow(clippy::too_many_arguments)]
+    fn velocity(
+        xs: &[f64],
+        ys: &[f64],
+        ws: &[f64],
+        hs: &[f64],
+        (root_cx, root_cy): (f64, f64),
+        step: f64,
+        slot: usize,
+        moves: f64,
+    ) -> (usize, f64, f64) {
+        let dx = xs[slot] + ws[slot] / 2.0 - root_cx;
+        let dy = ys[slot] + hs[slot] / 2.0 - root_cy;
+        let factor = step / (dx * dx + dy * dy).sqrt() * moves;
+        (slot, dx * factor, dy * factor)
+    }
+
+    /// Rounds to move at once: two fewer than the estimate of the rounds until every overlapping
+    /// pair of `pairs` separates, a pair with a node whose step is not finite left out. Fails for
+    /// a pair that never separates.
+    fn rounds_to_jump(
+        xs: &[f64],
+        ys: &[f64],
+        ws: &[f64],
+        hs: &[f64],
+        spacing: f64,
+        velocity: &[(usize, f64, f64)],
+        pairs: impl Iterator<Item = (usize, usize)>,
+    ) -> usize {
+        let rounds = pairs
+            .map(|(a, b)| {
+                Self::rounds_to_separate(xs, ys, ws, hs, spacing, velocity[a], velocity[b])
+            })
+            .fold(0.0_f64, f64::max);
+        Self::check_separable(rounds);
+        // `as` saturates a huge estimate. Where adding a step no longer changes the coordinates,
+        // the round after the jump fails.
+        (rounds.ceil() as usize).saturating_sub(2)
+    }
+
+    /// Moves each `(slot, vx, vy)` by `rounds` rounds at once, a node whose step is not finite
+    /// excepted: the next round moves it like Java does.
+    fn jump(
+        rounds: usize,
+        velocities: impl Iterator<Item = (usize, f64, f64)>,
+        xs: &mut [f64],
+        ys: &mut [f64],
+    ) {
+        let rounds = rounds as f64;
+        for (slot, vx, vy) in velocities {
+            if vx.is_finite() && vy.is_finite() {
+                xs[slot] += rounds * vx;
+                ys[slot] += rounds * vy;
+            }
+        }
+    }
+
+    /// Fails when overlapping nodes never separate: Java
+    /// `while (overlapLayer(nodes)) contractLayer(nodes, false)` does not end for them.
+    fn check_separable(rounds: f64) {
+        if rounds == f64::INFINITY {
+            panic!("{SAME_RAY_MESSAGE}");
+        }
+    }
+
+    /// Fails when a round left the overlapping pair where it was: every later round leaves it
+    /// there too, and Java does not end.
+    fn check_moved(unmoved: bool) {
+        if unmoved {
+            panic!("{UNMOVED_MESSAGE}");
+        }
+    }
+}
+
+/// The most rounds that the first estimate of a ring without repeated nodes jumps over, unless the
+/// rounds left move more than `ROUND_BY_ROUND_MOVES` nodes. Within it, the positions differ from
+/// Java's in no more than the last bits.
+const FIRST_JUMP_ROUNDS: usize = 9_998;
+
+/// Node moves that the overlap removal makes one round at a time like Java between two estimates
+/// of the rounds left (a fraction of a second). Where the rounds left move more nodes, it jumps
+/// over them: there, Java takes seconds or does not end. Java's own rounding builds up over such
+/// rounds, so the positions differ from Java's by more than the last bits, but as much as after
+/// the first jump followed by one round at a time (up to `3e-8` of the coordinate for a ring of
+/// three nodes next to a sibling of size `3e8` to `1e10`). A pair can overlap again after the
+/// estimated round (its left or top coordinates cross there), so the rounds left are estimated
+/// again `ROUNDS_AFTER_JUMP` rounds after a jump.
+const ROUND_BY_ROUND_MOVES: usize = 100_000_000;
+
+/// Rounds after a jump until the next estimate.
+const ROUNDS_AFTER_JUMP: usize = 4;
+
+const SAME_RAY_MESSAGE: &str = "org.eclipse.elk.core.UnsupportedGraphException: The radial overlap removal cannot separate overlapping nodes of a ring because they move outwards together.";
+
+const UNMOVED_MESSAGE: &str = "org.eclipse.elk.core.UnsupportedGraphException: The radial overlap removal cannot separate overlapping nodes of a ring because a step outwards no longer changes their coordinates.";
+
+/// Rounds until the 1-D offset `a`, which changes by `b` per round, leaves the open interval
+/// `(lo, hi)`: 0 when it is not inside, infinity when it does not change.
+#[inline]
+fn rounds_to_separate_1d(a: f64, b: f64, lo: f64, hi: f64) -> f64 {
+    if !(a > lo && a < hi) {
+        return 0.0;
+    }
+    let mut needed = if b > 0.0 {
+        (hi - a) / b
+    } else if b < 0.0 {
+        (lo - a) / b
+    } else {
+        return f64::INFINITY;
+    };
+    // The corner test also separates a pair when its left or top coordinates coincide. Do not
+    // jump past that crossing.
+    let crossing = -a / b;
+    if crossing > 0.0 {
+        needed = needed.min(crossing);
+    }
+    if needed.is_nan() || needed <= 0.0 {
+        0.0
+    } else {
+        needed
     }
 }
 

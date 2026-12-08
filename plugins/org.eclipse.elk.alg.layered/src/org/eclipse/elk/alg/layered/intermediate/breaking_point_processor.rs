@@ -164,13 +164,13 @@ impl BreakingPointProcessor {
                 let mut current = info;
                 let mut next = {
                     let info_guard = current.lock();
-                    info_guard.next.clone()
+                    info_guard.next()
                 };
 
                 while let Some(next_info) = next {
                     let next_start = {
                         let info_guard = next_info.lock();
-                        info_guard.start.clone()
+                        info_guard.start()
                     };
                     let next_start_in_layer_dummy = {
                         let info_guard = next_info.lock();
@@ -194,8 +194,8 @@ impl BreakingPointProcessor {
                     ) = {
                         let current_guard = current.lock();
                         (
-                            current_guard.start.clone(),
-                            current_guard.end.clone(),
+                            current_guard.start(),
+                            current_guard.end(),
                             current_guard.node_start_edge.clone(),
                             current_guard.start_in_layer_dummy.clone(),
                             current_guard.start_in_layer_edge.clone(),
@@ -217,8 +217,8 @@ impl BreakingPointProcessor {
                     ) = {
                         let next_guard = next_info.lock();
                         (
-                            next_guard.start.clone(),
-                            next_guard.end.clone(),
+                            next_guard.start(),
+                            next_guard.end(),
                             next_guard.start_end_edge.clone(),
                             next_guard.original_edge.clone(),
                             next_guard.start_in_layer_dummy.clone(),
@@ -296,28 +296,28 @@ impl BreakingPointProcessor {
 
                     let prev_ref = {
                         let new_info_guard = new_info.lock();
-                        new_info_guard.prev.clone()
+                        new_info_guard.prev()
                     };
                     if let Some(prev_ref) = prev_ref {
                         {
                             let mut prev_guard = prev_ref.lock();
-                            prev_guard.next = Some(new_info.clone());
+                            prev_guard.next = Some(Arc::downgrade(&new_info));
                         }
                     }
                     let next_ref = {
                         let new_info_guard = new_info.lock();
-                        new_info_guard.next.clone()
+                        new_info_guard.next()
                     };
                     if let Some(next_ref) = next_ref {
                         {
                             let mut next_guard = next_ref.lock();
-                            next_guard.prev = Some(new_info.clone());
+                            next_guard.prev = Some(Arc::downgrade(&new_info));
                         }
                     }
 
                     next = {
                         let new_info_guard = new_info.lock();
-                        new_info_guard.next.clone()
+                        new_info_guard.next()
                     };
                     current = new_info;
                 }
@@ -556,7 +556,7 @@ fn is_start(node: &LNodeRef) -> bool {
         return false;
     };
     let bp_info_guard = bp_info.lock();
-    Arc::ptr_eq(&bp_info_guard.start, node)
+    bp_info_guard.is_start(node)
 }
 
 fn is_end(node: &LNodeRef) -> bool {
@@ -564,7 +564,7 @@ fn is_end(node: &LNodeRef) -> bool {
         return false;
     };
     let bp_info_guard = bp_info.lock();
-    Arc::ptr_eq(&bp_info_guard.end, node)
+    bp_info_guard.is_end(node)
 }
 
 fn update_indexes_after(node: &LNodeRef) {

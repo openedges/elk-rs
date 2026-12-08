@@ -1,5 +1,6 @@
 use crate::org::eclipse::elk::alg::radial::p1position::wedge::IAnnulusWedgeCriteria;
 use crate::org::eclipse::elk::alg::radial::radial_util::RadialUtil;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef;
 
 #[derive(Default)]
@@ -25,7 +26,7 @@ impl IAnnulusWedgeCriteria for AnnulusWedgeByNodeSpace {
     fn calculate_wedge_space(&self, node: &ElkNodeRef) -> f64 {
         let child_space = RadialUtil::get_successors(node)
             .iter()
-            .map(|child| self.calculate_wedge_space(child))
+            .map(|child| ensure_sufficient_stack(|| self.calculate_wedge_space(child)))
             .sum();
         Self::combine_wedge_space(node, child_space)
     }

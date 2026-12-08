@@ -21,6 +21,8 @@ if command -v wasm-pack >/dev/null 2>&1; then
   # Remove them so npm pack can include the WASM files.
   rm -f "$DIST_DIR/wasm/.gitignore" "$DIST_DIR/wasm/package.json"
   rm -f "$DIST_DIR/wasm-node/.gitignore" "$DIST_DIR/wasm-node/package.json"
+  # Lets js/wasm-stack-guard.js replace the instance after a trap.
+  node "$SCRIPT_DIR/scripts/patch-wasm-glue.js" "$DIST_DIR"
   echo "WASM build complete."
 else
   echo "WARNING: wasm-pack not found. Skipping WASM build."

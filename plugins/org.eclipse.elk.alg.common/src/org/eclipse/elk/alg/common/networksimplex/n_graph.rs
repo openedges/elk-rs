@@ -1,5 +1,6 @@
 use super::n_edge::NEdge;
 use super::n_node::{NNode, NNodeRef};
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 use std::collections::VecDeque;
 
 #[derive(Default)]
@@ -78,7 +79,7 @@ impl NGraph {
             nbrs
         };
         for other in neighbors {
-            Self::dfs(&other, mark);
+            ensure_sufficient_stack(|| Self::dfs(&other, mark));
         }
     }
 

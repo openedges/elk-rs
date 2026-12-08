@@ -5,6 +5,7 @@ use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef;
 
 use crate::org::eclipse::elk::alg::vertiflex::vertiflex_layout_phases::VertiFlexLayoutPhases;
 use crate::org::eclipse::elk::alg::vertiflex::vertiflex_util::VertiFlexUtil;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 pub struct AbsoluteXPlacer;
 
@@ -20,7 +21,7 @@ impl AbsoluteXPlacer {
         } else {
             let mut min_subtree_x = 0.0;
             for child in children {
-                let test_x = Self::find_minimal_x(&child);
+                let test_x = ensure_sufficient_stack(|| Self::find_minimal_x(&child));
                 if test_x < min_subtree_x {
                     min_subtree_x = test_x;
                 }
@@ -35,7 +36,7 @@ impl AbsoluteXPlacer {
             let base_x = node_x(tree);
             for child in children {
                 node_set_x(&child, node_x(&child) + base_x);
-                Self::absolute_tree_coords(&child);
+                ensure_sufficient_stack(|| Self::absolute_tree_coords(&child));
             }
         }
     }

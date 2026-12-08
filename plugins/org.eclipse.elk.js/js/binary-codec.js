@@ -36,25 +36,40 @@ var napiScratchBuf = null;
 var napiScratchDv = null;
 var napiScratchU8 = null;
 
-// Cache WebAssembly.Memory and its DataView/Uint8Array views per backend (refreshed only on memory.grow).
+// DataView/Uint8Array views of a WebAssembly.Memory (refreshed on memory.grow). Keyed by the
+// memory, so that an instance that the guard of `wasm-stack-guard.js` replaced does not stay
+// reachable through them; `_cachedMemory` is the memory of the current instance.
 var wasmViewCache = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
 
+// The memory of the current instance: from the guard (`_cachedMemory`, or its `wasm_memory`, marked
+// `elkCurrentMemory`, on a copy of a guarded backend) or from the patched glue (`__elk_memory`),
+// which read it without a call into WASM. Other backends keep their instance, so their memory is
+// kept per backend.
+var backendMemories = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
 function getWasmViews(backend) {
-  var entry = wasmViewCache ? wasmViewCache.get(backend) : null;
-  if (!entry) {
-    var mem = backend._cachedMemory || backend.wasm_memory();
-    var ab = mem.buffer;
-    entry = { mem: mem, ab: ab, dv: new DataView(ab), u8: new Uint8Array(ab) };
-    if (wasmViewCache) {
-      wasmViewCache.set(backend, entry);
-    }
-    return entry;
+  var mem = backend._cachedMemory;
+  if (!mem && typeof backend.__elk_memory === 'function') {
+    mem = backend.__elk_memory();
   }
-  var curAb = entry.mem.buffer;
-  if (curAb !== entry.ab) {
-    entry.ab = curAb;
-    entry.dv = new DataView(curAb);
-    entry.u8 = new Uint8Array(curAb);
+  if (!mem && backend.wasm_memory.elkCurrentMemory === true) {
+    mem = backend.wasm_memory();
+  }
+  if (!mem) {
+    mem = backendMemories ? backendMemories.get(backend) : null;
+    if (!mem) {
+      mem = backend.wasm_memory();
+      if (backendMemories) {
+        backendMemories.set(backend, mem);
+      }
+    }
+  }
+  var ab = mem.buffer;
+  var entry = wasmViewCache ? wasmViewCache.get(mem) : null;
+  if (!entry || entry.ab !== ab) {
+    entry = { ab: ab, dv: new DataView(ab), u8: new Uint8Array(ab) };
+    if (wasmViewCache) {
+      wasmViewCache.set(mem, entry);
+    }
   }
   return entry;
 }

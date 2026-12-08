@@ -19,6 +19,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::util::{
 use org_eclipse_elk_graph::org::eclipse::elk::graph::properties::{
     MapPropertyHolder, Property, PropertyValue,
 };
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::{
     ElkConnectableShapeRef, ElkEdgeRef, ElkEdgeSectionRef, ElkLabelRef, ElkNodeRef, ElkPortRef,
 };
@@ -120,7 +121,9 @@ impl JsonExporter {
             for (index, child) in children.iter().enumerate() {
                 let child_ptr = pointer_index(pointer_key(pointer, "children"), index);
                 let mut child_value = Value::Null;
-                self.transform_node(child, &child_ptr, &mut child_value);
+                ensure_sufficient_stack(|| {
+                    self.transform_node(child, &child_ptr, &mut child_value)
+                });
                 children_arr.push(child_value);
             }
             obj.insert("children".to_string(), Value::Array(children_arr));
@@ -179,7 +182,7 @@ impl JsonExporter {
         }
 
         for child in node_children(node) {
-            self.transform_edges(&child, root);
+            ensure_sufficient_stack(|| self.transform_edges(&child, root));
         }
     }
 

@@ -8,6 +8,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::util::{ElkUtil, IElkProgressM
 
 use crate::org::eclipse::elk::alg::spore::graph::Graph;
 use crate::org::eclipse::elk::alg::spore::spore_phases::SPOrEPhases;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 pub struct GrowTreePhase;
 
@@ -96,7 +97,7 @@ fn grow_at(
             debug_out(svg, root, Some(unsafe { &*child_ptr }));
         }
 
-        grow_at(child, root_ptr, svg, debug, overlaps_existed);
+        ensure_sufficient_stack(|| grow_at(child, root_ptr, svg, debug, overlaps_existed));
     }
 }
 
@@ -129,6 +130,6 @@ fn draw_tree(tree: &Tree<Node>, svg: &mut SVGImage) {
             child.node.vertex.y,
             "stroke=\"blue\"",
         );
-        draw_tree(child, svg);
+        ensure_sufficient_stack(|| draw_tree(child, svg));
     }
 }

@@ -6,6 +6,7 @@ use org_eclipse_elk_graph::org::eclipse::elk::graph::{ElkGraphFactory, ElkNode, 
 use crate::org::eclipse::elk::alg::rectpacking::options::{InternalProperties, RectPackingOptions};
 use crate::org::eclipse::elk::alg::rectpacking::p2packing::RowFillingAndCompaction;
 use crate::org::eclipse::elk::alg::rectpacking::rect_packing_layout_phases::RectPackingLayoutPhases;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 pub struct Compactor;
 
@@ -237,7 +238,7 @@ impl Compactor {
             target_mut.children().iter().cloned().collect::<Vec<_>>()
         };
         for (src_child, tgt_child) in source_children.iter().zip(target_children.iter()) {
-            Self::copy_position(src_child, tgt_child);
+            ensure_sufficient_stack(|| Self::copy_position(src_child, tgt_child));
         }
     }
 }

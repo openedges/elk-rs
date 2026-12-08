@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ElkGraphUtil;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::{ElkEdgeRef, ElkNodeRef, ElkPortRef};
 
@@ -163,7 +164,7 @@ fn dfs(
         for node in adjacent_nodes {
             let node_id = node_id(node);
             if !visited.contains(&node_id) {
-                dfs(node, incidence_map, visited, component);
+                ensure_sufficient_stack(|| dfs(node, incidence_map, visited, component));
             }
         }
     }

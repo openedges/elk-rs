@@ -265,6 +265,30 @@ fn check_structured_graphs() {
             .collect();
         check_repeated_layout(&json!({"id":"root", "layoutOptions":{"elk.algorithm":algorithm}, "children":children, "edges":edges}).to_string());
     }
+    // Graph wrapping: the breaking point nodes of a cut hold its info, which refers back to them
+    // and to the infos of the other cuts of the same edge.
+    for strategy in ["SINGLE_EDGE", "MULTI_EDGE"] {
+        let children: Vec<_> = (0..30)
+            .map(|i| json!({"id":format!("n{i}"),"width":30,"height":30}))
+            .collect();
+        let edges: Vec<_> = (1..30)
+            .map(|i| json!({"id":format!("e{i}"),"sources":[format!("n{}", i - 1)],"targets":[format!("n{i}")]}))
+            .collect();
+        check_repeated_layout(
+            &json!({"id":"root", "layoutOptions":{"elk.algorithm":"layered",
+            "elk.layered.wrapping.strategy":strategy, "elk.aspectRatio":0.3},
+            "children":children, "edges":edges})
+            .to_string(),
+        );
+    }
+    let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for case in [
+        "wrapping_multi_edge_three_cuts",
+        "wrapping_multi_edge_three_cuts_down",
+    ] {
+        let input = workspace.join(format!("tests/layered_java_parity/{case}.input.json"));
+        check_repeated_layout(&std::fs::read_to_string(input).unwrap());
+    }
     // Verify the panic-unwind error path (UnsupportedConfigurationException) releases all allocations.
     let invalid_nested = json!({
         "id": "root",

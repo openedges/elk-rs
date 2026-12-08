@@ -10,6 +10,7 @@ use crate::org::eclipse::elk::graph::elk_graph_arena::{
     EConnectableId, EEdgeId, ELabelId, ELabelParent, ENodeId, EPortId, ESectionId,
     ElkGraphArena,
 };
+use crate::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 /// Bidirectional bridge between the `Rc<RefCell<T>>` ElkGraph tree and ElkGraphArena.
 pub struct ElkGraphArenaSync {
@@ -157,7 +158,7 @@ impl ElkGraphArenaSync {
         // Children (recursive)
         let children: Vec<ElkNodeRef> = node_ref.borrow_mut().children().iter().cloned().collect();
         for child_ref in &children {
-            self.import_node(child_ref, Some(nid));
+            ensure_sufficient_stack(|| self.import_node(child_ref, Some(nid)));
         }
     }
 
@@ -224,7 +225,7 @@ impl ElkGraphArenaSync {
         self.import_edges_of_node(node);
         let children: Vec<ElkNodeRef> = node.borrow_mut().children().iter().cloned().collect();
         for child in &children {
-            self.import_edges_recursive(child);
+            ensure_sufficient_stack(|| self.import_edges_recursive(child));
         }
     }
 

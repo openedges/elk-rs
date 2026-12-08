@@ -22,6 +22,7 @@ use crate::org::eclipse::elk::alg::layered::options::{
     GraphProperties, InternalProperties, LayeredOptions, NodeFlexibility, Spacings,
 };
 use crate::org::eclipse::elk::alg::layered::LayeredPhases;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 static HIERARCHY_PROCESSING_ADDITIONS: LazyLock<
     LayoutProcessorConfiguration<LayeredPhases, LGraph>,
@@ -1203,7 +1204,7 @@ impl NetworkSimplexPlacer {
             if Arc::ptr_eq(&incident, edge) {
                 continue;
             }
-            return self.follow(&incident, &other, path);
+            return ensure_sufficient_stack(|| self.follow(&incident, &other, path));
         }
 
         path

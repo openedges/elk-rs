@@ -9,6 +9,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::util::{ElkUtil, IElkProgressM
 
 use crate::org::eclipse::elk::alg::spore::graph::Graph;
 use crate::org::eclipse::elk::alg::spore::spore_phases::SPOrEPhases;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 pub struct ShrinkTreeCompactionPhase;
 
@@ -96,6 +97,6 @@ fn draw(tree: &Tree<Node>, svg: &mut SVGImage) {
             child.node.vertex.y + cv.y,
             "stroke=\"orange\"",
         );
-        draw(child, svg);
+        ensure_sufficient_stack(|| draw(child, svg));
     }
 }

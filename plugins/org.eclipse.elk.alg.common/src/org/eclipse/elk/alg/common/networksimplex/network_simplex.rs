@@ -11,6 +11,7 @@ use org_eclipse_elk_core::org::eclipse::elk::core::util::IElkProgressMonitor;
 use super::n_edge::NEdgeRef;
 use super::n_graph::NGraph;
 use super::n_node::NNodeRef;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 const REMOVE_SUBTREES_THRESH: usize = 40;
 const FUZZY_ST_ZERO: f64 = -1e-10;
@@ -419,14 +420,14 @@ impl<'a> NetworkSimplex<'a> {
             };
 
             if self.e_tree[eid] {
-                node_count += self.tight_tree_dfs(opp_id);
+                node_count += ensure_sufficient_stack(|| self.tight_tree_dfs(opp_id));
             } else if !self.n_tree_node[opp_id] {
                 let src_layer = self.n_layer[self.e_src_id[eid]];
                 let tgt_layer = self.n_layer[self.e_tgt_id[eid]];
                 if self.e_delta[eid] == tgt_layer - src_layer {
                     self.e_tree[eid] = true;
                     self.tree_edge_ids.push(eid);
-                    node_count += self.tight_tree_dfs(opp_id);
+                    node_count += ensure_sufficient_stack(|| self.tight_tree_dfs(opp_id));
                 }
             }
         }

@@ -1685,17 +1685,27 @@ impl SharedPortPositions {
         SharedPortPositions(Arc::new(Mutex::new(vec![0; port_count])))
     }
 
-    /// Runs `f` with this array as the position array of `counter`.
+    /// Runs `f` with this array as the position array of `counter`. The arrays are swapped back
+    /// also when `f` panics (a counter fails like Java where an edge has no position).
     pub fn with<R>(
         &self,
         counter: &mut CrossingsCounter,
         f: impl FnOnce(&mut CrossingsCounter) -> R,
     ) -> R {
+        struct Lent<'a, P: std::ops::DerefMut<Target = Vec<i32>>> {
+            counter: &'a mut CrossingsCounter,
+            positions: P,
+        }
+        impl<P: std::ops::DerefMut<Target = Vec<i32>>> Drop for Lent<'_, P> {
+            fn drop(&mut self) {
+                std::mem::swap(&mut self.counter.port_positions, &mut *self.positions);
+            }
+        }
+
         let mut positions = self.0.lock();
         std::mem::swap(&mut counter.port_positions, &mut *positions);
-        let result = f(counter);
-        std::mem::swap(&mut counter.port_positions, &mut *positions);
-        result
+        let lent = Lent { counter, positions };
+        f(&mut *lent.counter)
     }
 }
 
@@ -1978,5 +1988,25 @@ mod tests {
         counter_snap.set_snapshot(snap);
         let actual = counter_snap.count_crossings_between_layers(&left, &right);
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn shared_positions_return_to_their_owners_after_a_panic() {
+        let shared = SharedPortPositions::new(2);
+        let mut counter = CrossingsCounter::new(vec![7, 8, 9]);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            shared.with(&mut counter, |counter| {
+                counter.port_positions[0] = 5;
+                panic!("a counter fails");
+            })
+        }));
+        assert!(result.is_err());
+        assert_eq!(counter.port_positions, vec![7, 8, 9]);
+        assert_eq!(*shared.0.lock(), vec![5, 0]);
+        assert_eq!(
+            shared.with(&mut counter, |counter| counter.port_positions.len()),
+            2
+        );
+        assert_eq!(counter.port_positions, vec![7, 8, 9]);
     }
 }

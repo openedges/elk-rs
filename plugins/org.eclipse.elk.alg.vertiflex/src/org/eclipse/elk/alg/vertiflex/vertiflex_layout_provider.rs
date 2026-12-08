@@ -22,6 +22,7 @@ use crate::org::eclipse::elk::alg::vertiflex::p3absolute::AbsoluteXPlacerStrateg
 use crate::org::eclipse::elk::alg::vertiflex::p4edgerouting::EdgerouterStrategy;
 use crate::org::eclipse::elk::alg::vertiflex::vertiflex_layout_phases::VertiFlexLayoutPhases;
 use crate::org::eclipse::elk::alg::vertiflex::vertiflex_util::VertiFlexUtil;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 pub struct VertiFlexLayoutProvider;
 
@@ -99,7 +100,13 @@ impl VertiFlexLayoutProvider {
 
         for edge in VertiFlexUtil::outgoing_edges(root) {
             let child = VertiFlexUtil::target_node(&edge);
-            Self::check_vertical_constraint_validity(&child, new_min_constraint, node_node_spacing);
+            ensure_sufficient_stack(|| {
+                Self::check_vertical_constraint_validity(
+                    &child,
+                    new_min_constraint,
+                    node_node_spacing,
+                )
+            });
         }
     }
 

@@ -16,6 +16,7 @@ use crate::org::eclipse::elk::alg::layered::options::{
     GraphProperties, InternalProperties, LayeredOptions, Spacings,
 };
 use crate::org::eclipse::elk::alg::layered::LayeredPhases;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 static HIERARCHY_PROCESSING_ADDITIONS: LazyLock<
     LayoutProcessorConfiguration<LayeredPhases, LGraph>,
@@ -337,7 +338,7 @@ impl LinearSegmentsNodePlacer {
                         .lock().node_type();
                     if !same_layer(node, &target_node)
                         && matches!(target_type, NodeType::LongEdge | NodeType::NorthSouthPort)
-                        && Self::fill_segment(&target_node, segment)
+                        && ensure_sufficient_stack(|| Self::fill_segment(&target_node, segment))
                     {
                         return true;
                     }

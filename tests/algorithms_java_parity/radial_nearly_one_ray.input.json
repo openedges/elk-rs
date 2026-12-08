@@ -1,0 +1,58 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "radial",
+    "elk.radial.radius": 100
+  },
+  "children": [
+    {
+      "id": "r",
+      "width": 30,
+      "height": 30
+    },
+    {
+      "id": "a",
+      "width": 10,
+      "height": 10
+    },
+    {
+      "id": "b",
+      "width": 20,
+      "height": 20
+    },
+    {
+      "id": "c",
+      "width": 1000000,
+      "height": 1000000
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "r"
+      ],
+      "targets": [
+        "a"
+      ]
+    },
+    {
+      "id": "e1",
+      "sources": [
+        "r"
+      ],
+      "targets": [
+        "b"
+      ]
+    },
+    {
+      "id": "e2",
+      "sources": [
+        "r"
+      ],
+      "targets": [
+        "c"
+      ]
+    }
+  ]
+}

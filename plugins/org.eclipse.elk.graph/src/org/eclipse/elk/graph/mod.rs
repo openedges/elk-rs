@@ -825,6 +825,17 @@ pub struct ElkNode {
     contained_edges: NodeEdgeList,
 }
 
+// A node drops its children, and they drop theirs: for a deep hierarchy, one call per level. Drop
+// the children on a stack with room for them.
+impl Drop for ElkNode {
+    fn drop(&mut self) {
+        if !self.children.items.is_empty() {
+            let children = std::mem::take(&mut self.children.items);
+            util::ensure_sufficient_stack(move || drop(children));
+        }
+    }
+}
+
 impl ElkNode {
     pub fn new() -> ElkNodeRef {
         Rc::new_cyclic(|weak| {

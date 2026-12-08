@@ -125,10 +125,26 @@ impl NodeDimensionCalculation {
         let use_full_process_for_fixed = *NODE_DIM_FULL_FOR_FIXED;
         let trace_sizing = ElkTrace::global().sizing || ElkTrace::global().sizing_labels;
         for node in adapter.get_nodes() {
-            Self::check_label_placements(&node);
             let (skip_all, has_ports) = {
                 let element = node.element();
                 let mut node_mut = element.borrow_mut();
+                {
+                    // Java `NodeContext` checks the label placements of every node. A node
+                    // without properties has the default placements, which are valid.
+                    let props = node_mut.connectable().shape().graph_element().properties();
+                    if !props.is_empty() {
+                        NodeContext::check_port_label_placement(
+                            &props
+                                .get_property(CoreOptions::PORT_LABELS_PLACEMENT)
+                                .unwrap_or_default(),
+                        );
+                        NodeContext::check_node_label_placement(
+                            &props
+                                .get_property(CoreOptions::NODE_LABELS_PLACEMENT)
+                                .unwrap_or_default(),
+                        );
+                    }
+                }
                 let has_ports = !node_mut.ports().is_empty();
                 if !has_ports && !use_full_process_for_fixed && !trace_sizing {
                     let is_hierarchical = node_mut.is_hierarchical();

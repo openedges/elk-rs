@@ -15,6 +15,7 @@ use crate::org::eclipse::elk::alg::vertiflex::p2relative::node_comparator::{
 use crate::org::eclipse::elk::alg::vertiflex::p2relative::outline_node::OutlineNode;
 use crate::org::eclipse::elk::alg::vertiflex::vertiflex_layout_phases::VertiFlexLayoutPhases;
 use crate::org::eclipse::elk::alg::vertiflex::vertiflex_util::VertiFlexUtil;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 pub struct RelativeXPlacer {
     spacing_node_node: f64,
@@ -125,7 +126,7 @@ impl RelativeXPlacer {
         let mut children = Vec::new();
         for edge in outgoing {
             let child = VertiFlexUtil::target_node(&edge);
-            self.recursive_straightline_placement(&child);
+            ensure_sufficient_stack(|| self.recursive_straightline_placement(&child));
             children.push(child);
         }
 
@@ -310,7 +311,7 @@ impl RelativeXPlacer {
         let mut children = Vec::new();
         for edge in outgoing {
             let child = VertiFlexUtil::target_node(&edge);
-            self.recursive_bentline_placement(&child);
+            ensure_sufficient_stack(|| self.recursive_bentline_placement(&child));
             children.push(child);
         }
 
@@ -928,5 +929,5 @@ fn outline_tail_mut(outline: &mut OutlineNode) -> &mut OutlineNode {
         return outline;
     }
     let next = outline.next_mut().expect("next");
-    outline_tail_mut(next)
+    ensure_sufficient_stack(|| outline_tail_mut(next))
 }

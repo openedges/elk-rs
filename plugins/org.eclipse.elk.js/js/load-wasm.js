@@ -2,8 +2,12 @@
 
 // Node.js only: the release web-target glue needs synchronous initialization.
 // wasm-bindgen's nodejs-target glue has no initSync and initializes itself.
+var guardWasmStack = require('./wasm-stack-guard.js');
 var backend;
 var EMPTY_OPTIONS_BUF = Buffer.from('{}');
+// A Buffer over the linear memory, for each `WebAssembly.Memory`: keyed by the memory, so that an
+// instance that the guard replaced does not stay reachable through it.
+var linearBufCache = new WeakMap();
 var BYTES_FAST_PATH_MIN_LEN = 256;
 
 function hasLinearIo(wasm) {
@@ -18,17 +22,23 @@ function wrapWasmBackend(wasm) {
   if (!useLinearIo && typeof wasm.layout_json_bytes !== 'function') {
     return wasm;
   }
-  var cachedMemory = useLinearIo ? wasm.wasm_memory() : null;
-  var cachedArrayBuf = null;
-  var cachedNodeBuf = null;
+  // The guard (`wasm-stack-guard.js`) replaces the instance after a trap; `_cachedMemory`
+  // is the memory of its current instance. Nothing here may keep the memory of an old one.
+  var cachedMemory = useLinearIo && !wasm._cachedMemory ? wasm.wasm_memory() : null;
+
+  function currentMemory() {
+    return wasm._cachedMemory || cachedMemory;
+  }
 
   function getLinearBuf() {
-    var ab = cachedMemory.buffer;
-    if (ab !== cachedArrayBuf) {
-      cachedArrayBuf = ab;
-      cachedNodeBuf = Buffer.from(ab);
+    var memory = currentMemory();
+    var ab = memory.buffer;
+    var entry = linearBufCache.get(memory);
+    if (!entry || entry.ab !== ab) {
+      entry = { ab: ab, buf: Buffer.from(ab) };
+      linearBufCache.set(memory, entry);
     }
-    return cachedNodeBuf;
+    return entry.buf;
   }
 
   function invokeJsonIoNode(graphJson, optionsJson) {
@@ -71,7 +81,8 @@ function wrapWasmBackend(wasm) {
     known_layout_categories: function() { return wasm.known_layout_categories(); },
   };
   if (useLinearIo) {
-    wrapped._cachedMemory = cachedMemory;
+    // Not enumerable: a copy of this object must not keep the memory of the moment.
+    Object.defineProperty(wrapped, '_cachedMemory', { get: currentMemory });
     wrapped.wasm_memory = wasm.wasm_memory;
     wrapped.io_input_ptr = wasm.io_input_ptr;
     wrapped.io_output_ptr = wasm.io_output_ptr;
@@ -79,6 +90,9 @@ function wrapWasmBackend(wasm) {
   }
   if (typeof wasm.layout_binary_io === 'function') {
     wrapped.layout_binary_io = wasm.layout_binary_io;
+  }
+  if (typeof wasm.wasm_exports === 'function') {
+    wrapped.wasm_exports = wasm.wasm_exports;
   }
   return wrapped;
 }
@@ -96,6 +110,7 @@ module.exports = function loadWasm() {
     var bytes = require('fs').readFileSync(require.resolve('../dist/wasm/org_eclipse_elk_wasm_bg.wasm'));
     wasm.initSync({ module: bytes });
   }
-  backend = wrapWasmBackend(wasm);
+  // A new instance after a trap is created synchronously, as the callers here do not wait.
+  backend = wrapWasmBackend(guardWasmStack(wasm, true));
   return backend;
 };

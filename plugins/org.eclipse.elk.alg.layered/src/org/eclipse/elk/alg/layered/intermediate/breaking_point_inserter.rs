@@ -200,11 +200,11 @@ impl BreakingPointInserter {
                             if let Some(prev_info) = prev_info {
                                 {
                                     let mut prev_info_guard = prev_info.lock();
-                                    prev_info_guard.next = Some(bp_info.clone());
+                                    prev_info_guard.next = Some(Arc::downgrade(&bp_info));
                                 }
                                 {
                                     let mut bp_info_guard = bp_info.lock();
-                                    bp_info_guard.prev = Some(prev_info);
+                                    bp_info_guard.prev = Some(Arc::downgrade(&prev_info));
                                 }
                             }
                         }

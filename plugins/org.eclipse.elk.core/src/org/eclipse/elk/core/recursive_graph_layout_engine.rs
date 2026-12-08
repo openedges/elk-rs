@@ -19,6 +19,9 @@ use crate::org::eclipse::elk::core::testing::TestController;
 use crate::org::eclipse::elk::core::unsupported_configuration::UnsupportedConfigurationException;
 use crate::org::eclipse::elk::core::util::{ElkUtil, IElkProgressMonitor};
 use crate::org::eclipse::elk::core::validation::{GraphValidator, LayoutOptionValidator};
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::{
+    ensure_layout_stack, ensure_sufficient_stack,
+};
 
 /// Outcome of laying out an owned graph without progress or test callbacks.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -158,8 +161,9 @@ impl RecursiveGraphLayoutEngine {
                         );
                     }
                     let mut sub_monitor = progress_monitor.sub_task(1.0);
-                    let child_loops =
-                        self.layout_recursively(&node, test_controller, sub_monitor.as_mut());
+                    let child_loops = ensure_sufficient_stack(|| {
+                        self.layout_recursively(&node, test_controller, sub_monitor.as_mut())
+                    });
                     children_inside_self_loops.extend(child_loops);
 
                     with_node_properties_mut(&node, |props| {
@@ -205,8 +209,9 @@ impl RecursiveGraphLayoutEngine {
             for child in children {
                 recursive_trace(&child, "recurse separate child");
                 let mut sub_monitor = progress_monitor.sub_task(1.0);
-                let child_loops =
-                    self.layout_recursively(&child, test_controller, sub_monitor.as_mut());
+                let child_loops = ensure_sufficient_stack(|| {
+                    self.layout_recursively(&child, test_controller, sub_monitor.as_mut())
+                });
                 children_inside_self_loops.extend(child_loops);
                 ElkUtil::apply_configured_node_scaling(&child);
             }
@@ -629,8 +634,9 @@ impl RecursiveGraphLayoutEngine {
                 has_children
             };
             if has_children {
-                let (child_count, child_elements) =
-                    Self::count_layout_graph::<false>(child, _estimate_parallel_work);
+                let (child_count, child_elements) = ensure_sufficient_stack(|| {
+                    Self::count_layout_graph::<false>(child, _estimate_parallel_work)
+                });
                 count += child_count;
                 subtree_elements += child_elements;
             }
@@ -680,7 +686,7 @@ impl RecursiveGraphLayoutEngine {
                 !child_mut.children().is_empty()
             };
             if same_algo && has_children {
-                count += Self::count_nodes_with_hierarchy(&child);
+                count += ensure_sufficient_stack(|| Self::count_nodes_with_hierarchy(&child));
             }
         }
 
@@ -819,6 +825,23 @@ impl RecursiveGraphLayoutEngine {
     }
 
     fn layout_internal(
+        &mut self,
+        layout_graph: &ElkNodeRef,
+        test_controller: Option<*mut TestController>,
+        progress_monitor: &mut dyn IElkProgressMonitor,
+        allow_parallel: bool,
+    ) -> PrivateGraphLayout {
+        ensure_layout_stack(|| {
+            self.layout_internal_on_stack(
+                layout_graph,
+                test_controller,
+                progress_monitor,
+                allow_parallel,
+            )
+        })
+    }
+
+    fn layout_internal_on_stack(
         &mut self,
         layout_graph: &ElkNodeRef,
         test_controller: Option<*mut TestController>,
@@ -970,7 +993,7 @@ fn replace_deprecated_in_label_tree(
         ge.labels().iter().cloned().collect::<Vec<_>>()
     };
     for child_label in &nested {
-        replace_deprecated_in_label_tree(child_label);
+        ensure_sufficient_stack(|| replace_deprecated_in_label_tree(child_label));
     }
 }
 
@@ -1035,7 +1058,7 @@ fn apply_default_pre_visitors(node: &ElkNodeRef, resolver: &mut LayoutAlgorithmR
         children_list.iter().cloned().collect()
     };
     for child in &children {
-        apply_default_pre_visitors(child, resolver);
+        ensure_sufficient_stack(|| apply_default_pre_visitors(child, resolver));
     }
 }
 

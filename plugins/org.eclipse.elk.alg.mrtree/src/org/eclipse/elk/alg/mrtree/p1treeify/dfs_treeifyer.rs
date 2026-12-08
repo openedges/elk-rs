@@ -10,6 +10,8 @@ use crate::org::eclipse::elk::alg::mrtree::options::{
     InternalProperties, MrTreeOptions, TreeifyingOrder,
 };
 use crate::org::eclipse::elk::alg::mrtree::tree_layout_phases::TreeLayoutPhases;
+use crate::org::eclipse::elk::alg::mrtree::tree_util::check_visits;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 #[derive(Default)]
 pub struct DFSTreeifyer {
@@ -135,7 +137,7 @@ impl DFSTreeifyer {
                     *slot = 1;
                 }
             } else {
-                self.dfs(&target);
+                ensure_sufficient_stack(|| self.dfs(&target));
             }
         }
     }
@@ -144,7 +146,13 @@ impl DFSTreeifyer {
         let mut queue: VecDeque<TNodeRef> = VecDeque::new();
         queue.push_back(start_node.clone());
 
+        // Java takes a node from the queue once for every time it was added, and adds the
+        // targets that it has not taken yet: nodes with more than one parent can make the queue
+        // grow exponentially.
+        let mut visits = 0u64;
         while let Some(node) = queue.pop_front() {
+            visits += 1;
+            check_visits(visits, self.visited.len());
             let id = node.lock().id() as usize;
             if let Some(slot) = self.visited.get_mut(id) {
                 *slot = 1;

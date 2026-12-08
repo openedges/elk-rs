@@ -35,9 +35,8 @@ pub struct LayeredOptions;
 /// Java `LayeredOptions.EDGE_ROUTING`: the core option with the default of the layered
 /// algorithm. A graph that does not set the option reads `ORTHOGONAL`; one that sets
 /// `UNDEFINED` reads `UNDEFINED`.
-pub static EDGE_ROUTING_PROPERTY: LazyLock<Property<EdgeRouting>> = LazyLock::new(|| {
-    Property::with_default("org.eclipse.elk.edgeRouting", EdgeRouting::Orthogonal)
-});
+pub static EDGE_ROUTING_PROPERTY: LazyLock<Property<EdgeRouting>> =
+    LazyLock::new(|| Property::from_property(CoreOptions::EDGE_ROUTING, EdgeRouting::Orthogonal));
 
 pub static SPACING_BASE_VALUE_PROPERTY: LazyLock<Property<f64>> =
     LazyLock::new(|| Property::new("org.eclipse.elk.alg.layered.spacing.baseValue"));
@@ -685,16 +684,6 @@ pub static GROUP_MODEL_ORDER_CM_ENFORCED_GROUP_ORDERS_PROPERTY: LazyLock<Propert
 impl LayeredOptions {
     pub const ALGORITHM_ID: &'static str = "org.eclipse.elk.layered";
 
-    /// The id that ELK Java gives an option of the layered algorithm, for messages. elk-rs names
-    /// these options `org.eclipse.elk.alg.layered.*` and accepts Java's
-    /// `org.eclipse.elk.layered.*` as an alias.
-    pub fn java_id(id: &str) -> String {
-        match id.strip_prefix("org.eclipse.elk.alg.layered.") {
-            Some(suffix) => format!("org.eclipse.elk.layered.{suffix}"),
-            None => id.to_owned(),
-        }
-    }
-
     pub const SPACING_BASE_VALUE: &'static LazyLock<Property<f64>> = &SPACING_BASE_VALUE_PROPERTY;
     pub const SPACING_EDGE_NODE_BETWEEN_LAYERS: &'static LazyLock<Property<f64>> =
         &SPACING_EDGE_NODE_BETWEEN_LAYERS_PROPERTY;
@@ -973,4 +962,18 @@ impl LayeredOptions {
     > = &GROUP_MODEL_ORDER_CM_GROUP_ORDER_STRATEGY_PROPERTY;
     pub const GROUP_MODEL_ORDER_CM_ENFORCED_GROUP_ORDERS: &'static LazyLock<Property<Vec<i32>>> =
         &GROUP_MODEL_ORDER_CM_ENFORCED_GROUP_ORDERS_PROPERTY;
+}
+
+// Functions stay out of the block above: the metadata parity scripts read its constants line by
+// line and take a line that starts with `}` as the end of the block.
+impl LayeredOptions {
+    /// The id that ELK Java gives an option of the layered algorithm, for messages. elk-rs names
+    /// these options `org.eclipse.elk.alg.layered.*` and accepts Java's
+    /// `org.eclipse.elk.layered.*` as an alias.
+    pub fn java_id(id: &str) -> String {
+        match id.strip_prefix("org.eclipse.elk.alg.layered.") {
+            Some(suffix) => format!("org.eclipse.elk.layered.{suffix}"),
+            None => id.to_owned(),
+        }
+    }
 }

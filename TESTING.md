@@ -722,6 +722,12 @@ the same processor):
   `UnsupportedGraphException`. A port of the root graph without such an edge
   is left where the input puts it, as in Java; only the ports of a compound
   node are placed.
+- **`mrtree` with nodes that have more than one parent**: where the nodes of a
+  level get identifiers of different lengths, Java fails with a
+  `StringIndexOutOfBoundsException` in `FanProcessor`; where the siblings of a
+  level form a cycle, Java fails with a `StackOverflowError` in
+  `NodePlacer.secondWalk`. elk-rs reports `UnsupportedGraphException` in both
+  places (`mrtree_fan_identifier_lengths`, `mrtree_sibling_cycle`).
 - Other places where Java has an internal error (`NoSuchElementException`,
   `IndexOutOfBoundsException`, `NullPointerException`) are listed with their
   cases in `HISTORY.md` and `references.json`.
@@ -746,6 +752,34 @@ Remaining differences:
   fits into a layer, and Java widens the layers and starts again forever.
   elk-rs stops when a wider layer cannot change any decision and reports
   `UnsupportedGraphException` (`stretch_width_layering_of_a_node_without_height_fails`).
+- **Java fails, elk-rs lays the graph out: deep graphs.** Java walks graphs
+  recursively and fails with a `StackOverflowError` for a chain of about 5,000
+  nodes with `radial` and 20,000 nodes with layered or `mrtree` (the limit
+  depends on the stack size of the JVM). elk-rs continues such walks on new
+  stack segments (`ensure_sufficient_stack`) and lays these graphs out in native
+  code and NAPI. The WASM build has no stack segments and fails at the stack
+  limit of the JS engine: in Node 24 from about 1,500 to 2,000 nodes with
+  `radial`, 4,000 with `mrtree` and 5,000 to 8,000 with layered (the limit moves
+  as V8 optimizes the functions). elkjs fails with a `RangeError` from 5,000
+  nodes with `radial` and `mrtree` and 20,000 with layered. A nested hierarchy
+  of 1,000 levels lays out in WASM with and without global layout options, and
+  one of 1,500 levels fails. With global layout options, native code and NAPI
+  read up to 100,000 levels of JSON nesting (about 50,000 levels of hierarchy;
+  `layout_deeply_nested_json_into`). After such an error the JS wrappers replace
+  the WASM instance with a new one, which lays out the next graph
+  (`wasm-stack-guard.js`).
+- **Java does not finish: `mrtree` with too many paths.** Java walks a node once
+  for every path from the root. A DAG in which many nodes have more than one
+  parent (a ladder, for example) has exponentially many paths: Java failed
+  after 17 seconds for a ladder of depth 12 and did not finish for depth 16.
+  elk-rs counts the paths first and reports `UnsupportedGraphException` (`... too
+  many paths from its root ...`) above 10,000,000 visits.
+- **Java does not finish: `radial` overlap removal of nodes that cannot
+  separate.** Two overlapping nodes of a ring whose centres lie on one ray from
+  the root move outwards together, and Java's
+  `while (overlapLayer(nodes)) contractLayer(nodes, false)` does not end. elk-rs
+  reports `UnsupportedGraphException` (`... because they move outwards
+  together.`), and also when a step outwards no longer changes the coordinates.
 - **Only elkjs differs from Java, and elk-rs follows Java:** the order of the
   ports with `considerModelOrder.strategy` (the comparator answers "less" for
   both orders of two ports it cannot tell apart; Java's TimSort swaps such a
@@ -792,11 +826,18 @@ Remaining differences:
   nodes), within the `1e-6` tolerance of model parity. Java's order matches
   all of them but is 7–19% slower.
 - **By design (user decision): the last bits of `radial` overlap removal.**
-  `RadiusExtensionOverlapRemoval` jumps over all but the last steps that a ring
-  needs (`0.12.3`); Java moves one step at a time and computes the direction
-  again from the rounded position. 7 of 443 random radial graphs differ in the
-  last bits; moving one step at a time matches them but makes `radial_xlarge`
-  about five times slower.
+  `RadiusExtensionOverlapRemoval` estimates the steps that a ring needs and
+  jumps over all but the last two of them (at most 9,998 steps at first,
+  `0.12.3`); Java moves one step at a time and computes the direction again from
+  the rounded position. 7 of 443 random radial graphs differ in the last bits;
+  moving one step at a time matches them but makes `radial_xlarge` about five
+  times slower. After the first jump, elk-rs moves one step at a time like Java
+  until the steps left would move more than 100,000,000 nodes, and then jumps
+  again. There Java takes seconds or longer (for a ring of three nodes next to
+  a sibling of size 3e8, 1e9 and 1e10: 2.3 s, 7.1 s and 68 s), and the
+  positions differ from Java by up to `3e-8` of the coordinate, about as much as
+  with the first jump and one step at a time after it: Java's own rounding
+  builds up over the steps.
 - **Debug builds only: `debug_assert!` of `BKNodePlacer`.** The two
   assertions of `ThresholdStrategy` are those of Java. Some graphs (one of the
   option sweep with `SPLINES` and `spacing.nodeNode: 0.5`, and eleven of

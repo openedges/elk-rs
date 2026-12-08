@@ -19,6 +19,7 @@ use crate::org::eclipse::elk::core::options::{
 };
 use crate::org::eclipse::elk::core::util::{EnumSet, IGraphElementVisitor};
 use crate::org::eclipse::elk::core::validation::{GraphIssue, GraphValidationException, Severity};
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 pub struct ElkUtil;
 
@@ -1102,7 +1103,7 @@ impl ElkUtil {
         };
         for child in &children {
             Self::configure_with_default_values(child);
-            Self::configure_defaults_recursively(child);
+            ensure_sufficient_stack(|| Self::configure_defaults_recursively(child));
         }
         for port in &ports {
             Self::configure_with_default_values(port);
@@ -1310,7 +1311,9 @@ impl ElkUtil {
                 Self::apply_visitors_to_element(&ElkGraphElementRef::Port(port), visitors);
             }
             for child in children {
-                Self::apply_visitors_to_element(&ElkGraphElementRef::Node(child), visitors);
+                ensure_sufficient_stack(|| {
+                    Self::apply_visitors_to_element(&ElkGraphElementRef::Node(child), visitors)
+                });
             }
             for edge in edges {
                 Self::apply_visitors_to_element(&ElkGraphElementRef::Edge(edge), visitors);
@@ -1367,7 +1370,7 @@ impl ElkUtil {
 
     pub fn print_element_path(element: &ElkGraphElementRef, builder: &mut String) {
         if let Some(parent) = Self::element_container(element) {
-            Self::print_element_path(&parent, builder);
+            ensure_sufficient_stack(|| Self::print_element_path(&parent, builder));
             builder.push_str(" > ");
         } else {
             builder.push_str("Root ");

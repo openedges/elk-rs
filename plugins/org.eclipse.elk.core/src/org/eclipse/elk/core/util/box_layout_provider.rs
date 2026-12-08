@@ -12,6 +12,7 @@ use crate::org::eclipse::elk::core::layout_arena_context::with_layout_arena;
 use crate::org::eclipse::elk::core::math::{ElkPadding, KVector};
 use crate::org::eclipse::elk::core::options::{BoxLayouterOptions, PackingMode};
 use crate::org::eclipse::elk::core::util::{ElkUtil, IElkProgressMonitor};
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 #[derive(Clone, Default)]
 pub struct BoxLayoutProvider;
@@ -801,7 +802,7 @@ fn group_set_width(group: &GroupRef, width: f64) {
         let right = group.borrow().right.clone();
         for group_ref in right {
             let new_width = group_width(&group_ref) + delta;
-            group_set_width(&group_ref, new_width);
+            ensure_sufficient_stack(|| group_set_width(&group_ref, new_width));
         }
     }
 }
@@ -816,7 +817,7 @@ fn group_set_height(group: &GroupRef, height: f64) {
         let bottom = group.borrow().bottom.clone();
         for group_ref in bottom {
             let new_height = group_height(&group_ref) + delta;
-            group_set_height(&group_ref, new_height);
+            ensure_sufficient_stack(|| group_set_height(&group_ref, new_height));
         }
     }
 }
@@ -828,7 +829,7 @@ fn group_translate(group: &GroupRef, x: f64, y: f64) {
     } else {
         let groups = group_groups(group);
         for inner in groups {
-            group_translate(&inner, x, y);
+            ensure_sufficient_stack(|| group_translate(&inner, x, y));
         }
     }
 }
@@ -839,7 +840,7 @@ fn group_translate_inner_nodes(group: &GroupRef, x: f64, y: f64) {
     } else {
         let groups = group_groups(group);
         for inner in groups {
-            group_translate_inner_nodes(&inner, x, y);
+            ensure_sufficient_stack(|| group_translate_inner_nodes(&inner, x, y));
         }
     }
 }

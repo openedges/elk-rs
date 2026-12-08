@@ -52,7 +52,7 @@ impl ILayoutProcessorFactory<TGraphRef> for IntermediateProcessorStrategy {
     fn create(&self) -> Box<dyn ILayoutProcessor<TGraphRef>> {
         match self {
             IntermediateProcessorStrategy::RootProc => Box::new(RootProcessor::default()),
-            IntermediateProcessorStrategy::FanProc => Box::new(FanProcessor::default()),
+            IntermediateProcessorStrategy::FanProc => Box::new(FanProcessor),
             IntermediateProcessorStrategy::LevelProc => Box::new(LevelProcessor::default()),
             IntermediateProcessorStrategy::NeighborsProc => Box::new(NeighborsProcessor::default()),
             IntermediateProcessorStrategy::LevelHeight => Box::new(LevelHeightProcessor::default()),

@@ -6,6 +6,7 @@ use std::hash::{Hash, Hasher};
 use crate::org::eclipse::elk::alg::layered::options::InternalProperties;
 
 use super::{LEdgeRef, LGraphRef, LNodeRef};
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 #[derive(Clone)]
 pub struct NodeRefKey(pub LNodeRef);
@@ -138,7 +139,7 @@ impl<'a> Tarjan<'a> {
                 .get_property(InternalProperties::TARJAN_ID)
                 .unwrap_or(-1);
             if target_id == -1 {
-                self.strongly_connected(&target);
+                ensure_sufficient_stack(|| self.strongly_connected(&target));
                 let target_lowlink = target
                     .lock()
                     .get_property(InternalProperties::TARJAN_LOWLINK)

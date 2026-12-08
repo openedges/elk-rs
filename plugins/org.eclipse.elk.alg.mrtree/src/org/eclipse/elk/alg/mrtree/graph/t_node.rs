@@ -145,10 +145,11 @@ impl TNode {
             return;
         }
         // Pre-extract target weak ref to avoid edge locks in children()
-        {
+        if !self.direct_children_dirty {
             let guard = edge.lock();
-            if let Some(target) = guard.target_weak() {
-                self.direct_children.push(target.clone());
+            match guard.target_weak() {
+                Some(target) => self.direct_children.push(target.clone()),
+                None => self.direct_children_dirty = true,
             }
         }
         self.outgoing_edges.push(edge);
@@ -172,19 +173,11 @@ impl TNode {
             .position(|candidate| Arc::ptr_eq(candidate, edge))
         {
             self.outgoing_edges.remove(index);
-            // Keep direct_children in sync
-            {
-                let guard = edge.lock();
-                if let Some(target) = guard.target_weak() {
-                    let target_ptr = target.as_ptr();
-                    if let Some(ci) = self
-                        .direct_children
-                        .iter()
-                        .position(|c| c.as_ptr() == target_ptr)
-                    {
-                        self.direct_children.remove(ci);
-                    }
-                }
+            // Keep direct_children in sync: it holds the target of each outgoing edge at the
+            // index of the edge. Two edges can lead to the same node, so the entry is found by
+            // the index of the edge, not by its target.
+            if !self.direct_children_dirty {
+                self.direct_children.remove(index);
             }
         }
     }
@@ -203,43 +196,36 @@ impl TNode {
     /// Use instead of outgoing_edges_mut().clear() + extend().
     pub fn replace_outgoing_edges(&mut self, edges: Vec<TEdgeRef>) {
         self.direct_children.clear();
+        self.direct_children_dirty = false;
         for edge in &edges {
-            {
-                let guard = edge.lock();
-                if let Some(target) = guard.target_weak() {
-                    self.direct_children.push(target.clone());
+            let guard = edge.lock();
+            match guard.target_weak() {
+                Some(target) => self.direct_children.push(target.clone()),
+                None => {
+                    self.direct_children_dirty = true;
+                    break;
                 }
             }
         }
         self.outgoing_edges = edges;
-        self.direct_children_dirty = false;
     }
 
+    /// The outgoing edge `edge` now leads to `new_target`.
     pub(crate) fn update_outgoing_target(
         &mut self,
-        old_target: Option<&Weak<Mutex<TNode>>>,
+        edge: &TEdgeRef,
         new_target: Option<&Weak<Mutex<TNode>>>,
     ) {
         if self.direct_children_dirty {
             return;
         }
-        if let Some(old) = old_target {
-            let old_ptr = old.as_ptr();
-            if let Some(ci) = self
-                .direct_children
-                .iter()
-                .position(|c| c.as_ptr() == old_ptr)
-            {
-                if let Some(new) = new_target {
-                    self.direct_children[ci] = new.clone();
-                } else {
-                    self.direct_children.remove(ci);
-                }
-                return;
-            }
-        }
-        if let Some(new) = new_target {
-            self.direct_children.push(new.clone());
+        let index = self
+            .outgoing_edges
+            .iter()
+            .position(|candidate| Arc::ptr_eq(candidate, edge));
+        match (index, new_target) {
+            (Some(index), Some(new_target)) => self.direct_children[index] = new_target.clone(),
+            _ => self.direct_children_dirty = true,
         }
     }
 

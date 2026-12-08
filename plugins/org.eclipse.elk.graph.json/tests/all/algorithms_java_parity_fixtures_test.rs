@@ -59,9 +59,17 @@ const LAYOUT_CASES: &[&str] = &[
     "disco_single_node",
     "force_interactive_beyond_int_range",
     "force_interactive_beyond_int_range_edge",
+    "mrtree_bfs_multiple_parents",
+    "mrtree_compaction_parallel_edges",
     "mrtree_hyperedge",
+    "mrtree_incoming_edge_order",
+    "mrtree_multi_level_edge_start",
+    "mrtree_parallel_edges_to_child",
+    "mrtree_same_level_edge_below_level_127",
     "radial_edge_length_rotation_tie",
     "radial_large_ring",
+    "radial_nearly_one_ray",
+    "radial_nearly_one_ray_repeated_child",
     "radial_parallel_edges_from_root",
     "rectpacking_compound_min_size",
     "sporeoverlap_overlap_edge_order",
@@ -88,6 +96,17 @@ const ERROR_CASES: &[(&str, &str)] = &[
         "force_port_without_side",
         "org.eclipse.elk.core.UnsupportedConfigurationException: Label and node size calculator \
          can only be used with ports that have port sides assigned.",
+    ),
+    (
+        "mrtree_fan_identifier_lengths",
+        "org.eclipse.elk.core.UnsupportedGraphException: Nodes with more than one parent give \
+         the nodes of a level identifiers of different lengths, so the fan of the tree cannot be \
+         computed.",
+    ),
+    (
+        "mrtree_sibling_cycle",
+        "org.eclipse.elk.core.UnsupportedGraphException: Nodes with more than one parent make \
+         the siblings of a level form a cycle, so the node placement does not end.",
     ),
     (
         "radial_cycle",

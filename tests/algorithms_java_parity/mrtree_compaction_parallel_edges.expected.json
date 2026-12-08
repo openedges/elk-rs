@@ -1,0 +1,270 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "mrtree",
+    "elk.mrtree.weighting": "MODEL_ORDER",
+    "elk.direction": "DOWN",
+    "elk.mrtree.edgeRoutingMode": "AVOID_OVERLAP",
+    "elk.mrtree.searchOrder": "DFS",
+    "elk.mrtree.compaction": true,
+    "elk.mrtree.edgeEndTextureLength": 20,
+    "elk.spacing.nodeNode": 20,
+    "elk.spacing.edgeNode": 3
+  },
+  "children": [
+    {
+      "id": "n0",
+      "width": 0.0,
+      "height": 10.0,
+      "x": 47.5,
+      "y": 20.0
+    },
+    {
+      "id": "n1",
+      "width": 0.0,
+      "height": 15.0,
+      "x": 71.5,
+      "y": 50.5
+    },
+    {
+      "id": "n2",
+      "width": 10.0,
+      "height": 10.0,
+      "x": 20.0,
+      "y": 50.5
+    },
+    {
+      "id": "n3",
+      "width": 0.0,
+      "height": 10.0,
+      "x": 50.5,
+      "y": 50.5
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n2"
+      ],
+      "sections": [
+        {
+          "id": "e0_s0",
+          "startPoint": {
+            "x": 47.75,
+            "y": 30.0
+          },
+          "endPoint": {
+            "x": 25.0,
+            "y": 50.5
+          },
+          "bendPoints": [
+            {
+              "x": 47.75,
+              "y": 33.0
+            }
+          ]
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e1",
+      "sources": [
+        "n1"
+      ],
+      "targets": [
+        "n3"
+      ],
+      "sections": [
+        {
+          "id": "e1_s0",
+          "startPoint": {
+            "x": 71.5,
+            "y": 57.94047619047619
+          },
+          "endPoint": {
+            "x": 51.5,
+            "y": 55.55952380952381
+          }
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e2",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n2"
+      ],
+      "sections": [
+        {
+          "id": "e2_s0",
+          "startPoint": {
+            "x": 47.5,
+            "y": 25.66304347826087
+          },
+          "endPoint": {
+            "x": 28.770491803278688,
+            "y": 50.5
+          }
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e3",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n3"
+      ],
+      "sections": [
+        {
+          "id": "e3_s0",
+          "startPoint": {
+            "x": 48.0,
+            "y": 30.0
+          },
+          "endPoint": {
+            "x": 51.0,
+            "y": 50.5
+          },
+          "bendPoints": [
+            {
+              "x": 48.0,
+              "y": 33.0
+            }
+          ]
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e4",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n3"
+      ],
+      "sections": [
+        {
+          "id": "e4_s0",
+          "startPoint": {
+            "x": 48.49180327868852,
+            "y": 30.0
+          },
+          "endPoint": {
+            "x": 50.50819672131148,
+            "y": 50.5
+          }
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e5",
+      "sources": [
+        "n1"
+      ],
+      "targets": [
+        "n0"
+      ],
+      "sections": [
+        {
+          "id": "e5_s0",
+          "startPoint": {
+            "x": 72.0,
+            "y": 65.5
+          },
+          "endPoint": {
+            "x": 48.0,
+            "y": 20.0
+          },
+          "bendPoints": [
+            {
+              "x": 72.0,
+              "y": 68.5
+            },
+            {
+              "x": 75.5,
+              "y": 68.5
+            },
+            {
+              "x": 75.5,
+              "y": -3.0
+            },
+            {
+              "x": 48.0,
+              "y": -3.0
+            }
+          ]
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e6",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n1"
+      ],
+      "sections": [
+        {
+          "id": "e6_s0",
+          "startPoint": {
+            "x": 48.25,
+            "y": 30.0
+          },
+          "endPoint": {
+            "x": 72.0,
+            "y": 50.5
+          },
+          "bendPoints": [
+            {
+              "x": 48.25,
+              "y": 33.0
+            }
+          ]
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e7",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n3"
+      ],
+      "sections": [
+        {
+          "id": "e7_s0",
+          "startPoint": {
+            "x": 48.49180327868852,
+            "y": 30.0
+          },
+          "endPoint": {
+            "x": 50.50819672131148,
+            "y": 50.5
+          }
+        }
+      ],
+      "container": "root"
+    }
+  ],
+  "x": 0.0,
+  "y": 0.0,
+  "width": 97.0,
+  "height": 83.0
+}

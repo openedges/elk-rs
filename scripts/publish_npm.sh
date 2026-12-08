@@ -55,6 +55,27 @@ artifact_check() { # artifact_check <dir> <description> <glob>
   fi
 }
 
+# The WASM glue must carry the replacement of a failed instance (`patch-wasm-glue.js`, which
+# build.sh and release.yml run): without it, every layout after a trap can fail.
+# POSIX sh has no `local`: its variables are named `patched_*` so as not to change the caller's.
+patched_check() { # patched_check <dir> <glue or declaration file> [<further required text> ...]
+  [ -f "$2" ] || return 0
+  patched_file="$2"
+  shift 2
+  patched_missing=""
+  grep -q '^// Added by scripts/patch-wasm-glue.js' "$patched_file" || patched_missing="$patched_missing marker"
+  for patched_text in __elk_reinstantiate __elk_replacing __elk_failed __elk_memory __elk_stack_top __elk_failure "$@"; do
+    grep -qF "$patched_text" "$patched_file" || patched_missing="$patched_missing $patched_text"
+  done
+  [ -z "$patched_missing" ] && return 0
+  if [ "$dry_run" = true ]; then
+    echo "publish_npm: warning: $patched_file is not patched by scripts/patch-wasm-glue.js (missing:$patched_missing; dry run continues)"
+  else
+    echo "publish_npm: $patched_file is not patched by scripts/patch-wasm-glue.js (missing:$patched_missing); refusing to publish it" >&2
+    exit 1
+  fi
+}
+
 # Publish order: platform packages, then the main package that depends on them.
 dirs=""
 for dir in "$js_dir"/npm/*/ "$js_dir"; do
@@ -75,6 +96,11 @@ for dir in $dirs; do
     artifact_check "$dir" "web WASM glue" "$dir/dist/wasm/org_eclipse_elk_wasm.js"
     artifact_check "$dir" "dist/wasm-node/*.wasm" "$dir/dist/wasm-node/*.wasm"
     artifact_check "$dir" "Node WASM glue" "$dir/dist/wasm-node/org_eclipse_elk_wasm.js"
+    # The web glue records the stack pointer between calls when an instance starts.
+    patched_check "$dir" "$dir/dist/wasm/org_eclipse_elk_wasm.js" '    elkRecordStackTop();'
+    patched_check "$dir" "$dir/dist/wasm-node/org_eclipse_elk_wasm.js"
+    patched_check "$dir" "$dir/dist/wasm/org_eclipse_elk_wasm.d.ts"
+    patched_check "$dir" "$dir/dist/wasm-node/org_eclipse_elk_wasm.d.ts"
   else
     artifact_check "$dir" "*.node binary" "$dir/*.node"
   fi

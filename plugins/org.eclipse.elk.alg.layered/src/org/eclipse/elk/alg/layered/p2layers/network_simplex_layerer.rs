@@ -11,6 +11,7 @@ use crate::org::eclipse::elk::alg::layered::graph::{LGraph, LNodeRef, Layer};
 use crate::org::eclipse::elk::alg::layered::intermediate::IntermediateProcessorStrategy;
 use crate::org::eclipse::elk::alg::layered::options::LayeredOptions;
 use crate::org::eclipse::elk::alg::layered::LayeredPhases;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 static BASELINE_PROCESSING_CONFIGURATION: LazyLock<
     LayoutProcessorConfiguration<LayeredPhases, LGraph>,
@@ -62,7 +63,9 @@ impl NetworkSimplexLayerer {
         component.push(idx);
 
         for &neighbor in &adj_data[adj_off[idx]..adj_off[idx + 1]] {
-            Self::dfs_flat(neighbor, adj_off, adj_data, visited, component);
+            ensure_sufficient_stack(|| {
+                Self::dfs_flat(neighbor, adj_off, adj_data, visited, component)
+            });
         }
     }
 }

@@ -26,6 +26,7 @@ use crate::org::eclipse::elk::alg::layered::graph::{
 use crate::org::eclipse::elk::alg::layered::options::{
     GraphProperties, InternalProperties, LayeredOptions,
 };
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 #[derive(Default)]
 pub struct ComponentsProcessor;
@@ -283,14 +284,16 @@ impl ComponentsProcessor {
         }
 
         for &neighbor in &adjacency[idx] {
-            Self::dfs_flat(
-                neighbor,
-                adjacency,
-                ext_port_side,
-                visited,
-                component,
-                ext_port_sides,
-            );
+            ensure_sufficient_stack(|| {
+                Self::dfs_flat(
+                    neighbor,
+                    adjacency,
+                    ext_port_side,
+                    visited,
+                    component,
+                    ext_port_sides,
+                )
+            });
         }
     }
 }

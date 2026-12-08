@@ -17,6 +17,7 @@ use crate::org::eclipse::elk::alg::layered::options::{
 };
 use crate::org::eclipse::elk::alg::layered::p5edges::edge_router_factory::EdgeRouterFactory;
 use crate::org::eclipse::elk::alg::layered::LayeredPhases;
+use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 const MIN_EDGE_SPACING: f64 = 2.0;
 
@@ -218,7 +219,7 @@ impl GraphConfigurator {
         };
 
         if let Some(nested_graph) = nested {
-            self.copy_port_constraints(&nested_graph);
+            ensure_sufficient_stack(|| self.copy_port_constraints(&nested_graph));
         }
     }
 

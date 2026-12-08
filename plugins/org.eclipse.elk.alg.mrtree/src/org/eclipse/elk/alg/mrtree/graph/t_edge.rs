@@ -97,9 +97,9 @@ impl TEdge {
     }
 
     pub fn set_target(edge: &TEdgeRef, target: Option<TNodeRef>) {
-        let (current, old_weak, source) = {
+        let (current, source) = {
             let guard = edge.lock();
-            (guard.target(), guard.target.clone(), guard.source())
+            (guard.target(), guard.source())
         };
         if let (Some(current), Some(target)) = (&current, &target) {
             if Arc::ptr_eq(current, target) {
@@ -129,7 +129,7 @@ impl TEdge {
 
         if let Some(source) = source {
             let mut source_guard = source.lock();
-            source_guard.update_outgoing_target(old_weak.as_ref(), new_weak.as_ref());
+            source_guard.update_outgoing_target(edge, new_weak.as_ref());
         }
     }
 
