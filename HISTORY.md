@@ -3,7 +3,13 @@
 - 본 문서는 기존 `AGENTS.md`의 `진행된 작업` 섹션을 분리 보관한 기록이다.
 - 신규 단계 완료 시 이 문서에 누적 기록하고, `AGENTS.md`의 핵심 스냅샷/우선순위를 동기화한다.
 
-## 0.12.6 이후 (2026-12-09 ~)
+## 0.12.7 릴리스: 보조 함수·옵션 패리티와 network simplex 증분 갱신 (2026-12-09)
+
+### 릴리스 준비 (`0.12.7`, 2026-12-09)
+
+- 사용자 요청("네 반영하고 배포해 주세요")에 따라 아래 세 커밋을 `0.12.7`로 공개한다: `fix/elk-lean-5-helper-parity`의 `bc1263e7`(elk-lean#5)과 `perf/network-simplex-incremental`의 `171d7b98`(elk-rs#6), `4a2044ef`(JSON 출력 보정의 옵션). `0.12.6`이 공개되어 있어 patch를 올리고 태그는 `v0.12.7`이다(`VERSIONING.md` § 1). 그 전에 사용자 요청("네 답글을 먼저 올려주세요")에 따라 이슈 #6에 결과를 답글로 올렸다(https://github.com/openedges/elk-rs/issues/6#issuecomment-7540233040).
+- `python3 scripts/bump_version.py 0.12.7`로 워크스페이스 크레이트·`Cargo.lock`·npm 패키지 전체를 올렸다(`--check` = `0.12.7`, `Cargo.lock`은 내부 크레이트의 버전 줄만 바뀌었다). `CHANGELOG.md`(`## [0.12.7] - 2026-12-09`), `README.md`, `VERSIONING.md`, `TESTING.md`를 이 릴리스의 수치로 맞췄다.
+- 검증: 아래 단계들의 게이트(최종 소스)에 더해, 버전을 올린 뒤 build/Clippy(`-D warnings`)/release build 경고 0건, workspace 테스트 **1,478 passed / 0 failed / 2 ignored**, `publish_crates.py --dry-run`(18개 패키징·검증, 업로드 없음), `build.sh`로 만든 `0.12.7` 패키지의 Vitest **337/337**, 3-way JS parity **NAPI·Web WASM·Node CJS WASM 각 550/550 Java 일치**, Node `v18.15.0`·`v24.22.1`에서 실패한 레이아웃 400개 뒤에도 같은 배치, `publish_npm.sh --dry-run --expect-version 0.12.7`(7개). 성능은 `0.12.5`·`0.12.6`처럼 같은 머신 교대 A/B와 recursive 60 ms 예산으로 확인했다(아래 network simplex 단계). `check_parity_regression.sh`의 저장된 기준선 비교는 돌리지 않았다.
 
 ### Network simplex 피벗의 증분 갱신 (`openedges/elk-rs#6`, `perf/network-simplex-incremental`)
 

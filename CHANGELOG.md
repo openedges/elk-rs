@@ -5,7 +5,7 @@ All notable changes to elk-rs are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions correspond to the target ELK Java version (see `VERSIONING.md`).
 
-## [Unreleased]
+## [0.12.7] - 2026-12-09
 
 ELK Java `v0.12.2` parity of helper functions (the twelve of `openedges/elk-lean#5`, eight of which applied to elk-rs), of option values in strings, of option values outside their bounds, and of `FIXED_RATIO` ports, and faster network simplex pivots (`openedges/elk-rs#6`). The public JSON, facade and npm APIs are unchanged; model parity stays at `1,989 / 1,989` with zero drift.
 

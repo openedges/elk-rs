@@ -181,10 +181,10 @@ Each release is validated against pinned upstream references (`external/elk` `v0
 - **Model Parity**: `1,989 / 1,989` comparable models match Java ELK `v0.12.2` (`0` drift, `0` errors).
 - **Strict Phase-Step Trace**: `196,407` intermediate layered processor states match across all `1,998` corpus inputs (`1,997` layouts + `1` matching `UnsupportedGraphException`).
 - **3-Way JS Parity**: `550 / 550` Java matches on NAPI, browser ESM WASM, and Node.js CJS WASM (`547 PASS` + `3 ELKJS_DRIFT`, `0` failures).
-- **Workspace & JS Tests**: `1,440` Rust tests (`0` failures, `2` ignored) + `297` Vitest tests (`0` failures), plus `148` layered and `30` other-algorithm reference cases checked again with unmodified ELK Java `0.12.2`.
+- **Workspace & JS Tests**: `1,478` Rust tests (`0` failures, `2` ignored) + `337` Vitest tests (`0` failures), plus `172` layered and `46` other-algorithm reference cases checked again with unmodified ELK Java `0.12.2`.
 - **Memory & Lifetime Regression**: `1,998 / 1,998` full-corpus release `memory_allocations` pass with `0` retained bytes and `0` retained allocations (including exception unwind paths). The WASM build replaces its instance after a failed layout, so the WASM memory stays at `1.44 MiB` after hundreds of failed layouts.
 
-See [`CHANGELOG.md`](CHANGELOG.md) for the `0.12.6` release notes, [`tests/optimization_0_13_0.md`](tests/optimization_0_13_0.md) for the `0.12.4` 9-phase optimization report, and [`tests/upgrade_0_12_2.md`](tests/upgrade_0_12_2.md) for the ELK `0.12.2` port validation report.
+See [`CHANGELOG.md`](CHANGELOG.md) for the `0.12.7` release notes, [`tests/optimization_0_13_0.md`](tests/optimization_0_13_0.md) for the `0.12.4` 9-phase optimization report, and [`tests/upgrade_0_12_2.md`](tests/upgrade_0_12_2.md) for the ELK `0.12.2` port validation report.
 
 ## Building from Source
 

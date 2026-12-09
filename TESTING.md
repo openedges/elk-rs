@@ -4,7 +4,7 @@ Single entry point for the elk-rs validation flow. Covers environment setup,
 verification items, scenario-based procedures, release checklist, and known
 issues.
 
-The working tree targets `0.12.6` on pinned ELK Java `v0.12.2` / `elkjs 0.12.2`
+The working tree targets `0.12.7` on pinned ELK Java `v0.12.2` / `elkjs 0.12.2`
 (`releases/0.12.0` line; initially tagged `v0.12.0`). Subsequent Rust revisions
 of the same base package version start at `v<version>+rs.1`. Current release
 evidence and full model/trace status are maintained in
@@ -92,7 +92,7 @@ Patches are applied automatically during Java baseline export:
 |------|---------|---------------|
 | Build | `cargo build --workspace` | Zero errors/warnings |
 | Lint | `cargo clippy --workspace --all-targets` | Zero warnings |
-| Unit tests | `cargo test --workspace` | Zero failures (`0.12.6`: 1,440 passed, 0 failed, 2 ignored) |
+| Unit tests | `cargo test --workspace` | Zero failures (`0.12.7`: 1,478 passed, 0 failed, 2 ignored) |
 
 ### B. Layout Equivalence (3 items)
 
