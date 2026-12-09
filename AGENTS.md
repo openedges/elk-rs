@@ -46,7 +46,7 @@
 
 ## 현재 핵심 스냅샷 (2026-12-09, `0.12.7` 릴리스)
 - **최신 공개 릴리스 (`0.12.7`, 2026-12-09 — `releases/0.12.0` / `v0.12.7`, ELK Java `v0.12.2` / `elkjs 0.12.2` 라인, 공개 JSON/facade/npm API 유지): 아래 두 변경(보조 함수·옵션 패리티 elk-lean#5, network simplex 증분 갱신 elk-rs#6과 JSON 출력 보정의 옵션)**:
-  - `bump_version.py 0.12.7`, 버전을 올린 뒤 build/Clippy/release build 경고 0건, workspace 테스트 **1,478 passed / 0 failed / 2 ignored**, crates 18개·npm 7개 dry run 통과. 이슈 #6에 결과 답글. 상세 `HISTORY.md`의 릴리스 준비.
+  - `bump_version.py 0.12.7`, 버전을 올린 뒤 build/Clippy/release build 경고 0건, workspace 테스트 **1,478 passed / 0 failed / 2 ignored**, crates 18개·npm 7개 dry run 통과. 이슈 #6에 결과 답글. release run `48230214201` 성공: crates.io 18개, npm 7개(`latest` = `0.12.7`), GitHub Release 첨부 7개. 상세 `HISTORY.md`의 릴리스 준비.
 - **`0.12.7`에 포함된 변경 (`perf/network-simplex-incremental`, 2026-12-09 — network simplex 피벗의 증분 갱신(`openedges/elk-rs#6`)과 JSON 출력 보정이 읽는 옵션, `fix/elk-lean-5-helper-parity`(`bc1263e7`) 위, 공개 JSON/facade/npm API 유지)**:
   - network simplex 두 solver(`NetworkSimplex` — node placement·compaction, `FlatNetworkSimplex` — layering)가 Java와 같은 피벗을 Graphviz `ns.c`식 증분 갱신으로 한다(새 `incremental_pivots.rs`: cycle 경로의 cut value, cycle 꼭대기 subtree의 postorder 번호, 작은 성분에서 찾는 들어오는 간선, 순서 있는 음수 간선 집합, 간선 하나만 tight해지는 초기 트리 라운드). 이슈 그래프의 `NETWORK_SIMPLEX` node placement 57.6초 → 3.4초(Java 482초), 출력은 이전·Java와 같다. 정수 가중치와 모든 노드에 닿는 트리에서만 쓰고, 그 밖에는 Java 계산을 그대로 한다.
   - 코드리뷰가 찾은 것도 고쳤다: Rust 전용 JSON 출력 보정이 옵션을 setter처럼 읽는다. `bc1263e7`부터 번호 `1`인 `elk.hierarchyHandling`을 binary 경로만 읽었고, 2026년 2월부터는 DOM 경로가 `elk.hierarchyHandling` 같은 키를 놓쳤다(전역 옵션이나 stream이 넘긴 그래프에서 `INCLUDE_CHILDREN`의 passthrough 노드가 줄어듦, corpus 키를 `elk.*`로 바꾸면 2개가 달라짐). 남은 차이: 한 요소에 같은 옵션의 키가 둘이면 DOM 경로는 키 이름 순서(Java는 글 순서).
