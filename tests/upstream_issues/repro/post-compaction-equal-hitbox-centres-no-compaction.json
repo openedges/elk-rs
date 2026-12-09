@@ -1,0 +1,31 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered"
+  },
+  "children": [
+    {
+      "id": "c",
+      "width": 30,
+      "height": 30,
+      "ports": [
+        {
+          "id": "p",
+          "width": 5,
+          "height": 5
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "loop",
+      "sources": [
+        "p"
+      ],
+      "targets": [
+        "p"
+      ]
+    }
+  ]
+}

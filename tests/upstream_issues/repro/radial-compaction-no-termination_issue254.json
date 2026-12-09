@@ -1,0 +1,156 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "radial",
+    "elk.radial.compactor": "WEDGE_COMPACTION"
+  },
+  "children": [
+    {
+      "id": "n0",
+      "width": 186,
+      "height": 137
+    },
+    {
+      "id": "n1",
+      "width": 136,
+      "height": 43
+    },
+    {
+      "id": "n2",
+      "width": 160,
+      "height": 29
+    },
+    {
+      "id": "n3",
+      "width": 43,
+      "height": 47
+    },
+    {
+      "id": "n4",
+      "width": 141,
+      "height": 146
+    },
+    {
+      "id": "n5",
+      "width": 167,
+      "height": 61
+    },
+    {
+      "id": "n6",
+      "width": 172,
+      "height": 168
+    },
+    {
+      "id": "n7",
+      "width": 116,
+      "height": 59
+    },
+    {
+      "id": "n8",
+      "width": 97,
+      "height": 177
+    },
+    {
+      "id": "n9",
+      "width": 160,
+      "height": 165
+    },
+    {
+      "id": "n10",
+      "width": 27,
+      "height": 20
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n1"
+      ]
+    },
+    {
+      "id": "e1",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n2"
+      ]
+    },
+    {
+      "id": "e2",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n3"
+      ]
+    },
+    {
+      "id": "e3",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n4"
+      ]
+    },
+    {
+      "id": "e4",
+      "sources": [
+        "n1"
+      ],
+      "targets": [
+        "n5"
+      ]
+    },
+    {
+      "id": "e5",
+      "sources": [
+        "n3"
+      ],
+      "targets": [
+        "n6"
+      ]
+    },
+    {
+      "id": "e6",
+      "sources": [
+        "n6"
+      ],
+      "targets": [
+        "n7"
+      ]
+    },
+    {
+      "id": "e7",
+      "sources": [
+        "n6"
+      ],
+      "targets": [
+        "n8"
+      ]
+    },
+    {
+      "id": "e8",
+      "sources": [
+        "n6"
+      ],
+      "targets": [
+        "n9"
+      ]
+    },
+    {
+      "id": "e9",
+      "sources": [
+        "n5"
+      ],
+      "targets": [
+        "n10"
+      ]
+    }
+  ]
+}

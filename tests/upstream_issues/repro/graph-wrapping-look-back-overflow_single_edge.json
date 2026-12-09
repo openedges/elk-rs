@@ -1,0 +1,32 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.direction": "DOWN",
+    "elk.layered.wrapping.strategy": "SINGLE_EDGE",
+    "elk.layered.wrapping.validify.strategy": "LOOK_BACK"
+  },
+  "children": [
+    {
+      "id": "n6",
+      "width": 33,
+      "height": 77
+    },
+    {
+      "id": "n7",
+      "width": 37,
+      "height": 40
+    }
+  ],
+  "edges": [
+    {
+      "id": "e2",
+      "sources": [
+        "n6"
+      ],
+      "targets": [
+        "n7"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "radial",
+    "elk.radial.optimizationCriteria": "EDGE_LENGTH"
+  },
+  "children": [
+    {
+      "id": "n0",
+      "width": 30,
+      "height": 30
+    },
+    {
+      "id": "n1",
+      "width": 60,
+      "height": 30
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n1"
+      ]
+    }
+  ]
+}

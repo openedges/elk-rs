@@ -1,0 +1,86 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "radial",
+    "elk.radial.radius": "1"
+  },
+  "children": [
+    {
+      "id": "r",
+      "width": 10,
+      "height": 30
+    },
+    {
+      "id": "a",
+      "width": 30,
+      "height": 30
+    },
+    {
+      "id": "b",
+      "width": 10,
+      "height": 30
+    },
+    {
+      "id": "c",
+      "width": 20,
+      "height": 30
+    },
+    {
+      "id": "d",
+      "width": 20,
+      "height": 20
+    },
+    {
+      "id": "e",
+      "width": 10,
+      "height": 10
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "r"
+      ],
+      "targets": [
+        "a"
+      ]
+    },
+    {
+      "id": "e1",
+      "sources": [
+        "a"
+      ],
+      "targets": [
+        "b"
+      ]
+    },
+    {
+      "id": "e2",
+      "sources": [
+        "a"
+      ],
+      "targets": [
+        "c"
+      ]
+    },
+    {
+      "id": "e3",
+      "sources": [
+        "a"
+      ],
+      "targets": [
+        "d"
+      ]
+    },
+    {
+      "id": "e4",
+      "sources": [
+        "a"
+      ],
+      "targets": [
+        "e"
+      ]
+    }
+  ]
+}

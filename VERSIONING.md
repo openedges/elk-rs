@@ -359,7 +359,14 @@ sh scripts/run_model_parity_elk_vs_rust.sh external/elk-models tests/model_parit
 
 # 7. Phase-step trace verification (required alongside model parity)
 python3 scripts/compare_phase_traces.py <java_trace_dir> <rust_trace_dir> --batch
+
+# 8. Upstream defect register: rerun every case against the new unmodified Java and elkjs
+python3 -B tests/upstream_issues/verify.py --classpath "$(sh tests/upstream_issues/java/build_classpath.sh)" --write-results
 ```
+
+A defect of `UPSTREAM_ISSUES.md` that the new version fixes makes its cases fail: update the
+expectations and the register, and follow the new Java behaviour where elk-rs differed
+(`[upstream-merged]`, § 5).
 
 ### Step 4: Release
 
@@ -437,6 +444,7 @@ elk-rs follows a 1:1 porting principle from Java ELK, but allows differences in 
 
 1. elk-rs exclusive changes must be recorded in `HISTORY.md` with `[elk-rs only]` tag
 2. Java ELK bug avoidances are recorded with `[java-bug]` tag, referencing the Java issue number
+   (or, before it is filed, the draft in `UPSTREAM_ISSUES.md`)
 3. If upstream later adopts the same change, update the tag to `[upstream-merged]`
 4. Maintain a list of allowed differences in the "Known Drifts" section of `tests/PARITY.md`
 

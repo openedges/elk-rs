@@ -74,6 +74,9 @@ When opposing self-loop routing hits a tie, the result varies per JVM run.
 **Fix**: A patch in `scripts/java/patches/` replaces `ArrayListMultimap` with
 `MultimapBuilder.enumKeys()` for deterministic enum-ordinal iteration. Rust uses
 a matching clockwise sort order in `opposing_side_order_rank`.
+ELK 0.12.1 fixed the same tie upstream (eclipse-elk/elk#1188): on ELK 0.12.2
+the patch no longer changes a result, and it stays only to reproduce older
+baselines.
 
 Patches are applied automatically during Java baseline export:
 
@@ -650,7 +653,13 @@ python3 -B tests/layered_java_parity/java/check_reference.py \
 ```
 
 The classpath holds the compiled modules of unmodified ELK `v0.12.2` (core,
-graph, graph.json, alg.common, alg.layered) and their dependencies. The cases
+graph, graph.json, alg.common, alg.layered) and their dependencies;
+`UPSTREAM_ISSUES.md` says how to build one from the local Maven cache. Seven
+layered cases with ports of a root graph without a size
+(`ZERO_SIZE_RESIZE_CASES`) expect the result of the corrected reference, because
+unmodified Java writes `NaN` there; the script checks that Java differs from
+them only by those values. Until 2026-12-09 they were recorded with the patched
+`ElkUtil` and described as unmodified Java. The cases
 of the other algorithms are in `tests/algorithms_java_parity/` (read by
 `algorithms_java_parity_fixtures_test.rs`,
 `binary_layout_covers_algorithms_java_parity_fixtures` and
@@ -707,7 +716,9 @@ the same processor):
   along the layout direction): Java `ConcurrentModificationException` or
   `NullPointerException`, elk-rs `UnsupportedGraphException`.
 - **Inside self loop between two ports on a side across the layout direction**
-  (compound without an edge between a port and a child): Java
+  (compound with a child but without an edge between a port and a child, and
+  with `separateConnectedComponents: false` or under `INCLUDE_CHILDREN`; in the
+  default flat mode the graph is laid out): Java
   `ArrayIndexOutOfBoundsException` in `LayerSweepTypeDecider`, elk-rs
   `UnsupportedGraphException`.
 - **Post-compaction with two hitboxes that have the same centre x** (for
@@ -735,9 +746,13 @@ the same processor):
   without a side on a compound node that has fixed port sides and no size, so
   that no side can be computed from the port position): Java
   `IllegalArgumentException` in `SelfLoopType.fromPortSides`, elk-rs
-  `UnsupportedConfigurationException` with the same message. On a node with
-  `FIXED_ORDER` or `FIXED_POS`, Java fails one processor earlier
-  (`IllegalStateException: Port side is undefined` in `PortListSorter`).
+  `UnsupportedConfigurationException` with the same message. A compound node
+  without a size under `INCLUDE_CHILDREN` whose ports without a side have
+  edges from inside fails in another place: with `FIXED_ORDER`
+  `IllegalStateException: Port side is undefined` in `PortListSorter`, with
+  `FIXED_SIDE` an `IllegalArgumentException` of the label and node size
+  calculator. (A self loop on a `FIXED_ORDER` or `FIXED_POS` node, which this
+  entry named until 2026-12-09, is laid out.)
 - **Node that is not in a layer when the sweep direction of the crossing
   minimization is chosen** (seen for the dummy node of a hierarchical port on
   a side across the layout direction, three levels deep): Java
@@ -760,7 +775,10 @@ the same processor):
   `ElkGraphImporter.transformExternalPort` (elkjs a `TypeError`), elk-rs
   `UnsupportedGraphException`. A port of the root graph without such an edge
   is left where the input puts it, as in Java; only the ports of a compound
-  node are placed.
+  node are placed. If the root graph has no size, unmodified Java divides by
+  that size when it resizes the root graph and writes `NaN` for the y of its
+  ports (elkjs `null`); elk-rs keeps the finite position of the corrected
+  reference (patch `0002`, `UPSTREAM_ISSUES.md`).
 - **`mrtree` with nodes that have more than one parent**: where the nodes of a
   level get identifiers of different lengths, Java fails with a
   `StringIndexOutOfBoundsException` in `FanProcessor`; where the siblings of a
@@ -782,7 +800,8 @@ Remaining differences:
 - **By design: `cycleBreaking.strategy` `SCC_CONNECTIVITY` or `SCC_NODE_TYPE`
   on a connected graph with more than 128 nodes.** Java and elkjs do not
   finish (a chain of 129 nodes was stopped after 30 seconds in Java; a chain
-  of 128 nodes is laid out at once). `Tarjan.stronglyConnected` compares the id and the low
+  of 128 nodes is laid out at once), or finish with an edge of an acyclic
+  graph reversed. `Tarjan.stronglyConnected` compares the id and the low
   link of a node as two `Integer` objects, which are not the same object
   above 127. elk-rs compares the values and lays the graph out. With 128
   nodes or fewer in every connected component, both agree.
@@ -845,13 +864,15 @@ Remaining differences:
   processor.
 - **Not comparable: node promotion with partitions.** `PartitionMidprocessor`
   of Java keeps the nodes in a `HashMultimap`, so their order depends on
-  identity hash codes and changes from run to run (one graph gave three
-  different layouts in five runs). With a `LinkedHashMultimap`, Java gives the
-  result of elk-rs.
+  identity hash codes: the result changes between layouts in one JVM (one
+  graph gave three different layouts in five) and between identical parts of
+  one graph. A new JVM with default flags repeats the same hash codes and the
+  same result. With a `LinkedHashMultimap`, Java gives the result of elk-rs.
 - **Not comparable: the order of a ring in `radial` overlap removal.**
   `RadiusExtensionOverlapRemoval` takes the next ring from
   `RadialUtil.getNextLevelNodeSet`, a `HashSet` of nodes, so its order depends
-  on identity hash codes. The order decides which neighbours are tested for an
+  on identity hash codes (it changes between layouts in one JVM, not between
+  new JVMs with default flags). The order decides which neighbours are tested for an
   overlap and whose movement the following ring takes. elk-rs takes the
   children in the order of their parents. Like Java, it does not use the order
   that a `sorter` gives (Java sorts a copy of the set). In 443 random radial
@@ -913,3 +934,4 @@ Remaining differences:
 | Project status | `AGENTS.md` |
 | Development history | `HISTORY.md` |
 | Java determinism patches | `scripts/java/patches/README.md` |
+| Defects of ELK Java and elkjs, upstream issue drafts | `UPSTREAM_ISSUES.md`, `tests/upstream_issues/` |

@@ -1,0 +1,18 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "fixed",
+    "elk.nodeSize.fixedGraphSize": true
+  },
+  "width": -23860929387.11111,
+  "height": -23860929387.11111,
+  "children": [
+    {
+      "id": "a",
+      "width": 30,
+      "height": 30,
+      "x": -11930464623.333332,
+      "y": -11930464623.333332
+    }
+  ]
+}

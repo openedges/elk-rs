@@ -1,0 +1,54 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered"
+  },
+  "children": [
+    {
+      "id": "outer",
+      "layoutOptions": {
+        "elk.insideSelfLoops.activate": true,
+        "elk.portConstraints": "FIXED_SIDE"
+      },
+      "ports": [
+        {
+          "id": "op",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.port.side": "NORTH"
+          }
+        },
+        {
+          "id": "oq",
+          "width": 5,
+          "height": 5,
+          "layoutOptions": {
+            "elk.port.side": "NORTH"
+          }
+        }
+      ],
+      "children": [
+        {
+          "id": "x",
+          "width": 30,
+          "height": 30
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "loop",
+      "sources": [
+        "op"
+      ],
+      "targets": [
+        "oq"
+      ],
+      "layoutOptions": {
+        "elk.insideSelfLoops.yo": true
+      }
+    }
+  ]
+}

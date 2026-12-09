@@ -53,7 +53,10 @@ const layoutCases = Object.keys(javaResults).filter((name) => javaResults[name] 
 // - JavaScript has no `float`, so elkjs does not round a width to a `float` as Java does (the
 //   row width of the connected components, and the graph width after node promotion and with
 //   `alignment: CENTER`).
-// - elkjs leaves a coordinate of a root port that the input does not set as `null`.
+// - The root graph of the root port cases has no size. ELK Java divides by that size when it
+//   resizes the root graph and writes `NaN` for the y of the root ports, and elkjs writes `null`.
+//   The expected files and the backends have the finite result of the corrected reference
+//   (`scripts/java/patches/0002-finite-zero-size-resize.patch`, `UPSTREAM_ISSUES.md`).
 // - With `considerModelOrder.strategy`, Java sorts the ports of a node with `Collections.sort`
 //   (TimSort) and a comparator that answers "less" for both orders of two ports it cannot tell
 //   apart. The sort of elkjs compares such a pair in the other order and keeps the ports where

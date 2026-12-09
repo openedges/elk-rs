@@ -304,6 +304,8 @@ When opposing self-loop routing hits a tie, ~80 models flip between runs.
 `MultimapBuilder.enumKeys()` for deterministic enum-ordinal iteration. Rust uses
 matching clockwise sort order in `opposing_side_order_rank`.
 
+- Since ELK 0.12.1 (eclipse-elk/elk#1188) upstream sorts the two sides itself; on ELK 0.12.2
+  the patch changes no result (checked 2026-12-09)
 - Java patch: `scripts/java/patches/0001-deterministic-opposing-self-loop-routing.patch`
 - Applied automatically during parity export (set `JAVA_PARITY_APPLY_PATCHES=false` to skip)
 - See `scripts/java/patches/README.md` for patch management

@@ -1,0 +1,29 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.portLabels.placement": "INSIDE"
+  },
+  "ports": [
+    {
+      "id": "rp",
+      "width": 5,
+      "height": 5,
+      "labels": [
+        {
+          "id": "l",
+          "text": "l",
+          "width": 10,
+          "height": 10
+        }
+      ]
+    }
+  ],
+  "children": [
+    {
+      "id": "a",
+      "width": 30,
+      "height": 30
+    }
+  ]
+}

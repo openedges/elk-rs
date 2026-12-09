@@ -1,0 +1,43 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.hierarchyHandling": "INCLUDE_CHILDREN"
+  },
+  "children": [
+    {
+      "id": "outer",
+      "layoutOptions": {
+        "elk.insideSelfLoops.activate": true
+      },
+      "ports": [
+        {
+          "id": "op",
+          "width": 5,
+          "height": 5
+        }
+      ],
+      "children": [
+        {
+          "id": "x",
+          "width": 30,
+          "height": 30
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "loop1",
+      "sources": [
+        "op"
+      ],
+      "targets": [
+        "op"
+      ],
+      "layoutOptions": {
+        "elk.insideSelfLoops.yo": true
+      }
+    }
+  ]
+}

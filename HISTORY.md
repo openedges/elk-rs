@@ -3,6 +3,18 @@
 - 본 문서는 기존 `AGENTS.md`의 `진행된 작업` 섹션을 분리 보관한 기록이다.
 - 신규 단계 완료 시 이 문서에 누적 기록하고, `AGENTS.md`의 핵심 스냅샷/우선순위를 동기화한다.
 
+## 0.12.7 이후
+
+### ELK Java·elkjs 결함 관리 문서와 upstream 이슈 초안 (`docs/upstream-issues`, 2026-12-09)
+
+- 사용자 요청("네 별도의 문서로 작성하고 관리해 주세요. 코드 검증 내용을 검토하고 문서 작성해 주세요. upstream 프로젝트에 이슈로 제기할 수 있도록 문서들 준비해 주세요.")에 따라, 지금까지 Java·elkjs 대조에서 기록한 upstream 결함을 모두 다시 재현하고 관리 문서 `UPSTREAM_ISSUES.md`와 이슈 초안 40개(`tests/upstream_issues/elk/` 37개 — eclipse-elk/elk, `tests/upstream_issues/elkjs/` 3개 — kieler/elkjs)를 만들었다. upstream에는 아무것도 제기하지 않았다(초안은 모두 `status: draft, not filed`).
+- 검증 도구: `tests/upstream_issues/verify.py`가 사례마다 새 JVM·Node 프로세스에서 수정하지 않은 ELK Java `0.12.2`, elkjs `0.12.2`(devDependency), 로컬 elk-rs(NAPI)를 돌려 `cases.json`의 기대 결과(배치, 오류 문구와 위치, 시간 초과, `NaN` 경로, 실행마다 다름/같음, 다른 사례·다른 엔진과 같음/다름, 좌표 값)와 비교한다. `java/build_classpath.sh`는 Maven 캐시의 `0.12.2` jar(참조 패치 0001~0003 포함)가 `external/elk`와 패치 파일만 다른지 확인하고, 패치된 4개 파일을 수정하지 않은 소스로 다시 컴파일해 앞에 둔다. `java/UpstreamProbe.java`, `js_probe.cjs`가 엔진마다 한 줄 결과를 낸다. 결과: **183개 사례, 544건 검사, 문제 0건**(`results.json`). 초안에 적힌 출력 수치는 `values`로, "elkjs/elk-rs가 Java와 같다/다르다"는 `engines`로 검사한다. elkjs가 쓰는 GWT hash code `$H`는 비교에서 뺐다(빼지 않으면 elkjs의 `differs` 검사가 거짓으로 통과할 수 있었다). 8개 병렬 실행의 부하에서 elkjs `STRETCH_WIDTH` 사례가 메모리 부족 전에 120초를 넘겨, 프로세스가 결과 없이 끝나거나 끝나지 않는 두 경우를 모두 받는 `no_result`를 더했다.
+- 초안 구성: 우선순위 high 3개(FREE 포트 교차 계수 `ArrayIndexOutOfBoundsException`, `Tarjan`의 `Integer ==`로 129개 노드 SCC가 끝나지 않음, partition + `MODEL_ORDER`/`INTERACTIVE` cycle breaking의 layerer 스택 넘침·메모리 부족), medium 19개, low 18개. 열린 이슈에 붙일 댓글 5개(#254, #542, #558, #874, #1084), 닫혔지만 여전히 실패하는 이슈 2개(#298, #372). 분석에는 각 그룹을 맡긴 서브에이전트 5개를 썼고, 보고를 직접 다시 실행해 확인했다.
+- 이 검증에서 찾은 elk-rs 결함 3건(수정은 별도 작업, TODO): (1) 노드 2개 그래프(partition, `MODEL_ORDER` cycle breaking)에서 `MIN_WIDTH`·`INTERACTIVE` layerer가 끝나지 않는다(다른 layerer는 예외로 끝남, 사례 `layerer-cycle-stack-overflow_min_width`·`_interactive_layerer`), (2) radial 겹침 제거가 shortcut 간선이 있는 DAG에서 y ≈ 4.78e18인 레이아웃을 낸다(`radial-overlap-removal-no-termination_shortcut`, Java·elkjs는 끝나지 않음), (3) radial compaction 오류 문구가 "step 0 이하 또는 음수 spacing"만 말하지만 #254 그래프는 기본값에서 끝나지 않는다. 사례는 지금 elk-rs 결과를 기대값으로 두어, 고치면 `verify.py`가 실패해 갱신을 알린다.
+- 기록 정정: `tests/layered_java_parity/`의 루트 포트·크기 없는 그래프 사례 7개는 "수정하지 않은 Java" 기준이라고 적혀 있었지만 참조 패치 0002가 적용된 `ElkUtil`로 기록된 것이었다(수정하지 않은 Java는 `NaN`). `check_reference.py`가 이 사례를 `ZERO_SIZE_RESIZE_CASES`로 이름 붙여 기대 파일을 유지하고, Java가 `NaN` 말고 다르게 내면 실패한다(수정하지 않은 Java로 `172 cases: 128 layouts, 44 exceptions, 0 failures`, `46 cases, 0 failures`). `TESTING.md` § 4.5의 다섯 항목(FIXED_ORDER/FIXED_POS self-loop의 `PortListSorter` 실패는 재현되지 않음, 방향을 가로지르는 inside self-loop는 `separateConnectedComponents: false`나 `INCLUDE_CHILDREN`에서만 실패, SCC 129개 이상은 간선을 잘못 뒤집고 끝나기도 함, partition·radial의 identity hash 차이는 새 JVM 사이가 아니라 한 JVM 안과 한 그래프의 같은 부분 사이에서 생김)과 root port `NaN` 설명을 고쳤다. 참조 패치 0001(self-loop 순서)은 ELK 0.12.1(#1188, `2228710c`)에서 upstream이 고쳐 0.12.2에서는 결과를 바꾸지 않는다(`scripts/java/patches/README.md`, `TESTING.md` § 1, `tests/PARITY.md`에 기록, 이전 기준선 재현을 위해 유지). `tests/upgrade_0_12_2.md`의 DisCo 복원 시점은 elkjs `0.12.1`(#379)이다.
+- 문서: `UPSTREAM_ISSUES.md`(요약, 검증 방법, ELK 37행·elkjs 3행 표, elk-rs 결함·초안을 쓰지 않은 항목과 이유·정정, 관리 절차), `README.md` 문서 표, `AGENTS.md` 문서 운영 원칙, `VERSIONING.md` § 4 Step 3(새 버전 포팅 때 `verify.py` 재실행)·§ 5(`[java-bug]`가 아직 제기하지 않은 초안을 가리킬 수 있음), `TESTING.md` § 5 문서 표.
+- 게이트: 코드는 바꾸지 않았다(문서, Python·Java·JS 검증 도구, 기준 사례 검사 스크립트, Rust·JS 테스트의 주석). build/Clippy 경고 0건, workspace 테스트는 아래 커밋 직전에 실행했다. Model parity와 phase-step trace는 Rust 코드와 Java 기준(패치된 참조)이 바뀌지 않아 다시 돌리지 않았다(`AGENTS.md` 품질 게이트 5의 예외, 사유: 레이아웃 코드 변경 없음).
+
 ## 0.12.7 릴리스: 보조 함수·옵션 패리티와 network simplex 증분 갱신 (2026-12-09)
 
 ### 릴리스 준비 (`0.12.7`, 2026-12-09)

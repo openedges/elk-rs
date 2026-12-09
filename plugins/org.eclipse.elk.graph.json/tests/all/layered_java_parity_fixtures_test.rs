@@ -4,7 +4,10 @@
 //! Each case is a pair of files in `tests/layered_java_parity`: `<name>.input.json` and, where
 //! ELK Java lays the graph out, `<name>.expected.json` with the output of unmodified ELK Java
 //! `0.12.2`. `references.json` in the same directory records the Java result of every case,
-//! which is the exception for the graphs that ELK Java does not lay out.
+//! which is the exception for the graphs that ELK Java does not lay out. Seven cases with ports
+//! of a root graph without a size (`ZERO_SIZE_RESIZE_CASES` of `java/check_reference.py`) are
+//! the exception: unmodified ELK Java writes `NaN` for the y of those ports, and their expected
+//! files hold the finite result of the corrected reference (`UPSTREAM_ISSUES.md`).
 //!
 //! The cases cover:
 //!

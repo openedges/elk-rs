@@ -1,0 +1,24 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.portConstraints": "FIXED_SIDE"
+  },
+  "ports": [
+    {
+      "id": "p",
+      "width": 5,
+      "height": 5,
+      "layoutOptions": {
+        "elk.port.side": "NORTH"
+      }
+    }
+  ],
+  "children": [
+    {
+      "id": "a",
+      "width": 60,
+      "height": 40
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "fixed",
+    "elk.nodeSize.fixedGraphSize": true
+  },
+  "width": 127.63773456193796,
+  "height": 127.63773456193796,
+  "children": [
+    {
+      "id": "c",
+      "layoutOptions": {
+        "elk.algorithm": "fixed",
+        "elk.nodeSize.fixedGraphSize": true
+      },
+      "x": 10.323557016131506,
+      "y": 10.323557016131506,
+      "width": 28.444444444444443,
+      "height": 28.444444444444443,
+      "children": [
+        {
+          "id": "c1",
+          "width": 0,
+          "height": 0,
+          "x": -4772185843.333334,
+          "y": -4772185843.333334
+        }
+      ]
+    },
+    {
+      "id": "d",
+      "width": 30,
+      "height": 30,
+      "x": 61.364646519322704,
+      "y": 61.364646519322704
+    }
+  ]
+}

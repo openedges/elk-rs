@@ -12,6 +12,14 @@ from the entry of the case in `references.json`. With --write, it writes both fo
 
 ELK Java writes a coordinate that is not finite as `NaN` or `Infinity`. The expected files have
 `null` there, which is what elkjs (`JSON.stringify`) and elk-rs write.
+
+The cases in `ZERO_SIZE_RESIZE_CASES` are the exception. Their root graph has no size, and
+unmodified ELK Java divides by that size when it resizes the root graph (`ElkUtil.resizeNode`):
+it writes `NaN` for the y of the root ports, and elkjs writes `null`. Their expected files hold
+the result of the corrected reference (`scripts/java/patches/0002-finite-zero-size-resize.patch`),
+which elk-rs follows. For these cases the check accepts a Java layout that differs from the
+expected file only where Java writes a value that is not finite, and --write keeps their expected
+files. See `UPSTREAM_ISSUES.md` (`resize-zero-size-nan`).
 """
 
 import argparse
@@ -24,6 +32,46 @@ import tempfile
 HERE = pathlib.Path(__file__).resolve().parent
 FIXTURES = HERE.parent
 JAVA_VERSION = "unmodified ELK v0.12.2"
+ZERO_SIZE_RESIZE_CASES = {
+    "root_port_edge",
+    "root_port_edge_down",
+    "root_port_edge_include_children",
+    "root_port_edge_reversed",
+    "root_ports_without_edges_east_and_north",
+    "root_ports_without_edges_fixed_side",
+    "root_ports_without_edges_fixed_side_include_children",
+}
+
+
+def differences(java, expected, path=""):
+    """The paths where two layouts differ, with the two values; None for a different structure."""
+    if isinstance(java, dict) and isinstance(expected, dict):
+        if set(java) != set(expected):
+            return None
+        found = []
+        for key in java:
+            inner = differences(java[key], expected[key], f"{path}.{key}" if path else key)
+            if inner is None:
+                return None
+            found += inner
+        return found
+    if isinstance(java, list) and isinstance(expected, list):
+        if len(java) != len(expected):
+            return None
+        found = []
+        for index, (left, right) in enumerate(zip(java, expected)):
+            inner = differences(left, right, f"{path}[{index}]")
+            if inner is None:
+                return None
+            found += inner
+        return found
+    return [] if java == expected else [(path, java, expected)]
+
+
+def only_zero_size_resize(java, expected):
+    """Whether Java differs from the corrected reference only by values that are not finite."""
+    found = differences(java, expected)
+    return bool(found) and all(left is None and isinstance(right, (int, float)) for _, left, right in found)
 
 
 def java_results(classpath, inputs):
@@ -79,10 +127,22 @@ def main():
                 failures.append(f"{name}: ELK Java reports {references[name]!r}, recorded {recorded.get(name)!r}")
         else:
             references[name] = "layout"
-            layout = json.loads(line, parse_constant=lambda constant: None)
+            layout = json.loads(line, parse_constant=lambda _constant: None)
+            corrected = name in ZERO_SIZE_RESIZE_CASES
             if arguments.write:
-                write_json(expected_path, layout)
-            elif recorded.get(name) != "layout" or json.loads(expected_path.read_text()) != layout:
+                if not corrected:
+                    write_json(expected_path, layout)
+            elif recorded.get(name) != "layout":
+                failures.append(f"{name}: ELK Java lays the graph out, recorded {recorded.get(name)!r}")
+            elif corrected:
+                expected = json.loads(expected_path.read_text())
+                if expected == layout:
+                    failures.append(f"{name}: ELK Java now writes the corrected layout; remove the case "
+                                    "from ZERO_SIZE_RESIZE_CASES")
+                elif not only_zero_size_resize(layout, expected):
+                    failures.append(f"{name}: the layout of ELK Java differs from {expected_path.name} "
+                                    "in more than the values that are not finite")
+            elif json.loads(expected_path.read_text()) != layout:
                 failures.append(f"{name}: the layout of ELK Java differs from {expected_path.name}")
 
     if arguments.write:

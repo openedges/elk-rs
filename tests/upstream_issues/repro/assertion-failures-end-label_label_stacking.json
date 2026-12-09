@@ -1,0 +1,83 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "algorithm": "layered",
+    "elk.direction": "DOWN",
+    "edgeLabels.sideSelection": "ALWAYS_DOWN"
+  },
+  "children": [
+    {
+      "id": "N1"
+    },
+    {
+      "id": "N2"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "N1"
+      ],
+      "targets": [
+        "N2"
+      ],
+      "labels": [
+        {
+          "text": "A first center label",
+          "id": "l0"
+        },
+        {
+          "text": "A second center label",
+          "id": "l1"
+        },
+        {
+          "text": "A third center label",
+          "id": "l2"
+        },
+        {
+          "text": "A first tail label",
+          "layoutOptions": {
+            "edgeLabels.placement": "TAIL"
+          },
+          "id": "l3"
+        },
+        {
+          "text": "A second tail label",
+          "layoutOptions": {
+            "edgeLabels.placement": "TAIL"
+          },
+          "id": "l4"
+        },
+        {
+          "text": "A third tail label",
+          "layoutOptions": {
+            "edgeLabels.placement": "TAIL"
+          },
+          "id": "l5"
+        },
+        {
+          "text": "A first head label",
+          "layoutOptions": {
+            "edgeLabels.placement": "HEAD"
+          },
+          "id": "l6"
+        },
+        {
+          "text": "A second head label",
+          "layoutOptions": {
+            "edgeLabels.placement": "HEAD"
+          },
+          "id": "l7"
+        },
+        {
+          "text": "A third head label",
+          "layoutOptions": {
+            "edgeLabels.placement": "HEAD"
+          },
+          "id": "l8"
+        }
+      ]
+    }
+  ]
+}

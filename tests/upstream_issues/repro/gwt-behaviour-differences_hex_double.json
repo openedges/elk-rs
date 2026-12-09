@@ -1,0 +1,19 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.spacing.componentComponent": "0x1p4"
+  },
+  "children": [
+    {
+      "id": "a",
+      "width": 20,
+      "height": 20
+    },
+    {
+      "id": "b",
+      "width": 20,
+      "height": 20
+    }
+  ]
+}

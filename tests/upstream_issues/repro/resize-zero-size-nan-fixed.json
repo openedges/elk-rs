@@ -1,0 +1,25 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "fixed"
+  },
+  "ports": [
+    {
+      "id": "p",
+      "width": 5,
+      "height": 5,
+      "layoutOptions": {
+        "elk.port.side": "WEST"
+      }
+    }
+  ],
+  "children": [
+    {
+      "id": "a",
+      "x": 10,
+      "y": 10,
+      "width": 60,
+      "height": 40
+    }
+  ]
+}

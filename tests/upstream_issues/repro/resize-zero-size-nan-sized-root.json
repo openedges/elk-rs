@@ -1,0 +1,22 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered"
+  },
+  "width": 10,
+  "height": 10,
+  "ports": [
+    {
+      "id": "p",
+      "width": 5,
+      "height": 5
+    }
+  ],
+  "children": [
+    {
+      "id": "a",
+      "width": 60,
+      "height": 40
+    }
+  ]
+}

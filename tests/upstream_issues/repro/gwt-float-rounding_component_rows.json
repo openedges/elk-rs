@@ -1,0 +1,29 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered"
+  },
+  "children": [
+    {
+      "id": "a",
+      "width": 200,
+      "height": 200
+    },
+    {
+      "id": "b",
+      "width": 200,
+      "height": 200
+    },
+    {
+      "id": "c",
+      "width": 206.6098127,
+      "height": 200
+    },
+    {
+      "id": "d",
+      "width": 200,
+      "height": 210
+    }
+  ],
+  "edges": []
+}

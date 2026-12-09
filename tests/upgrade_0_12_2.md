@@ -52,7 +52,7 @@ Porting the upstream regression tests and profiling the synthetic suite exposed 
 ### elkjs 0.12.2 Compatibility
 
 - Exported `module.exports.default = FakeWorker` (with `__esModule: true` interop) in `plugins/org.eclipse.elk.js/js/elk-worker.js` (matching `elkjs` PR `#378`) and exported `./js/elk-worker.js` and `exports["."].types` in `plugins/org.eclipse.elk.js/package.json`.
-- Updated `devDependencies.elkjs` to `"0.12.2"` (which also restores DisCo via `elkjs` PR `#379`, reducing `ELKJS_DRIFT` in JS parity from 20 to 3).
+- Updated `devDependencies.elkjs` to `"0.12.2"` (DisCo, restored by `elkjs` PR `#379`, is in elkjs since `0.12.1`; the update reduces `ELKJS_DRIFT` in JS parity from 20 to 3).
 - Added seven regression tests in `plugins/org.eclipse.elk.js/test/testElk0122.test.js` (plus musl/exports/interop coverage in `testEntryPoints.test.js`).
 
 ## Performance Optimizations (100% API-Compatible & Parity-Preserving)

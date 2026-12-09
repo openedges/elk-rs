@@ -1,0 +1,13 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "disco"
+  },
+  "children": [
+    {
+      "id": "a",
+      "width": 30,
+      "height": 30
+    }
+  ]
+}

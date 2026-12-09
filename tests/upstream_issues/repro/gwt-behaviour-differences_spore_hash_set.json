@@ -1,0 +1,83 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "sporeOverlap",
+    "elk.padding": "[top=12,left=12,bottom=12,right=12]",
+    "elk.spacing.nodeNode": "20"
+  },
+  "children": [
+    {
+      "id": "n0",
+      "width": 40,
+      "height": 30,
+      "x": 20,
+      "y": 16
+    },
+    {
+      "id": "n1",
+      "width": 30,
+      "height": 30,
+      "x": 2,
+      "y": 17
+    },
+    {
+      "id": "n2",
+      "width": 60,
+      "height": 30,
+      "x": 3,
+      "y": 20
+    },
+    {
+      "id": "n3",
+      "width": 40,
+      "height": 20,
+      "x": 19,
+      "y": 3
+    },
+    {
+      "id": "n4",
+      "width": 30,
+      "height": 30,
+      "x": 14,
+      "y": 15
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "n2"
+      ],
+      "targets": [
+        "n1"
+      ]
+    },
+    {
+      "id": "e2",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n1"
+      ]
+    },
+    {
+      "id": "e3",
+      "sources": [
+        "n3"
+      ],
+      "targets": [
+        "n0"
+      ]
+    },
+    {
+      "id": "e4",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n2"
+      ]
+    }
+  ]
+}

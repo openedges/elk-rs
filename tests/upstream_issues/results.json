@@ -1,0 +1,3093 @@
+{
+  "date": "2026-12-09",
+  "java": "ELK v0.12.2 (cd287dc2), unmodified",
+  "elkjs": "0.12.2",
+  "cases": {
+    "assertion-failures-bk-threshold": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.AssertionError (at org.eclipse.elk.alg.layered.p4nodes.bk.ThresholdStrategy$SimpleThresholdStrategy.process)",
+        "ok": true
+      }
+    },
+    "assertion-failures-bk-threshold_above": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.AssertionError (at org.eclipse.elk.alg.layered.p4nodes.bk.ThresholdStrategy$SimpleThresholdStrategy.process)",
+        "ok": true
+      }
+    },
+    "assertion-failures-bk-threshold_no_ea": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "assertion-failures-bk-threshold_node_spacing_10": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "assertion-failures-end-label": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.AssertionError (at org.eclipse.elk.alg.layered.intermediate.EndLabelPreprocessor.removeLabelOverlaps)",
+        "ok": true
+      }
+    },
+    "assertion-failures-end-label_label_stacking": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.AssertionError (at org.eclipse.elk.alg.layered.intermediate.EndLabelPreprocessor.removeLabelOverlaps)",
+        "ok": true
+      }
+    },
+    "assertion-failures-end-label_no_ea": {
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "assertion-failures-end-label_sized": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "disco-single-node-empty-grid-bounds": {
+      "elkjs": {
+        "expected": "same",
+        "observed": "layout equal to disco-single-node-empty-grid-bounds_elkjs_result",
+        "ok": true
+      },
+      "java": {
+        "expected": "same",
+        "observed": "layout equal to disco-single-node-empty-grid-bounds_java_result",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "same",
+        "observed": "layout equal to disco-single-node-empty-grid-bounds_java_result",
+        "ok": true
+      }
+    },
+    "disco-single-node-empty-grid-bounds_compound": {
+      "java": {
+        "expected": "same",
+        "observed": "layout equal to disco-single-node-empty-grid-bounds_compound_java_result",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "same",
+        "observed": "layout equal to disco-single-node-empty-grid-bounds_compound_java_result",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "differs",
+        "observed": "layout different from disco-single-node-empty-grid-bounds_compound_java_result",
+        "ok": true
+      }
+    },
+    "disco-single-node-empty-grid-bounds_compound_java_result": {
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "disco-single-node-empty-grid-bounds_elkjs_result": {
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "disco-single-node-empty-grid-bounds_java_result": {
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "disco-single-node-empty-grid-bounds_non_square": {
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "fixed-and-random-edge-sections_fixed": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The junction points of an edge cannot be determined when another edge at the same port has no edge section. ELK Java fails for the same graph with an IndexOutOfBoundsException.",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "org.eclipse.emf.common.util.BasicEList$BasicIndexOutOfBoundsException: index=0, size=0",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "org.eclipse.emf.common.util.BasicEList$BasicIndexOutOfBoundsException: index=0, size=0 (at org.eclipse.elk.core.util.ElkUtil.determineJunctionPoints)",
+        "ok": true
+      }
+    },
+    "fixed-and-random-edge-sections_fixed_all_sections": {
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "fixed-and-random-edge-sections_random": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The random layout cannot route an edge that has more than one edge section.",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.IllegalStateException (at org.eclipse.elk.core.util.RandomLayoutProvider.randomize)",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "java.lang.IllegalStateException",
+        "ok": true
+      }
+    },
+    "fixed-and-random-edge-sections_random_one_section": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "free-port-crossing-counter": {
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.ArrayIndexOutOfBoundsException: Index 1 out of bounds for length 1 (at org.eclipse.elk.alg.layered.p3order.counting.BinaryIndexedTree.add)",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The crossing counter has no position for the port at the other end of an edge. The port is not on the side of its node that faces the edge, as with a port that has incoming and outgoing edges on a node with free port sides.",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "free-port-crossing-counter_feedback_edges": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "free-port-crossing-counter_fixed_side_west": {
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "graph-wrapping-look-back-overflow": {
+      "elkjs": {
+        "expected": "same",
+        "observed": "layout equal to graph-wrapping-look-back-overflow_greedy",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "same",
+        "observed": "layout equal to graph-wrapping-look-back-overflow_off",
+        "ok": true
+      },
+      "java": {
+        "expected": "same",
+        "observed": "layout equal to graph-wrapping-look-back-overflow_off",
+        "ok": true
+      }
+    },
+    "graph-wrapping-look-back-overflow_greedy": {
+      "elk-rs": {
+        "expected": "differs",
+        "observed": "layout different from graph-wrapping-look-back-overflow_off",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "differs",
+        "observed": "layout different from graph-wrapping-look-back-overflow_off",
+        "ok": true
+      },
+      "java": {
+        "expected": "differs",
+        "observed": "layout different from graph-wrapping-look-back-overflow_off",
+        "ok": true
+      }
+    },
+    "graph-wrapping-look-back-overflow_off": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "graph-wrapping-look-back-overflow_single_edge": {
+      "elk-rs": {
+        "expected": "same",
+        "observed": "layout equal to graph-wrapping-look-back-overflow_off",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "same",
+        "observed": "layout equal to graph-wrapping-look-back-overflow_single_edge_greedy",
+        "ok": true
+      },
+      "java": {
+        "expected": "same",
+        "observed": "layout equal to graph-wrapping-look-back-overflow_off",
+        "ok": true
+      }
+    },
+    "graph-wrapping-look-back-overflow_single_edge_greedy": {
+      "elk-rs": {
+        "expected": "differs",
+        "observed": "layout different from graph-wrapping-look-back-overflow_off",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "differs",
+        "observed": "layout different from graph-wrapping-look-back-overflow_off",
+        "ok": true
+      },
+      "java": {
+        "expected": "differs",
+        "observed": "layout different from graph-wrapping-look-back-overflow_off",
+        "ok": true
+      }
+    },
+    "gwt-behaviour-differences_array_index": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The crossing counter has no position for the port at the other end of an edge. The port is not on the side of its node that faces the edge, as with a port that has incoming and outgoing edges on a node with free port sides.",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.ArrayIndexOutOfBoundsException: Index 4 out of bounds for length 2 (at org.eclipse.elk.alg.layered.p3order.counting.BinaryIndexedTree.rank)",
+        "ok": true
+      }
+    },
+    "gwt-behaviour-differences_coffman_graham_queue": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout; equal to java",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout; 2 values as expected; different from java",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout; 2 values as expected",
+        "ok": true
+      }
+    },
+    "gwt-behaviour-differences_disco_single_node": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout; equal to java",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout; different from java",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "gwt-behaviour-differences_hex_double": {
+      "elk-rs": {
+        "expected": "same",
+        "observed": "layout equal to gwt-behaviour-differences_hex_double_decimal; equal to java",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "differs",
+        "observed": "layout different from gwt-behaviour-differences_hex_double_decimal; 1 values as expected; different from java",
+        "ok": true
+      },
+      "java": {
+        "expected": "same",
+        "observed": "layout equal to gwt-behaviour-differences_hex_double_decimal; 1 values as expected",
+        "ok": true
+      }
+    },
+    "gwt-behaviour-differences_hex_double_decimal": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout; equal to java",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout; equal to java",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "gwt-behaviour-differences_look_back": {
+      "elk-rs": {
+        "expected": "differs",
+        "observed": "layout different from gwt-behaviour-differences_look_back_greedy; equal to java",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "same",
+        "observed": "layout equal to gwt-behaviour-differences_look_back_greedy; different from java",
+        "ok": true
+      },
+      "java": {
+        "expected": "differs",
+        "observed": "layout different from gwt-behaviour-differences_look_back_greedy",
+        "ok": true
+      }
+    },
+    "gwt-behaviour-differences_look_back_greedy": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout; equal to java",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout; equal to java",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "gwt-behaviour-differences_model_order_port_sort": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout; equal to java",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout; different from java",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "gwt-behaviour-differences_model_order_port_sort_legacy_sort": {
+      "elk-rs": {
+        "expected": "same",
+        "observed": "layout equal to gwt-behaviour-differences_model_order_port_sort",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "same",
+        "observed": "layout equal to gwt-behaviour-differences_model_order_port_sort; equal to java",
+        "ok": true
+      },
+      "java": {
+        "expected": "differs",
+        "observed": "layout different from gwt-behaviour-differences_model_order_port_sort",
+        "ok": true
+      }
+    },
+    "gwt-behaviour-differences_no_break_space": {
+      "elk-rs": {
+        "expected": "same",
+        "observed": "layout equal to gwt-behaviour-differences_no_break_space_control; equal to java",
+        "ok": true
+      },
+      "java": {
+        "expected": "same",
+        "observed": "layout equal to gwt-behaviour-differences_no_break_space_control",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "differs",
+        "observed": "layout different from gwt-behaviour-differences_no_break_space_control; different from java",
+        "ok": true
+      }
+    },
+    "gwt-behaviour-differences_no_break_space_control": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout; equal to java",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout; equal to java",
+        "ok": true
+      }
+    },
+    "gwt-behaviour-differences_npe": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The root graph has an external port (a port with an edge to a child of the graph, or with labels placed inside); only the ports of nested graphs can be external ports.",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "Cannot read properties of null (reading 'o')",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.NullPointerException: Cannot invoke \"org.eclipse.elk.graph.ElkNode.getProperty(org.eclipse.elk.graph.properties.IProperty)\" because the return value of \"org.eclipse.elk.graph.ElkNode.getParent()\" is null (at org.eclipse.elk.alg.layered.graph.transform.ElkGraphImporter.transformExternalPort)",
+        "ok": true
+      }
+    },
+    "gwt-behaviour-differences_radial_trig": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout; equal to java",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout; 4 values as expected; different from java",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout; 4 values as expected",
+        "ok": true
+      }
+    },
+    "gwt-behaviour-differences_spore_hash_set": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout; equal to java",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout; 2 values as expected; different from java",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout; 2 values as expected",
+        "ok": true
+      }
+    },
+    "gwt-behaviour-differences_stack_overflow": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The longest path layerer found a cycle: the cycle breaker left edges that lead back to a node.",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.StackOverflowError (at org.eclipse.elk.alg.layered.p2layers.LongestPathLayerer.visit)",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "Maximum call stack size exceeded",
+        "ok": true
+      }
+    },
+    "gwt-behaviour-differences_unicode_digit": {
+      "elk-rs": {
+        "expected": "same",
+        "observed": "layout equal to gwt-behaviour-differences_unicode_digit_ascii; equal to java",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "differs",
+        "observed": "layout different from gwt-behaviour-differences_unicode_digit_ascii; different from java",
+        "ok": true
+      },
+      "java": {
+        "expected": "same",
+        "observed": "layout equal to gwt-behaviour-differences_unicode_digit_ascii",
+        "ok": true
+      }
+    },
+    "gwt-behaviour-differences_unicode_digit_ascii": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout; equal to java",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout; equal to java",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "gwt-float-rounding_component_rows": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout; equal to java",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout; 5 values as expected",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout; 5 values as expected; different from java",
+        "ok": true
+      }
+    },
+    "gwt-float-rounding_corpus_adaptive_beam": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout; equal to java",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout; 2 values as expected; different from java",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout; 2 values as expected",
+        "ok": true
+      }
+    },
+    "gwt-float-rounding_layer_spacing": {
+      "elk-rs": {
+        "expected": "same",
+        "observed": "layout equal to gwt-float-rounding_layer_spacing_plus_1e-7; equal to java",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "differs",
+        "observed": "layout different from gwt-float-rounding_layer_spacing_plus_1e-7; 2 values as expected; different from java",
+        "ok": true
+      },
+      "java": {
+        "expected": "same",
+        "observed": "layout equal to gwt-float-rounding_layer_spacing_plus_1e-7; 2 values as expected",
+        "ok": true
+      }
+    },
+    "gwt-float-rounding_layer_spacing_plus_1e-7": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout; equal to java",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout; 2 values as expected; different from java",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "gwt-float-rounding_layer_width": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout; equal to java",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout; 2 values as expected",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout; 2 values as expected; different from java",
+        "ok": true
+      }
+    },
+    "hierarchical-port-across-direction-orthogonal": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "hierarchical-port-across-direction-polyline": {
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.NullPointerException: Cannot invoke \"java.lang.Integer.intValue()\" because the return value of \"java.util.Map.get(Object)\" is null (at org.eclipse.elk.alg.layered.intermediate.greedyswitch.BetweenLayerEdgeTwoNodeCrossingsCounter$AdjacencyList.addAdjacencyOf)",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The greedy switch crossing counter has no position for the port at the other end of an edge. The port is not on the facing side of a node in the neighbouring layer.",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "Cannot read properties of null (reading 'a')",
+        "ok": true
+      }
+    },
+    "hierarchical-port-across-direction-polyline-down": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The greedy switch crossing counter has no position for the port at the other end of an edge. The port is not on the facing side of a node in the neighbouring layer.",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "Cannot read properties of null (reading 'a')",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.NullPointerException: Cannot invoke \"java.lang.Integer.intValue()\" because the return value of \"java.util.Map.get(Object)\" is null (at org.eclipse.elk.alg.layered.intermediate.greedyswitch.BetweenLayerEdgeTwoNodeCrossingsCounter$AdjacencyList.addAdjacencyOf)",
+        "ok": true
+      }
+    },
+    "hierarchical-port-across-direction-polyline-greedy-switch-off": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "hierarchical-port-across-direction-polyline-one-edge": {
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "hierarchical-port-across-direction-splines": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The spline edge router has no y coordinate for a port on the north or south side of its node.",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.NullPointerException: Cannot invoke \"java.lang.Double.doubleValue()\" because the return value of \"org.eclipse.elk.alg.layered.graph.LPort.getProperty(org.eclipse.elk.graph.properties.IProperty)\" is null (at org.eclipse.elk.alg.layered.p5edges.splines.SplineSegment.anchorY)",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "java.lang.NullPointerException",
+        "ok": true
+      }
+    },
+    "hierarchical-port-across-direction-splines-east": {
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "hierarchical-port-dummy-without-layer": {
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.NullPointerException: Cannot read field \"id\" because the return value of \"org.eclipse.elk.alg.layered.graph.LNode.getLayer()\" is null (at org.eclipse.elk.alg.layered.p3order.LayerSweepTypeDecider.nodeInfoFor)",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "Cannot read properties of null (reading 'p')",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: A node that is not in a layer of its graph is reached when the sweep direction of the crossing minimization is chosen. This happens for the dummy node of a hierarchical port on a side across the layout direction; ELK Java fails for the same graph with a NullPointerException.",
+        "ok": true
+      }
+    },
+    "hierarchical-port-dummy-without-layer-east-port": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "hierarchical-port-dummy-without-layer-issue-813": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: A node that is not in a layer of its graph is reached when the sweep direction of the crossing minimization is chosen. This happens for the dummy node of a hierarchical port on a side across the layout direction; ELK Java fails for the same graph with a NullPointerException.",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.NullPointerException: Cannot read field \"id\" because the return value of \"org.eclipse.elk.alg.layered.graph.LNode.getLayer()\" is null (at org.eclipse.elk.alg.layered.p3order.LayerSweepTypeDecider.nodeInfoFor)",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "Cannot read properties of null (reading 'p')",
+        "ok": true
+      }
+    },
+    "hierarchical-port-dummy-without-layer-one-parent-port": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "hierarchical-port-dummy-without-layer-port-used-outside": {
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "include-children-fixed-ratio-compound": {
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.NullPointerException: Cannot read field \"y\" because \"portNodeSize\" is null (at org.eclipse.elk.alg.layered.graph.LGraphUtil.createExternalPortDummy)",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "Cannot read properties of null (reading 'b')",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: An edge that crosses the border of a node with children is not supported when the node has the port constraints FIXED_RATIO and its children are laid out together with it (hierarchyHandling INCLUDE_CHILDREN).",
+        "ok": true
+      }
+    },
+    "include-children-fixed-ratio-compound-fixed-pos": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "include-children-fixed-ratio-compound-no-port": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: An edge that crosses the border of a node with children is not supported when the node has the port constraints FIXED_RATIO and its children are laid out together with it (hierarchyHandling INCLUDE_CHILDREN).",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "Cannot read properties of null (reading 'b')",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.NullPointerException: Cannot read field \"y\" because \"portNodeSize\" is null (at org.eclipse.elk.alg.layered.graph.LGraphUtil.createExternalPortDummy)",
+        "ok": true
+      }
+    },
+    "include-children-fixed-ratio-compound-separate-children": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "inconsistent-comparators_coffman_graham": {
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout; equal to java",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout; different from java",
+        "ok": true
+      }
+    },
+    "inconsistent-comparators_port_order": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout; equal to java",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout; different from java",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "inconsistent-comparators_port_order_legacy_sort": {
+      "java": {
+        "expected": "differs",
+        "observed": "layout different from inconsistent-comparators_port_order",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "same",
+        "observed": "layout equal to inconsistent-comparators_port_order; equal to java",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "same",
+        "observed": "layout equal to inconsistent-comparators_port_order",
+        "ok": true
+      }
+    },
+    "inside-self-loop-across-direction": {
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.ArrayIndexOutOfBoundsException: Index 0 out of bounds for length 0 (at org.eclipse.elk.alg.layered.p3order.LayerSweepTypeDecider.initAtLayerLevel)",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: A graph has a layer without nodes when the order of its nodes is computed. This happens for an inside self loop between two ports that are on a side across the layout direction, if the node has no edge between a port and a child; ELK Java fails for the same graph with an ArrayIndexOutOfBoundsException.",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "Cannot read properties of undefined (reading 'c')",
+        "ok": true
+      }
+    },
+    "inside-self-loop-across-direction-include-children": {
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.ArrayIndexOutOfBoundsException: Index 0 out of bounds for length 0 (at org.eclipse.elk.alg.layered.p3order.LayerSweepTypeDecider.initAtLayerLevel)",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: A graph has a layer without nodes when the order of its nodes is computed. This happens for an inside self loop between two ports that are on a side across the layout direction, if the node has no edge between a port and a child; ELK Java fails for the same graph with an ArrayIndexOutOfBoundsException.",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "Cannot read properties of undefined (reading 'c')",
+        "ok": true
+      }
+    },
+    "inside-self-loop-across-direction-node-in-layer": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "inside-self-loop-across-direction-separate-components": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "inside-self-loop-compound-port": {
+      "elkjs": {
+        "expected": "error",
+        "observed": "Cannot read properties of null (reading 'i')",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.util.ConcurrentModificationException (at org.eclipse.elk.alg.layered.graph.LPort$CombineIter$1.next)",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: A node that is hidden from the layering (an external port, or a node with a FIRST_SEPARATE or LAST_SEPARATE layer constraint) has an edge that ends at the port it starts from, or at an earlier port of that node. Such an edge cannot be hidden. This happens for an inside self loop that starts and ends at the same port of its node; ELK Java fails for the same graph with a ConcurrentModificationException.",
+        "ok": true
+      }
+    },
+    "inside-self-loop-compound-port-include-children": {
+      "java": {
+        "expected": "error",
+        "observed": "java.util.ConcurrentModificationException (at org.eclipse.elk.alg.layered.graph.LPort$CombineIter$1.next)",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "Cannot read properties of null (reading 'i')",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: A node that is hidden from the layering (an external port, or a node with a FIRST_SEPARATE or LAST_SEPARATE layer constraint) has an edge that ends at the port it starts from, or at an earlier port of that node. Such an edge cannot be hidden. This happens for an inside self loop that starts and ends at the same port of its node; ELK Java fails for the same graph with a ConcurrentModificationException.",
+        "ok": true
+      }
+    },
+    "inside-self-loop-compound-port-two-loops": {
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.NullPointerException: Cannot invoke \"org.eclipse.elk.alg.layered.graph.LPort.getNode()\" because \"oppositePort\" is null (at org.eclipse.elk.alg.layered.intermediate.LayerConstraintPreprocessor.hide)",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "Cannot read properties of null (reading 'i')",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: A node that is hidden from the layering (an external port, or a node with a FIRST_SEPARATE or LAST_SEPARATE layer constraint) has an edge that ends at the port it starts from, or at an earlier port of that node. Such an edge cannot be hidden. This happens for an inside self loop that starts and ends at the same port of its node; ELK Java fails for the same graph with a ConcurrentModificationException.",
+        "ok": true
+      }
+    },
+    "inside-self-loop-compound-port-two-ports": {
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "integer-identity-comparisons-cb-source-127": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "integer-identity-comparisons-cb-source-128": {
+      "elk-rs": {
+        "expected": "differs",
+        "observed": "layout different from integer-identity-comparisons-cb-source-127",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "differs",
+        "observed": "layout different from integer-identity-comparisons-cb-source-127",
+        "ok": true
+      },
+      "java": {
+        "expected": "differs",
+        "observed": "layout different from integer-identity-comparisons-cb-source-127",
+        "ok": true
+      }
+    },
+    "integer-identity-comparisons-cm-group-127": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "integer-identity-comparisons-cm-group-128": {
+      "elk-rs": {
+        "expected": "differs",
+        "observed": "layout different from integer-identity-comparisons-cm-group-127",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "differs",
+        "observed": "layout different from integer-identity-comparisons-cm-group-127",
+        "ok": true
+      },
+      "java": {
+        "expected": "differs",
+        "observed": "layout different from integer-identity-comparisons-cm-group-127",
+        "ok": true
+      }
+    },
+    "integer-identity-comparisons-preferred-target": {
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "layerer-cycle-stack-overflow_bf_model_order": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The BF model order layer assigner placed the edge from n_root.n1 to n_root.n0 in the same or an earlier layer. It requires edges that follow the model order, which the cycle breaking strategy MODEL_ORDER (org.eclipse.elk.layered.cycleBreaking.strategy) ensures.",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The BF model order layer assigner placed the edge from n_root.n1 to n_root.n0 in the same or an earlier layer. It requires edges that follow the model order, which the cycle breaking strategy MODEL_ORDER (org.eclipse.elk.layered.cycleBreaking.strategy) ensures.",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The BF model order layer assigner placed the edge from n_root.n1 to n_root.n0 in the same or an earlier layer. It requires edges that follow the model order, which the cycle breaking strategy MODEL_ORDER (org.eclipse.elk.layered.cycleBreaking.strategy) ensures. (at org.eclipse.elk.alg.layered.p2layers.BreadthFirstModelOrderLayerer.checkEdgesPointToLaterLayers)",
+        "ok": true
+      }
+    },
+    "layerer-cycle-stack-overflow_coffman_graham": {
+      "elkjs": {
+        "expected": "error",
+        "observed": "Maximum call stack size exceeded",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.StackOverflowError (at org.eclipse.elk.alg.layered.p2layers.CoffmanGrahamLayerer.dfs)",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The Coffman-Graham layerer found a cycle: the cycle breaker left edges that lead back to a node.",
+        "ok": true
+      }
+    },
+    "layerer-cycle-stack-overflow_df_model_order": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The DF model order layer assigner placed the edge from n_root.n1 to n_root.n0 in the same or an earlier layer. It requires edges that follow the model order, which the cycle breaking strategy MODEL_ORDER (org.eclipse.elk.layered.cycleBreaking.strategy) ensures.",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The DF model order layer assigner placed the edge from n_root.n1 to n_root.n0 in the same or an earlier layer. It requires edges that follow the model order, which the cycle breaking strategy MODEL_ORDER (org.eclipse.elk.layered.cycleBreaking.strategy) ensures. (at org.eclipse.elk.alg.layered.p2layers.DepthFirstModelOrderLayerer.checkEdgesPointToLaterLayers)",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The DF model order layer assigner placed the edge from n_root.n1 to n_root.n0 in the same or an earlier layer. It requires edges that follow the model order, which the cycle breaking strategy MODEL_ORDER (org.eclipse.elk.layered.cycleBreaking.strategy) ensures.",
+        "ok": true
+      }
+    },
+    "layerer-cycle-stack-overflow_greedy": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "layerer-cycle-stack-overflow_interactive_cycle_breaker": {
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.StackOverflowError (at org.eclipse.elk.alg.layered.p2layers.LongestPathLayerer.visit)",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The longest path layerer found a cycle: the cycle breaker left edges that lead back to a node.",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "Maximum call stack size exceeded",
+        "ok": true
+      }
+    },
+    "layerer-cycle-stack-overflow_interactive_layerer": {
+      "elkjs": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "no result: empty output (Exception in thread \"main\" java.lang.OutOfMemoryError: Java heap space)",
+        "ok": true
+      }
+    },
+    "layerer-cycle-stack-overflow_longest_path": {
+      "elkjs": {
+        "expected": "error",
+        "observed": "Maximum call stack size exceeded",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.StackOverflowError (at org.eclipse.elk.alg.layered.p2layers.LongestPathLayerer.visit)",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The longest path layerer found a cycle: the cycle breaker left edges that lead back to a node.",
+        "ok": true
+      }
+    },
+    "layerer-cycle-stack-overflow_longest_path_source": {
+      "elkjs": {
+        "expected": "error",
+        "observed": "Maximum call stack size exceeded",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.StackOverflowError (at org.eclipse.elk.alg.layered.p2layers.LongestPathSourceLayerer.visit)",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The longest path source layerer found a cycle: the cycle breaker left edges that lead back to a node.",
+        "ok": true
+      }
+    },
+    "layerer-cycle-stack-overflow_min_width": {
+      "elkjs": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.OutOfMemoryError: Java heap space (at org.eclipse.elk.alg.layered.p2layers.MinWidthLayerer.computeMinWidthLayering)",
+        "ok": true
+      }
+    },
+    "layerer-cycle-stack-overflow_network_simplex": {
+      "elkjs": {
+        "expected": "same",
+        "observed": "layout equal to layerer-cycle-stack-overflow_network_simplex_no_partitioning",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "same",
+        "observed": "layout equal to layerer-cycle-stack-overflow_network_simplex_no_partitioning",
+        "ok": true
+      },
+      "java": {
+        "expected": "same",
+        "observed": "layout equal to layerer-cycle-stack-overflow_network_simplex_no_partitioning",
+        "ok": true
+      }
+    },
+    "layerer-cycle-stack-overflow_network_simplex_no_partitioning": {
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "layerer-cycle-stack-overflow_stretch_width": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The stretch width layerer cannot place the remaining nodes because their constraints form a cycle.",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.OutOfMemoryError: Java heap space (at org.eclipse.elk.alg.layered.p2layers.StretchWidthLayerer.process)",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "no_result",
+        "observed": "no result: empty output (FATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory)",
+        "ok": true
+      }
+    },
+    "median-heuristic-include-children": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The median heuristic found a node without a weight.",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "java.lang.NullPointerException",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.NullPointerException: Cannot invoke \"java.lang.Double.doubleValue()\" because the return value of \"org.eclipse.elk.alg.layered.graph.LNode.getProperty(org.eclipse.elk.graph.properties.IProperty)\" is null (at org.eclipse.elk.alg.layered.p3order.MedianHeuristic.calculateMedians)",
+        "ok": true
+      }
+    },
+    "median-heuristic-include-children_barycenter": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "median-heuristic-include-children_no_port": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "missing-algorithms_disco_control": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "missing-algorithms_topdownpacking": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedConfigurationException: Layout algorithm 'topdownpacking' not found for Root Node root",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "missing-algorithms_vertiflex": {
+      "elkjs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedConfigurationException: Layout algorithm 'vertiflex' not found for Root Node root",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "model-order-layerer-label-dummy_bf_back_edge": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The greedy switch crossing counter has no position for the port at the other end of an edge. The port is not on the facing side of a node in the neighbouring layer.",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "Cannot read properties of null (reading 'a')",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.NullPointerException: Cannot invoke \"java.lang.Integer.intValue()\" because the return value of \"java.util.Map.get(Object)\" is null (at org.eclipse.elk.alg.layered.intermediate.greedyswitch.BetweenLayerEdgeTwoNodeCrossingsCounter$AdjacencyList.addAdjacencyOf)",
+        "ok": true
+      }
+    },
+    "model-order-layerer-label-dummy_bf_back_edge_no_label": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The BF model order layer assigner placed the edge from n_root.b to n_root.a in the same or an earlier layer. It requires edges that follow the model order, which the cycle breaking strategy MODEL_ORDER (org.eclipse.elk.layered.cycleBreaking.strategy) ensures.",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The BF model order layer assigner placed the edge from n_root.b to n_root.a in the same or an earlier layer. It requires edges that follow the model order, which the cycle breaking strategy MODEL_ORDER (org.eclipse.elk.layered.cycleBreaking.strategy) ensures.",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The BF model order layer assigner placed the edge from n_root.b to n_root.a in the same or an earlier layer. It requires edges that follow the model order, which the cycle breaking strategy MODEL_ORDER (org.eclipse.elk.layered.cycleBreaking.strategy) ensures. (at org.eclipse.elk.alg.layered.p2layers.BreadthFirstModelOrderLayerer.checkEdgesPointToLaterLayers)",
+        "ok": true
+      }
+    },
+    "model-order-layerer-label-dummy_bf_back_edge_promotion": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The node promotion found an edge without a source or a target node.",
+        "ok": true
+      },
+      "java": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      }
+    },
+    "model-order-layerer-label-dummy_bf_first_separate": {
+      "elkjs": {
+        "expected": "error",
+        "observed": "java.util.NoSuchElementException",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The BF model order layer assigner found a label dummy node without an incoming edge.",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.util.NoSuchElementException (at org.eclipse.elk.alg.layered.p2layers.BreadthFirstModelOrderLayerer.process)",
+        "ok": true
+      }
+    },
+    "model-order-layerer-label-dummy_bf_last_separate": {
+      "elkjs": {
+        "expected": "error",
+        "observed": "Cannot read properties of null (reading 'a')",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: An edge of a node with the layer constraint FIRST_SEPARATE or LAST_SEPARATE leads to a node that was not placed in a layer.",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.NullPointerException: Cannot invoke \"java.lang.Integer.intValue()\" because the return value of \"java.util.Map.get(Object)\" is null (at org.eclipse.elk.alg.layered.intermediate.greedyswitch.BetweenLayerEdgeTwoNodeCrossingsCounter$AdjacencyList.addAdjacencyOf)",
+        "ok": true
+      }
+    },
+    "model-order-layerer-label-dummy_bf_last_separate_model_order": {
+      "elkjs": {
+        "expected": "error",
+        "observed": "Cannot read properties of undefined (reading 'p')",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: An edge of a node with the layer constraint FIRST_SEPARATE or LAST_SEPARATE leads to a node that was not placed in a layer.",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.NullPointerException: Cannot read field \"id\" because the return value of \"org.eclipse.elk.alg.layered.graph.LNode.getLayer()\" is null (at org.eclipse.elk.alg.layered.intermediate.preserveorder.ModelOrderNodeComparator.compare)",
+        "ok": true
+      }
+    },
+    "model-order-layerer-label-dummy_bf_last_separate_no_label": {
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "model-order-layerer-label-dummy_df_first_separate": {
+      "elkjs": {
+        "expected": "error",
+        "observed": "java.util.NoSuchElementException",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The DF model order layer assigner found a label dummy node without an incoming edge.",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.util.NoSuchElementException (at org.eclipse.elk.alg.layered.p2layers.DepthFirstModelOrderLayerer.isConnectedToCurrentLayer)",
+        "ok": true
+      }
+    },
+    "model-order-node-promotion-in-layer-edge": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout; equal to java",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout; equal to java",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout; 4 values as expected",
+        "ok": true
+      }
+    },
+    "model-order-node-promotion-in-layer-edge_forward_edges": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "model-order-node-promotion-in-layer-edge_label": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The crossing counter has no position for the port at the other end of an edge. The port is not on the side of its node that faces the edge, as with a port that has incoming and outgoing edges on a node with free port sides.",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.ArrayIndexOutOfBoundsException: Index 2 out of bounds for length 2 (at org.eclipse.elk.alg.layered.p3order.counting.BinaryIndexedTree.rank)",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "model-order-node-promotion-no-edge_ltr": {
+      "elkjs": {
+        "expected": "error",
+        "observed": "java.util.NoSuchElementException",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The model order node promotion needs an edge that a node does not have.",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.util.NoSuchElementException (at org.eclipse.elk.alg.layered.intermediate.NodePromotion.modelOrderNodePromotion)",
+        "ok": true
+      }
+    },
+    "model-order-node-promotion-no-edge_ltr_no_label": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "model-order-node-promotion-no-edge_rtl": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The model order node promotion needs an edge that a node does not have.",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "java.util.NoSuchElementException",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.util.NoSuchElementException (at org.eclipse.elk.alg.layered.intermediate.NodePromotion.modelOrderNodePromotion)",
+        "ok": true
+      }
+    },
+    "model-order-node-promotion-no-edge_rtl_no_label": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "mrtree-multiple-parents_diamond": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: Nodes with more than one parent make the siblings of a level form a cycle, so the node placement does not end.",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "Maximum call stack size exceeded",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.StackOverflowError (at org.eclipse.elk.alg.mrtree.p3place.NodePlacer.secondWalk)",
+        "ok": true
+      }
+    },
+    "mrtree-multiple-parents_diamond_dfs": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "mrtree-multiple-parents_fan": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: Nodes with more than one parent give the nodes of a level identifiers of different lengths, so the fan of the tree cannot be computed.",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "java.lang.StringIndexOutOfBoundsException: fromIndex: 0, toIndex: 5, length: 4",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.StringIndexOutOfBoundsException: Range [0, 5) out of bounds for length 4 (at org.eclipse.elk.alg.mrtree.intermediate.FanProcessor.calculateFan)",
+        "ok": true
+      }
+    },
+    "mrtree-multiple-parents_ladder": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: Nodes with more than one parent make the siblings of a level form a cycle, so the node placement does not end.",
+        "ok": true
+      },
+      "java": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      }
+    },
+    "network-simplex-self-loop-ports-loop-on-connected-port": {
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "network-simplex-self-loop-ports-no-flexibility": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "network-simplex-self-loop-ports-node-size": {
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.IllegalStateException: NEdge must have a source and target NNode specified. (at org.eclipse.elk.alg.common.networksimplex.NEdge$NEdgeBuilder.create)",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "java.lang.IllegalStateException: NEdge must have a source and target NNode specified.",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedConfigurationException: NEdge must have a source and target NNode specified.",
+        "ok": true
+      }
+    },
+    "network-simplex-self-loop-ports-port-position": {
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.NullPointerException: Cannot read field \"layer\" because \"nNode\" is null (at org.eclipse.elk.alg.layered.p4nodes.NetworkSimplexPlacer.applyPositions)",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "Cannot read properties of null (reading 'e')",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The network simplex node placement has no position for a port of a node with flexible port positions. This happens for the port of a self loop on a side along the layout direction; ELK Java fails for the same graph with a NullPointerException.",
+        "ok": true
+      }
+    },
+    "out-of-range-options_disco_negative_aspect_ratio": {
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.NegativeArraySizeException: -9 (at org.eclipse.elk.alg.common.polyomino.structures.TwoBitGrid.reinitialize)",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "Invalid array length",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The grid of a component has a negative height. This happens for a negative aspect ratio; ELK Java fails for the same graph with a NegativeArraySizeException.",
+        "ok": true
+      }
+    },
+    "out-of-range-options_force_negative_iterations": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedConfigurationException: The Fruchterman-Reingold model does not finish with a negative number of iterations: the temperature rises in every iteration. ELK Java does not finish for the same graph.",
+        "ok": true
+      },
+      "java": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      }
+    },
+    "out-of-range-options_force_one_iteration": {
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "partition-midprocessor-nondeterministic": {
+      "java": {
+        "expected": "varies",
+        "observed": "2 different outputs in 12 runs",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "stable",
+        "observed": "1 different outputs in 12 runs",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "stable",
+        "observed": "1 different outputs in 12 runs",
+        "ok": true
+      }
+    },
+    "partition-midprocessor-nondeterministic-copies": {
+      "java": {
+        "expected": "varies",
+        "observed": "6 different outputs in 6 runs",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "stable",
+        "observed": "1 different outputs in 6 runs",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "stable",
+        "observed": "1 different outputs in 6 runs",
+        "ok": true
+      }
+    },
+    "post-compaction-equal-hitbox-centres": {
+      "elkjs": {
+        "expected": "error",
+        "observed": "java.lang.IllegalStateException: Invalid hitboxes for scanline constraint calculation.",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedConfigurationException: Invalid hitboxes for scanline constraint calculation.",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.IllegalStateException: Invalid hitboxes for scanline constraint calculation. (at org.eclipse.elk.alg.common.compaction.oned.ScanlineConstraintCalculator$ConstraintsScanlineHandler.insert)",
+        "ok": true
+      }
+    },
+    "post-compaction-equal-hitbox-centres-constraint-locking": {
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.IllegalStateException: Invalid hitboxes for scanline constraint calculation. (at org.eclipse.elk.alg.common.compaction.oned.ScanlineConstraintCalculator$ConstraintsScanlineHandler.insert)",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "java.lang.IllegalStateException: Invalid hitboxes for scanline constraint calculation.",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedConfigurationException: Invalid hitboxes for scanline constraint calculation.",
+        "ok": true
+      }
+    },
+    "post-compaction-equal-hitbox-centres-no-compaction": {
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "post-compaction-equal-hitbox-centres-off-centre": {
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "post-compaction-equal-hitbox-centres-two-ports": {
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.IllegalStateException: Invalid hitboxes for scanline constraint calculation. (at org.eclipse.elk.alg.common.compaction.oned.ScanlineConstraintCalculator$ConstraintsScanlineHandler.insert)",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedConfigurationException: Invalid hitboxes for scanline constraint calculation.",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "java.lang.IllegalStateException: Invalid hitboxes for scanline constraint calculation.",
+        "ok": true
+      }
+    },
+    "radial-compaction-no-termination_issue254": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedConfigurationException: The radial compaction does not finish: the nodes of a radius never overlap another node while they are contracted. This happens for a compaction step size of 0 or less, or for a negative node spacing. ELK Java does not finish for the same graph.",
+        "ok": true
+      },
+      "java": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      }
+    },
+    "radial-compaction-no-termination_issue254_radial": {
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "radial-compaction-no-termination_negative_spacing_radial": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedConfigurationException: The radial compaction does not finish: the nodes of a radius never overlap another node while they are contracted. This happens for a compaction step size of 0 or less, or for a negative node spacing. ELK Java does not finish for the same graph.",
+        "ok": true
+      },
+      "java": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      }
+    },
+    "radial-compaction-no-termination_negative_spacing_wedge": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedConfigurationException: The radial compaction does not finish: the nodes of a radius never overlap another node while they are contracted. This happens for a compaction step size of 0 or less, or for a negative node spacing. ELK Java does not finish for the same graph.",
+        "ok": true
+      },
+      "java": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      }
+    },
+    "radial-compaction-no-termination_step0_radial": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedConfigurationException: The radial compaction does not finish: the nodes of a radius never overlap another node while they are contracted. This happens for a compaction step size of 0 or less, or for a negative node spacing. ELK Java does not finish for the same graph.",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      },
+      "java": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      }
+    },
+    "radial-compaction-no-termination_step0_wedge": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedConfigurationException: The radial compaction does not finish: the nodes of a radius never overlap another node while they are contracted. This happens for a compaction step size of 0 or less, or for a negative node spacing. ELK Java does not finish for the same graph.",
+        "ok": true
+      },
+      "java": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      }
+    },
+    "radial-compaction-no-termination_step1_radial": {
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "radial-cycle-stack-overflow_back_to_root": {
+      "elkjs": {
+        "expected": "error",
+        "observed": "java.lang.IllegalArgumentException: The given graph is not a tree!",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedConfigurationException: The given graph is not a tree!",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.IllegalArgumentException: The given graph is not a tree! (at org.eclipse.elk.alg.radial.RadialLayoutProvider.layout)",
+        "ok": true
+      }
+    },
+    "radial-cycle-stack-overflow_self_loop": {
+      "elkjs": {
+        "expected": "error",
+        "observed": "Maximum call stack size exceeded",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.StackOverflowError (at org.eclipse.elk.alg.radial.RadialUtil.getSuccessors)",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The edges that can be reached from the root node form a cycle, the radial layout algorithm can only lay out a tree.",
+        "ok": true
+      }
+    },
+    "radial-cycle-stack-overflow_two_cycle": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The edges that can be reached from the root node form a cycle, the radial layout algorithm can only lay out a tree.",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "Maximum call stack size exceeded",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.StackOverflowError (at org.eclipse.elk.alg.radial.RadialUtil.getSuccessors)",
+        "ok": true
+      }
+    },
+    "radial-cycle-stack-overflow_two_cycle_leaf_number": {
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.StackOverflowError (at org.eclipse.elk.graph.util.ElkGraphUtil.allOutgoingEdges)",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "Maximum call stack size exceeded",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The edges that can be reached from the root node form a cycle, the radial layout algorithm can only lay out a tree.",
+        "ok": true
+      }
+    },
+    "radial-edge-length-math-trig": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout; equal to java",
+        "ok": true
+      },
+      "java": {
+        "expected": "differs",
+        "observed": "layout different from radial-edge-length-math-trig_no_intrinsic; 4 values as expected",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout; different from java",
+        "ok": true
+      }
+    },
+    "radial-edge-length-math-trig_no_intrinsic": {
+      "java": {
+        "expected": "layout",
+        "observed": "layout; 2 values as expected",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout; equal to java",
+        "ok": true
+      }
+    },
+    "radial-next-level-set-nondeterministic": {
+      "elk-rs": {
+        "expected": "stable",
+        "observed": "1 different outputs in 12 runs",
+        "ok": true
+      },
+      "java": {
+        "expected": "varies",
+        "observed": "2 different outputs in 12 runs",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "stable",
+        "observed": "1 different outputs in 12 runs",
+        "ok": true
+      }
+    },
+    "radial-next-level-set-nondeterministic-copies": {
+      "java": {
+        "expected": "varies",
+        "observed": "6 different outputs in 6 runs",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "stable",
+        "observed": "1 different outputs in 6 runs",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "stable",
+        "observed": "1 different outputs in 6 runs",
+        "ok": true
+      }
+    },
+    "radial-overlap-removal-no-termination_huge_sibling": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The radial overlap removal cannot separate overlapping nodes of a ring because they move outwards together.",
+        "ok": true
+      },
+      "java": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      }
+    },
+    "radial-overlap-removal-no-termination_large_sibling": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The radial overlap removal cannot separate overlapping nodes of a ring because a step outwards no longer changes their coordinates.",
+        "ok": true
+      },
+      "java": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      }
+    },
+    "radial-overlap-removal-no-termination_shortcut": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      }
+    },
+    "radial-overlap-removal-no-termination_shortcut_without_child": {
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "random-layout-edge-endpoints": {
+      "java": {
+        "expected": "layout",
+        "observed": "layout; 6 values as expected",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout; equal to java",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout; equal to java",
+        "ok": true
+      }
+    },
+    "random-layout-edge-endpoints_port": {
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout; equal to java",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout; 4 values as expected",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout; equal to java",
+        "ok": true
+      }
+    },
+    "resize-zero-size-nan-fixed": {
+      "elkjs": {
+        "expected": "nonfinite",
+        "observed": "layout with NaN/Infinity at ports[0].y",
+        "ok": true
+      },
+      "java": {
+        "expected": "nonfinite",
+        "observed": "layout with NaN/Infinity at ports[0].y",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "resize-zero-size-nan-north-port": {
+      "java": {
+        "expected": "nonfinite",
+        "observed": "layout with NaN/Infinity at ports[0].x",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "nonfinite",
+        "observed": "layout with NaN/Infinity at ports[0].x",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "resize-zero-size-nan-sized-root": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "resize-zero-size-nan-unsized-root": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "nonfinite",
+        "observed": "layout with NaN/Infinity at ports[0].y",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "nonfinite",
+        "observed": "layout with NaN/Infinity at ports[0].y",
+        "ok": true
+      }
+    },
+    "root-port-connected-to-child": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The root graph has an external port (a port with an edge to a child of the graph, or with labels placed inside); only the ports of nested graphs can be external ports.",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "Cannot read properties of null (reading 'o')",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.NullPointerException: Cannot invoke \"org.eclipse.elk.graph.ElkNode.getProperty(org.eclipse.elk.graph.properties.IProperty)\" because the return value of \"org.eclipse.elk.graph.ElkNode.getParent()\" is null (at org.eclipse.elk.alg.layered.graph.transform.ElkGraphImporter.transformExternalPort)",
+        "ok": true
+      }
+    },
+    "root-port-connected-to-child-include-children": {
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.NullPointerException: Cannot invoke \"org.eclipse.elk.graph.ElkNode.getProperty(org.eclipse.elk.graph.properties.IProperty)\" because the return value of \"org.eclipse.elk.graph.ElkNode.getParent()\" is null (at org.eclipse.elk.alg.layered.graph.transform.ElkGraphImporter.transformExternalPort)",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The root graph has an external port (a port with an edge to a child of the graph, or with labels placed inside); only the ports of nested graphs can be external ports.",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "Cannot read properties of null (reading 'o')",
+        "ok": true
+      }
+    },
+    "root-port-connected-to-child-inside-label": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The root graph has an external port (a port with an edge to a child of the graph, or with labels placed inside); only the ports of nested graphs can be external ports.",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "Cannot read properties of null (reading 'o')",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.NullPointerException: Cannot invoke \"org.eclipse.elk.graph.ElkNode.getProperty(org.eclipse.elk.graph.properties.IProperty)\" because the return value of \"org.eclipse.elk.graph.ElkNode.getParent()\" is null (at org.eclipse.elk.alg.layered.graph.transform.ElkGraphImporter.transformExternalPort)",
+        "ok": true
+      }
+    },
+    "root-port-connected-to-child-nested": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "second-try-property-id": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout; equal to java",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout; 5 values as expected",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout; equal to java",
+        "ok": true
+      }
+    },
+    "self-loop-port-without-side": {
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.IllegalArgumentException: Port sides must not contain UNDEFINED (at org.eclipse.elk.alg.layered.intermediate.loops.SelfLoopType.fromPortSides)",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedConfigurationException: Port sides must not contain UNDEFINED",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "java.lang.IllegalArgumentException: Port sides must not contain UNDEFINED",
+        "ok": true
+      }
+    },
+    "self-loop-port-without-side-compound-include-children": {
+      "elkjs": {
+        "expected": "error",
+        "observed": "java.lang.IllegalArgumentException: Port sides must not contain UNDEFINED",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedConfigurationException: Port sides must not contain UNDEFINED",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.IllegalArgumentException: Port sides must not contain UNDEFINED (at org.eclipse.elk.alg.layered.intermediate.loops.SelfLoopType.fromPortSides)",
+        "ok": true
+      }
+    },
+    "self-loop-port-without-side-compound-inside-edges-fixed-order": {
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.IllegalStateException: Port side is undefined (at org.eclipse.elk.alg.layered.intermediate.PortListSorter.lambda$4)",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "java.lang.IllegalStateException: Port side is undefined",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedConfigurationException: Port side is undefined",
+        "ok": true
+      }
+    },
+    "self-loop-port-without-side-compound-inside-edges-fixed-order-assertions": {
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.AssertionError: UNDEFINED (at org.eclipse.elk.alg.layered.graph.LGraphUtil.createExternalPortDummy)",
+        "ok": true
+      }
+    },
+    "self-loop-port-without-side-compound-inside-edges-fixed-side": {
+      "elkjs": {
+        "expected": "error",
+        "observed": "java.lang.IllegalArgumentException: Label and node size calculator can only be used with ports that have port sides assigned.",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.IllegalArgumentException: Label and node size calculator can only be used with ports that have port sides assigned. (at org.eclipse.elk.alg.common.nodespacing.internal.algorithm.PortContextCreator.createPortContexts)",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedConfigurationException: Label and node size calculator can only be used with ports that have port sides assigned.",
+        "ok": true
+      }
+    },
+    "self-loop-port-without-side-compound-inside-edges-fixed-side-assertions": {
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.AssertionError: UNDEFINED (at org.eclipse.elk.alg.layered.graph.LGraphUtil.createExternalPortDummy)",
+        "ok": true
+      }
+    },
+    "self-loop-port-without-side-regular-edges": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "self-loop-port-without-side-sized-node": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "single-edge-wrapping-long-edge-joiner": {
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.IndexOutOfBoundsException: Index 0 out of bounds for length 0 (at org.eclipse.elk.alg.layered.intermediate.LongEdgeJoiner.joinAt)",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "java.lang.IndexOutOfBoundsException: Index: 0, Size: 0",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: A long edge dummy node has more incoming than outgoing edges.",
+        "ok": true
+      }
+    },
+    "single-edge-wrapping-long-edge-joiner_east_port": {
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "single-edge-wrapping-long-edge-joiner_issue_874": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: A long edge dummy node has more incoming than outgoing edges.",
+        "ok": true
+      },
+      "java": {
+        "expected": "error",
+        "observed": "java.lang.IndexOutOfBoundsException: Index 0 out of bounds for length 0 (at org.eclipse.elk.alg.layered.intermediate.LongEdgeJoiner.joinAt)",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "error",
+        "observed": "java.lang.IndexOutOfBoundsException: Index: 0, Size: 0",
+        "ok": true
+      }
+    },
+    "stretch-width-zero-height-node": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The stretch width layerer cannot place the remaining nodes with any layer width.",
+        "ok": true
+      },
+      "java": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      }
+    },
+    "stretch-width-zero-height-node_no_edge": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "stretch-width-zero-height-node_unsized": {
+      "elk-rs": {
+        "expected": "error",
+        "observed": "org.eclipse.elk.core.UnsupportedGraphException: The stretch width layerer cannot place the remaining nodes with any layer width.",
+        "ok": true
+      },
+      "java": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      }
+    },
+    "tarjan-integer-identity-chain-128": {
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "tarjan-integer-identity-chain-129": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      }
+    },
+    "tarjan-integer-identity-chain-129-node-type": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "timeout",
+        "observed": "no result before the timeout",
+        "ok": true
+      }
+    },
+    "tarjan-integer-identity-reversed-edge": {
+      "java": {
+        "expected": "differs",
+        "observed": "layout different from tarjan-integer-identity-reversed-edge-greedy",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "same",
+        "observed": "layout equal to tarjan-integer-identity-reversed-edge-greedy",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "differs",
+        "observed": "layout different from tarjan-integer-identity-reversed-edge-greedy",
+        "ok": true
+      }
+    },
+    "tarjan-integer-identity-reversed-edge-greedy": {
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "zero-height-scanline-nan": {
+      "elkjs": {
+        "expected": "nonfinite",
+        "observed": "layout with NaN/Infinity at children[0].x, children[1].x, children[2].x, edges[0].sections[0].startPoint.x, edges[0].sections[0].endPoint.x, width",
+        "ok": true
+      },
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "nonfinite",
+        "observed": "layout with NaN/Infinity at children[0].x, children[1].x, children[2].x, edges[0].sections[0].startPoint.x, edges[0].sections[0].endPoint.x, width",
+        "ok": true
+      }
+    },
+    "zero-height-scanline-nan-height-1": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "java": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      }
+    },
+    "zero-height-scanline-nan_issue1249": {
+      "elk-rs": {
+        "expected": "layout",
+        "observed": "layout",
+        "ok": true
+      },
+      "elkjs": {
+        "expected": "nonfinite",
+        "observed": "layout with NaN/Infinity at children[0].x, children[1].x, children[2].x, children[3].x, children[4].x, edges[0].sections[0].startPoint.x",
+        "ok": true
+      },
+      "java": {
+        "expected": "nonfinite",
+        "observed": "layout with NaN/Infinity at children[0].x, children[1].x, children[2].x, children[3].x, children[4].x, edges[0].sections[0].startPoint.x",
+        "ok": true
+      }
+    }
+  }
+}

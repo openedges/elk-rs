@@ -37,7 +37,7 @@ the phase trace script) to skip patch application.
 
 | Patch | Issue |
 |-------|-------|
-| `0001-deterministic-opposing-self-loop-routing.patch` | `SelfHyperLoop.computePortsPerSide()` uses `ArrayListMultimap` (HashMap-backed) whose `keySet()` iteration order varies across JVM runs. Opposing self-loop tie-breaks depend on this order, causing ~80 models to flip. Fix: use `MultimapBuilder.enumKeys()` for deterministic enum-ordinal iteration. |
+| `0001-deterministic-opposing-self-loop-routing.patch` | `SelfHyperLoop.computePortsPerSide()` uses `ArrayListMultimap` (HashMap-backed) whose `keySet()` iteration order varies across JVM runs. Opposing self-loop tie-breaks depend on this order, causing ~80 models to flip. Fix: use `MultimapBuilder.enumKeys()` for deterministic enum-ordinal iteration. Since ELK 0.12.1 (eclipse-elk/elk#1188, `2228710c`) `RoutingDirector` sorts the two sides, and the remaining readers of the map do not depend on its order: on 0.12.2 the patch changes no result (checked 2026-12-09, `UPSTREAM_ISSUES.md`). It stays in the set so that older baselines can be reproduced. |
 | `0002-finite-zero-size-resize.patch` | Both resize helpers divide by a zero old dimension. Preserve tangent coordinates with ratio 1 on a collapsed axis; preserve label coordinates when relative-region inference is undefined. |
 | `0003-zero-extent-scanline.patch` | Zero-height end-before-start leaves a stale active interval, introducing cyclic constraints and nonfinite compaction. Process each degenerate start/end together. |
 

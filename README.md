@@ -226,6 +226,7 @@ npm test
 | [`CHANGELOG.md`](CHANGELOG.md) | User-facing release history |
 | [`VERSIONING.md`](VERSIONING.md) | Versioning, branching, submodule pinning, and publishing policy |
 | [`TESTING.md`](TESTING.md) | Environment setup, verification gates, and release checklist |
+| [`UPSTREAM_ISSUES.md`](UPSTREAM_ISSUES.md) | Defects of ELK Java and elkjs found by elk-rs, with verified reproductions and upstream issue drafts |
 | [`tests/optimization_0_13_0.md`](tests/optimization_0_13_0.md) | `0.12.4` 9-phase optimization benchmarks and verification gates |
 | [`tests/upgrade_0_12_2.md`](tests/upgrade_0_12_2.md) | `0.12.3` (ELK `0.12.2`) porting, parity, and performance report |
 | [`tests/PARITY.md`](tests/PARITY.md) | Parity verification architecture and rules |

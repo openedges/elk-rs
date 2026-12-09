@@ -1,0 +1,88 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.partitioning.activate": "true",
+    "elk.layered.layering.nodePromotion.strategy": "MODEL_ORDER_RIGHT_TO_LEFT"
+  },
+  "children": [
+    {
+      "id": "n0",
+      "width": 20,
+      "height": 20,
+      "layoutOptions": {
+        "elk.partitioning.partition": "0"
+      }
+    },
+    {
+      "id": "n1",
+      "width": 20,
+      "height": 20,
+      "layoutOptions": {
+        "elk.partitioning.partition": "0"
+      }
+    },
+    {
+      "id": "n2",
+      "width": 20,
+      "height": 20,
+      "layoutOptions": {
+        "elk.partitioning.partition": "1"
+      }
+    },
+    {
+      "id": "n3",
+      "width": 20,
+      "height": 20,
+      "layoutOptions": {
+        "elk.partitioning.partition": "0"
+      }
+    },
+    {
+      "id": "n4",
+      "width": 20,
+      "height": 20,
+      "layoutOptions": {
+        "elk.partitioning.partition": "0"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "sources": [
+        "n4"
+      ],
+      "targets": [
+        "n3"
+      ]
+    },
+    {
+      "id": "e1",
+      "sources": [
+        "n4"
+      ],
+      "targets": [
+        "n1"
+      ]
+    },
+    {
+      "id": "e2",
+      "sources": [
+        "n4"
+      ],
+      "targets": [
+        "n0"
+      ]
+    },
+    {
+      "id": "e3",
+      "sources": [
+        "n0"
+      ],
+      "targets": [
+        "n2"
+      ]
+    }
+  ]
+}

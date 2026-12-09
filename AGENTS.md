@@ -15,6 +15,7 @@
 - 새 단계 완료 시 `HISTORY.md`를 먼저 갱신하고, 필요 시 `AGENTS.md`의 핵심 스냅샷만 동기화한다.
 - `TESTING.md`: 검증 환경 준비, 항목 명세, 상황별 절차, 릴리즈 체크리스트, 알려진 이슈 통합 문서.
 - `VERSIONING.md`: 버전 관리, 서브모듈 고정 정책, 포팅 워크플로우.
+- `UPSTREAM_ISSUES.md`: ELK Java·elkjs 결함 관리 문서(upstream 이슈 초안 `tests/upstream_issues/`, 세 엔진 재현 검증 `verify.py`). 새 결함을 찾으면 사례·초안을 추가하고, upstream에 제기하거나 새 버전을 포팅하면 상태와 기대 결과를 갱신한다.
 - AGENTS 본문 설명은 한글로 작성한다(코드/명령어/식별자/경로는 원문 영문 유지).
 
 ## 자동 진행 규칙
@@ -45,6 +46,7 @@
 8. 불가/예외 사항은 `HISTORY.md`에 사유와 대안을 기록
 
 ## 현재 핵심 스냅샷 (2026-12-09, `0.12.7` 릴리스)
+- **ELK Java·elkjs 결함 관리 (`docs/upstream-issues`, 2026-12-09, 코드 변경 없음)**: `UPSTREAM_ISSUES.md`와 upstream 이슈 초안 40개(ELK 37·elkjs 3, 제기하지 않음). `tests/upstream_issues/verify.py`가 수정하지 않은 Java `0.12.2`·elkjs `0.12.2`·elk-rs에서 **183개 사례·544건 검사·문제 0건**. 찾은 elk-rs 결함 3건(`MIN_WIDTH`·`INTERACTIVE` layerer가 cycle에서 끝나지 않음, radial 겹침 제거의 4.8e18 좌표, radial compaction 오류 문구)은 TODO. 상세 `HISTORY.md`.
 - **최신 공개 릴리스 (`0.12.7`, 2026-12-09 — `releases/0.12.0` / `v0.12.7`, ELK Java `v0.12.2` / `elkjs 0.12.2` 라인, 공개 JSON/facade/npm API 유지): 아래 두 변경(보조 함수·옵션 패리티 elk-lean#5, network simplex 증분 갱신 elk-rs#6과 JSON 출력 보정의 옵션)**:
   - `bump_version.py 0.12.7`, 버전을 올린 뒤 build/Clippy/release build 경고 0건, workspace 테스트 **1,478 passed / 0 failed / 2 ignored**, crates 18개·npm 7개 dry run 통과. 이슈 #6에 결과 답글. release run `48230214201` 성공: crates.io 18개, npm 7개(`latest` = `0.12.7`), GitHub Release 첨부 7개. 상세 `HISTORY.md`의 릴리스 준비.
 - **`0.12.7`에 포함된 변경 (`perf/network-simplex-incremental`, 2026-12-09 — network simplex 피벗의 증분 갱신(`openedges/elk-rs#6`)과 JSON 출력 보정이 읽는 옵션, `fix/elk-lean-5-helper-parity`(`bc1263e7`) 위, 공개 JSON/facade/npm API 유지)**:
