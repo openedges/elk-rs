@@ -104,5 +104,6 @@ incoming edge), which would turn the first graph into a clear error, and non-fin
 - Control: `radial-overlap-removal-no-termination_shortcut_without_child` (the four-node graph
   without `w`) is laid out by Java and elkjs.
 - Related: #254 (open) is about `WEDGE_COMPACTION`, a different loop.
-- elk-rs (Rust port) throws `UnsupportedGraphException` for the two trees; for the four-node
-  graph it currently returns a layout with coordinates around 4.8e18 (an elk-rs defect).
+- elk-rs (Rust port) throws `UnsupportedGraphException` for all three graphs, when two
+  overlapping nodes of a ring move by the same vector. It treats a share of a step that is below
+  the rounding of a coordinate as no move, because Java's steps lose that share.

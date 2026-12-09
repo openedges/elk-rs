@@ -1654,8 +1654,8 @@
         "timeout": 30
       },
       "elk-rs": {
-        "expect": "timeout",
-        "timeout": 30
+        "expect": "error",
+        "match": "UnsupportedGraphException: The interactive layerer cannot place the nodes because their edges form a cycle."
       }
     },
     "layerer-cycle-stack-overflow_longest_path": {
@@ -1711,8 +1711,8 @@
         "timeout": 30
       },
       "elk-rs": {
-        "expect": "timeout",
-        "timeout": 30
+        "expect": "error",
+        "match": "UnsupportedGraphException: The min width layerer cannot place the remaining nodes because their edges form a cycle."
       }
     },
     "layerer-cycle-stack-overflow_network_simplex": {
@@ -2474,7 +2474,7 @@
       },
       "elk-rs": {
         "expect": "error",
-        "match": "UnsupportedConfigurationException: The radial compaction does not finish"
+        "match": "UnsupportedGraphException: The radial compaction does not finish"
       }
     },
     "radial-compaction-no-termination_issue254_radial": {
@@ -2797,7 +2797,8 @@
         "timeout": 30
       },
       "elk-rs": {
-        "expect": "layout"
+        "expect": "error",
+        "match": "UnsupportedGraphException: The radial overlap removal cannot separate overlapping nodes of a ring because they move outwards together."
       }
     },
     "radial-overlap-removal-no-termination_shortcut_without_child": {

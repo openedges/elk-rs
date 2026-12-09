@@ -23,8 +23,9 @@ upstream project. Nothing in it has been filed upstream yet: every draft has the
 The three high-priority drafts are crashes or endless runs on small, valid graphs with options
 that users set: E01 (a free port with an incoming and an outgoing edge), E02 (an SCC cycle
 breaker on more than 128 nodes) and E03 (partitioning with `MODEL_ORDER` cycle breaking). They
-are the first candidates to file. § 4 lists the defects of elk-rs that this verification found,
-the findings that were checked and not drafted, and the corrections of elk-rs records.
+are the first candidates to file. § 4 lists the defects of elk-rs that this verification found
+(all three fixed after `0.12.7`), the findings that were checked and not drafted, and the
+corrections of elk-rs records.
 
 ## 1. How a defect is verified
 
@@ -46,6 +47,7 @@ CP=$(sh tests/upstream_issues/java/build_classpath.sh)
 # 3. Run every case, or some, and record what was observed.
 python3 -B tests/upstream_issues/verify.py --classpath "$CP"
 python3 -B tests/upstream_issues/verify.py --classpath "$CP" --only <case> ...
+python3 -B tests/upstream_issues/verify.py --classpath "$CP" --engine elk-rs  # after an elk-rs change
 python3 -B tests/upstream_issues/verify.py --classpath "$CP" --write-results
 ```
 
@@ -76,7 +78,7 @@ draft. UGE and UCE are `UnsupportedGraphException` and `UnsupportedConfiguration
 |---|---|---|---|---|---|---|---|
 | E01 | [free-port-crossing-counter](tests/upstream_issues/elk/free-port-crossing-counter.md) | A free port with an incoming and an outgoing edge goes to the WEST side and the crossing counter reads a position it did not compute | high | `ArrayIndexOutOfBoundsException` in `BinaryIndexedTree.add` | layout, the edge runs through the port's node | UGE | new (#463 closed, other cause) |
 | E02 | [tarjan-integer-identity](tests/upstream_issues/elk/tarjan-integer-identity.md) | `SCC_CONNECTIVITY`/`SCC_NODE_TYPE` compare `Integer` objects with `==` in `Tarjan`: a chain of 129 nodes never finishes, other graphs get an edge of an acyclic graph reversed | high | no result after 30 s; reversed edge | same | layout (compares values) | new |
-| E03 | [layerer-cycle-stack-overflow](tests/upstream_issues/elk/layerer-cycle-stack-overflow.md) | With partitioning, `MODEL_ORDER`/`INTERACTIVE` cycle breaking undo the partition edge reversal; two nodes are enough | high | `StackOverflowError`, `OutOfMemoryError`, or partitions ignored | stack overflow, no result, or partitions ignored | UGE; **no result for `MIN_WIDTH` and `INTERACTIVE`** (§ 4.1) | new (related #872, #755 open; #993 closed) |
+| E03 | [layerer-cycle-stack-overflow](tests/upstream_issues/elk/layerer-cycle-stack-overflow.md) | With partitioning, `MODEL_ORDER`/`INTERACTIVE` cycle breaking undo the partition edge reversal; two nodes are enough | high | `StackOverflowError`, `OutOfMemoryError`, or partitions ignored | stack overflow, no result, or partitions ignored | UGE (`MIN_WIDTH` and `INTERACTIVE` since the fix of § 4.1) | new (related #872, #755 open; #993 closed) |
 | E04 | [hierarchical-port-across-direction](tests/upstream_issues/elk/hierarchical-port-across-direction.md) | `POLYLINE`/`SPLINES` with a hierarchical port on a side across the layout direction | medium | `NullPointerException` (greedy switch counter, `SplineSegment.anchorY`) | `TypeError` / NPE | UGE | new (#587 closed, other cause; #458) |
 | E05 | [hierarchical-port-dummy-without-layer](tests/upstream_issues/elk/hierarchical-port-dummy-without-layer.md) | NORTH/SOUTH port of an `INCLUDE_CHILDREN` compound node: its dummy has no layer | medium | NPE in `LayerSweepTypeDecider.nodeInfoFor` | `TypeError` | UGE | comment on #1084 (open; the #813 graph fails the same way) |
 | E06 | [include-children-fixed-ratio-compound](tests/upstream_issues/elk/include-children-fixed-ratio-compound.md) | `INCLUDE_CHILDREN` + `FIXED_RATIO` compound node with an edge across its border: `portNodeSize` is null | medium | NPE in `LGraphUtil.createExternalPortDummy` | `TypeError` | UGE | new (pattern of #160/#272, closed) |
@@ -112,8 +114,8 @@ draft. UGE and UCE are `UnsupportedGraphException` and `UnsupportedConfiguration
 |---|---|---|---|---|---|---|---|
 | E27 | [resize-zero-size-nan](tests/upstream_issues/elk/resize-zero-size-nan.md) | `ElkUtil.resizeNode` divides by the old size 0: ports of a graph without a size | medium | `NaN` port coordinates | `null` | finite (reference patch 0002) | new |
 | E28 | [mrtree-multiple-parents](tests/upstream_issues/elk/mrtree-multiple-parents.md) | Mr. Tree `searchOrder: BFS` does not compute a spanning tree | medium | `StackOverflowError`, `StringIndexOutOfBoundsException`, or no result | same | UGE | new |
-| E29 | [radial-overlap-removal-no-termination](tests/upstream_issues/elk/radial-overlap-removal-no-termination.md) | Radial overlap removal never ends when two overlapping nodes lie on one ray | medium | no result after 30 s | same | UGE; **a huge layout for the DAG case** (§ 4.1) | new |
-| E30 | [radial-compaction-no-termination](tests/upstream_issues/elk/radial-compaction-no-termination.md) | `WEDGE_COMPACTION` loop of #254 still does not end; `compactionStepSize: 0` hangs both compactors | medium | no result after 30 s | same | UCE | comment on #254 (open) |
+| E29 | [radial-overlap-removal-no-termination](tests/upstream_issues/elk/radial-overlap-removal-no-termination.md) | Radial overlap removal never ends when two overlapping nodes lie on one ray | medium | no result after 30 s | same | UGE (the DAG case since the fix of § 4.1) | new |
+| E30 | [radial-compaction-no-termination](tests/upstream_issues/elk/radial-compaction-no-termination.md) | `WEDGE_COMPACTION` loop of #254 still does not end; `compactionStepSize: 0` hangs both compactors | medium | no result after 30 s | same | UGE for #254 (since § 4.1), UCE for step ≤ 0 or negative spacing | comment on #254 (open) |
 | E31 | [radial-cycle-stack-overflow](tests/upstream_issues/elk/radial-cycle-stack-overflow.md) | A cycle or self loop below the root of a radial layout | medium | `StackOverflowError` instead of "The given graph is not a tree!" | stack overflow | UGE | new |
 | E32 | [disco-single-node-empty-grid-bounds](tests/upstream_issues/elk/disco-single-node-empty-grid-bounds.md) | DisCo places a single square node at about (−1.19e10, −1.19e10) | medium | wrong layout | wrong layout, negative graph size | same as Java | comment on #558 (open) |
 | E33 | [fixed-and-random-edge-sections](tests/upstream_issues/elk/fixed-and-random-edge-sections.md) | `fixed` and `random` layouts with no or several edge sections (`ElkUtil` checks the wrong edge) | low | EMF `IndexOutOfBoundsException`; `IllegalStateException` | same | UGE | new |
@@ -134,17 +136,15 @@ draft. UGE and UCE are `UnsupportedGraphException` and `UnsupportedConfiguration
 
 ### 4.1 Defects of elk-rs found by this verification
 
-These are defects of elk-rs, not of upstream. They are not fixed by this register; each one is a
-TODO in `HISTORY.md` (2026-12-09).
+These were defects of elk-rs, not of upstream, found when the register was written (2026-12-09).
+All three are fixed on `fix/upstream-register-defects` (after `0.12.7`; `HISTORY.md`), and the
+cases expect the fixed results.
 
-| Case | elk-rs 0.12.7 | Expected (like Java's failure, as documented) |
+| Case | elk-rs 0.12.7 | Now |
 |---|---|---|
-| `layerer-cycle-stack-overflow_min_width`, `_interactive_layerer` (two nodes, partitions, `MODEL_ORDER` cycle breaking) | no result after 30 s | `UnsupportedGraphException`, as for the other layerers (`AGENTS.md` says the layerers end a remaining cycle with an exception) |
-| `radial-overlap-removal-no-termination_shortcut` (a DAG with a shortcut edge) | layout with y ≈ 4.78e18 | `UnsupportedGraphException`, as for the other overlap removal cases |
-| `radial-compaction-no-termination_issue254` (default step and spacing) | UCE whose message names only "a step size ≤ 0 or a negative spacing" | a message that also covers the #254 loop |
-
-The cases keep the current elk-rs result as their expectation, so `verify.py` fails when a fix
-changes it; then update the expectation and this table.
+| `layerer-cycle-stack-overflow_min_width`, `_interactive_layerer` (two nodes, partitions, `MODEL_ORDER` cycle breaking) | no result after 30 s | `UnsupportedGraphException`, as for the other layerers: `MinWidthLayerer` stops when no node can be placed into an empty layer, `InteractiveLayerer` when a node would move beyond the initial layers plus the number of nodes (fixtures `min_width_layerer_partition_cycle`, `interactive_layerer_partition_cycle`) |
+| `radial-overlap-removal-no-termination_shortcut` (a DAG with a shortcut edge) | layout with y ≈ 4.78e18 | `UnsupportedGraphException` ("…because they move outwards together."): the estimate of the rounds left counts a share of a step below the rounding of a coordinate as no move, as Java's steps do, and a jump stops a coordinate where its share starts to be lost; the estimate then finds that the pair never separates |
+| `radial-compaction-no-termination_issue254` (default step and spacing) | `UnsupportedConfigurationException` whose message names only a step size ≤ 0 or a negative spacing | `UnsupportedGraphException` that names the node passing the nodes it is compared with; step size ≤ 0 and negative spacing keep the configuration error |
 
 ### 4.2 Checked and not drafted
 

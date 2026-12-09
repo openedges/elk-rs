@@ -154,5 +154,6 @@ Two parts; the first fixes these graphs, the second turns any remaining cycle in
   #755 (open; deep recursion in general). This report is about a cycle, not about depth: two
   nodes are enough.
 - elk-rs (Rust port) throws `UnsupportedGraphException` for `LONGEST_PATH`, `LONGEST_PATH_SOURCE`,
-  `COFFMAN_GRAHAM` and `STRETCH_WIDTH`, but it also does not finish for `MIN_WIDTH` and
-  `INTERACTIVE`, and it ignores the partitions with `NETWORK_SIMPLEX`, like ELK.
+  `COFFMAN_GRAHAM`, `STRETCH_WIDTH`, `MIN_WIDTH` and `INTERACTIVE` (the check of the last two
+  is the second suggestion above), and it ignores the partitions with `NETWORK_SIMPLEX`, like
+  ELK.

@@ -105,7 +105,11 @@ const elkjsLaysOutWhereJavaFails = new Set([
 
 // ELK Java runs out of memory for this case. So does elkjs, which ends the Node process, so the
 // test does not run elkjs for it.
-const elkjsRunsOutOfMemory = new Set(['stretch_width_layerer_partition_cycle']);
+const elkjsRunsOutOfMemory = new Set([
+  'stretch_width_layerer_partition_cycle',
+  'min_width_layerer_partition_cycle',
+  'interactive_layerer_partition_cycle',
+]);
 
 // A hierarchical port with a fixed side across the layout direction: ELK Java fails in the
 // greedy switch crossing counter (two edges, POLYLINE) or in the spline router (SPLINES).
@@ -207,6 +211,10 @@ const errorCases = {
   // Partitions whose edges form a cycle: Java runs out of memory, the layout used to block.
   stretch_width_layerer_partition_cycle:
     'org.eclipse.elk.core.UnsupportedGraphException: The stretch width layerer cannot place the remaining nodes because their constraints form a cycle.',
+  min_width_layerer_partition_cycle:
+    'org.eclipse.elk.core.UnsupportedGraphException: The min width layerer cannot place the remaining nodes because their edges form a cycle.',
+  interactive_layerer_partition_cycle:
+    'org.eclipse.elk.core.UnsupportedGraphException: The interactive layerer cannot place the nodes because their edges form a cycle.',
   model_order_node_comparator_first_separate_node:
     'org.eclipse.elk.core.UnsupportedGraphException: An edge of a node with the layer constraint FIRST_SEPARATE or LAST_SEPARATE leads to a node that was not placed in a layer.',
   interactive_external_port_north_both_directions: interactiveExternalPortError,

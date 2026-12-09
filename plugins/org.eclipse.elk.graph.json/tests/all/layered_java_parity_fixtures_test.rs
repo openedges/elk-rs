@@ -405,6 +405,16 @@ const ERROR_CASES: &[(&str, &str)] = &[
          the remaining nodes because their constraints form a cycle.",
     ),
     (
+        "min_width_layerer_partition_cycle",
+        "org.eclipse.elk.core.UnsupportedGraphException: The min width layerer cannot place the \
+         remaining nodes because their edges form a cycle.",
+    ),
+    (
+        "interactive_layerer_partition_cycle",
+        "org.eclipse.elk.core.UnsupportedGraphException: The interactive layerer cannot place the \
+         nodes because their edges form a cycle.",
+    ),
+    (
         "model_order_node_comparator_first_separate_node",
         "org.eclipse.elk.core.UnsupportedGraphException: An edge of a node with the layer \
          constraint FIRST_SEPARATE or LAST_SEPARATE leads to a node that was not placed in a \

@@ -682,8 +682,10 @@ fixture: the Fruchterman-Reingold model of `force` with a negative number of
 iterations and a positive temperature fails in elk-rs
 (`force_with_a_negative_number_of_iterations_fails`), and so does a radial
 compactor whose ring can never overlap (`compactionStepSize` of `0` or less,
-or a negative spacing; `compaction_termination_test.rs` of the radial crate,
-which also checks the bound on random boxes).
+or a negative spacing, an `UnsupportedConfigurationException`; with valid
+options, the `WEDGE_COMPACTION` graph of eclipse-elk/elk#254, an
+`UnsupportedGraphException`; `compaction_termination_test.rs` of the radial
+crate, which also checks the bound on random boxes).
 
 Network simplex pivots (2026-12-09, `openedges/elk-rs#6`): with integral
 weights and a spanning tree, both network simplex solvers (`NetworkSimplex` for
@@ -767,8 +769,9 @@ the same processor):
 - **Constraints that leave a cycle for the layerer** (for example a partition
   order against an edge that the cycle breaker keeps): Java
   `StackOverflowError` (`LONGEST_PATH`, `LONGEST_PATH_SOURCE`,
-  `COFFMAN_GRAHAM`) or `OutOfMemoryError` (`STRETCH_WIDTH`), elk-rs
-  `UnsupportedGraphException`. A cycle reachable from the root of `radial`,
+  `COFFMAN_GRAHAM`) or `OutOfMemoryError` (`STRETCH_WIDTH`, `MIN_WIDTH`,
+  `INTERACTIVE`), elk-rs `UnsupportedGraphException` (`MIN_WIDTH` and
+  `INTERACTIVE` did not finish until 2026-12-09). A cycle reachable from the root of `radial`,
   and the cycles of `vertiflex`, end the same way.
 - **External port of the root graph** (a port of the root graph with an edge
   to a child, or with labels placed inside): Java `NullPointerException` in
@@ -838,6 +841,13 @@ Remaining differences:
   `while (overlapLayer(nodes)) contractLayer(nodes, false)` does not end. elk-rs
   reports `UnsupportedGraphException` (`... because they move outwards
   together.`), and also when a step outwards no longer changes the coordinates.
+  A share of a step that is below the rounding of a coordinate counts as no
+  move, as in Java's rounds, and a jump over many rounds stops a coordinate
+  where its share starts to be lost: two nodes on nearly one ray, such as a
+  node with two parents and its child
+  (`nodes_on_nearly_one_ray_below_the_rounding_fail`), fail too (until
+  2026-12-09, the estimate of the rounds left added up that share and gave a
+  layout with coordinates of about 4.8e18).
 - **Only elkjs differs from Java, and elk-rs follows Java:** the order of the
   ports with `considerModelOrder.strategy` (the comparator answers "less" for
   both orders of two ports it cannot tell apart; Java's TimSort swaps such a

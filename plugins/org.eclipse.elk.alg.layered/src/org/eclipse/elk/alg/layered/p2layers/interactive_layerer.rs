@@ -103,14 +103,19 @@ impl ILayoutPhase<LayeredPhases, LGraph> for InteractiveLayerer {
             }
         }
 
+        // In a graph without a cycle, a node is moved at most one layer behind its predecessors,
+        // so no node goes beyond the initial layers plus the longest path. Java moves the nodes
+        // of a cycle further forever and runs out of memory (a partition order against an edge
+        // that the cycle breaker keeps, `UPSTREAM_ISSUES.md`, `layerer-cycle-stack-overflow`).
+        let layer_limit = graph.layers().len() + nodes.len();
         for node in &nodes {
             if node_id(node) == 0 {
-                let mut pending = VecDeque::from(check_node(node, graph, &graph_ref));
+                let mut pending = VecDeque::from(check_node(node, graph, &graph_ref, layer_limit));
                 let mut pending_set: HashSet<usize> = pending.iter().map(node_ptr_id).collect();
                 while let Some(node_to_check) = pending.pop_front() {
                     let node_key = node_ptr_id(&node_to_check);
                     pending_set.remove(&node_key);
-                    let new_nodes = check_node(&node_to_check, graph, &graph_ref);
+                    let new_nodes = check_node(&node_to_check, graph, &graph_ref, layer_limit);
                     for new_node in new_nodes {
                         let new_key = node_ptr_id(&new_node);
                         if !pending_set.contains(&new_key) {
@@ -152,7 +157,12 @@ impl ILayoutPhase<LayeredPhases, LGraph> for InteractiveLayerer {
     }
 }
 
-fn check_node(node: &LNodeRef, graph: &mut LGraph, graph_ref: &LGraphRef) -> Vec<LNodeRef> {
+fn check_node(
+    node: &LNodeRef,
+    graph: &mut LGraph,
+    graph_ref: &LGraphRef,
+    layer_limit: usize,
+) -> Vec<LNodeRef> {
     set_node_id(node, 1);
     let layer1 = node.lock().layer();
     let Some(layer1) = layer1 else {
@@ -187,6 +197,11 @@ fn check_node(node: &LNodeRef, graph: &mut LGraph, graph_ref: &LGraphRef) -> Vec
                 .unwrap_or(-1);
             if layer2_id <= layer1_id {
                 let new_index = (layer1_id + 1).max(0) as usize;
+                if new_index >= layer_limit {
+                    panic!(
+                        "org.eclipse.elk.core.UnsupportedGraphException: The interactive layerer cannot place the nodes because their edges form a cycle."
+                    );
+                }
                 if new_index == graph.layers().len() {
                     let new_layer = Layer::new(graph_ref);
                     {

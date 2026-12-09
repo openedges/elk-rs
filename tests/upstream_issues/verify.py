@@ -14,7 +14,9 @@ hash codes; cases that depend on them pass `-XX:hashCode=0` in `jvm_args`.)
 The classpath must hold unmodified ELK v0.12.2 (all algorithm modules, graph.json) and its
 dependencies; `UPSTREAM_ISSUES.md` says how to build one. elkjs is the `elkjs` devDependency of
 plugins/org.eclipse.elk.js, and elk-rs is the local package there with the native addon that
-`sh build.sh` builds. With --write-results the observed results go to `results.json`.
+`sh build.sh` builds. --engine runs one engine; a check that compares with ELK Java still runs
+Java and needs --classpath. With --write-results the observed results go to `results.json`; a
+run with --only or --engine replaces only its own results.
 
 Expected results (`"java"`, `"elkjs"` and `"elk-rs"` of a case; a missing engine is not run):
 
@@ -291,8 +293,12 @@ def main():
     if unknown:
         parser.error(f"unknown cases: {', '.join(unknown)}")
     engines = [arguments.engine] if arguments.engine else list(ENGINES)
-    if "java" in engines and not arguments.classpath:
-        parser.error("--classpath is required to run ELK Java")
+    # A check of one engine can compare with ELK Java ("engines": {"java": ...}).
+    needs_java = "java" in engines or any(
+        "java" in cases[name][engine].get("engines", {})
+        for name in names for engine in engines if engine in cases[name])
+    if needs_java and not arguments.classpath:
+        parser.error("--classpath is required to run ELK Java (also for a check that compares with it)")
 
     problems = []
     for name in names:
@@ -304,7 +310,7 @@ def main():
             problems.append(f"{name}: the input {case['input']} does not exist")
 
     with tempfile.TemporaryDirectory() as probe_classes:
-        if "java" in engines:
+        if needs_java:
             compile_probe(arguments.classpath, probe_classes)
         verifier = Verifier(cases, arguments.classpath, probe_classes, arguments.jobs)
         tasks = [(engine, name) for name in names for engine in engines if engine in cases[name]]
@@ -323,7 +329,8 @@ def main():
     if arguments.write_results:
         previous = {}
         results_path = HERE / "results.json"
-        if results_path.is_file() and arguments.only:
+        # A run of some cases or of one engine keeps the other results.
+        if results_path.is_file() and (arguments.only or arguments.engine):
             previous = json.loads(results_path.read_text()).get("cases", {})
         for name, entry in results.items():
             previous.setdefault(name, {}).update(entry)
@@ -331,7 +338,9 @@ def main():
             "date": datetime.date.today().isoformat(),
             "java": manifest["java"],
             "elkjs": manifest["elkjs"],
-            "cases": dict(sorted(previous.items())),
+            # The engines in the order of ENGINES, not in the order the checks finished.
+            "cases": {name: {engine: entry[engine] for engine in ENGINES if engine in entry}
+                      for name, entry in sorted(previous.items())},
         }
         results_path.write_text(json.dumps(document, indent=2) + "\n")
 

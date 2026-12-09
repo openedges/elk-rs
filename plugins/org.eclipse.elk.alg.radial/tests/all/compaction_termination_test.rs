@@ -3,14 +3,18 @@
 //! spacing, the ring can never overlap, and ELK Java does not finish. elk-rs stops with an
 //! `UnsupportedConfigurationException` when no overlap is possible any more
 //! (`AbstractRadiusExtensionCompaction::contraction_step_limit`), and gives the layout of Java
-//! where the ring does overlap.
+//! where the ring does overlap. With valid options, `WEDGE_COMPACTION` can still contract a node
+//! past the nodes it is compared with (eclipse-elk/elk#254): elk-rs stops there with an
+//! `UnsupportedGraphException`.
 
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use org_eclipse_elk_alg_radial::org::eclipse::elk::alg::radial::intermediate::compaction::abstract_radius_extension_compaction::ENDLESS_CONTRACTION_MESSAGE;
+use org_eclipse_elk_alg_radial::org::eclipse::elk::alg::radial::intermediate::compaction::abstract_radius_extension_compaction::{
+    ENDLESS_CONTRACTION_GRAPH_MESSAGE, ENDLESS_CONTRACTION_MESSAGE,
+};
 use org_eclipse_elk_alg_radial::org::eclipse::elk::alg::radial::intermediate::compaction::{
     AbstractRadiusExtensionCompaction, AnnulusWedgeCompaction, IRadialCompactor,
 };
@@ -110,6 +114,64 @@ fn layout(
     receiver
         .recv_timeout(Duration::from_secs(30))
         .expect("the radial layout did not end within 30 seconds")
+}
+
+/// The second graph of eclipse-elk/elk#254.
+const ISSUE_254_SIZES: &[(f64, f64)] = &[
+    (186.0, 137.0),
+    (136.0, 43.0),
+    (160.0, 29.0),
+    (43.0, 47.0),
+    (141.0, 146.0),
+    (167.0, 61.0),
+    (172.0, 168.0),
+    (116.0, 59.0),
+    (97.0, 177.0),
+    (160.0, 165.0),
+    (27.0, 20.0),
+];
+const ISSUE_254_EDGES: &[(usize, usize)] = &[
+    (0, 1),
+    (0, 2),
+    (0, 3),
+    (0, 4),
+    (1, 5),
+    (3, 6),
+    (6, 7),
+    (6, 8),
+    (6, 9),
+    (5, 10),
+];
+
+/// With the default options, `WEDGE_COMPACTION` compares `n10` only with its parent `n5` and the
+/// contours of the neighbouring wedges. `n10` is not on the ray of `n5`, passes it and swings
+/// around the centre of the root: ELK Java `0.12.2` does not finish. The options are not the
+/// cause, so the error is an `UnsupportedGraphException` (the message named only a step size of
+/// 0 or less and a negative spacing until 2026-12-09). `RADIAL_COMPACTION` also stops at the
+/// radius before, and Java lays the graph out.
+#[test]
+fn wedge_compaction_of_issue_254_fails_because_of_the_graph() {
+    assert_eq!(
+        layout(
+            ISSUE_254_SIZES,
+            ISSUE_254_EDGES,
+            CompactionStrategy::WedgeCompaction,
+            None,
+            1
+        )
+        .as_deref(),
+        Some(ENDLESS_CONTRACTION_GRAPH_MESSAGE)
+    );
+    assert_eq!(
+        layout(
+            ISSUE_254_SIZES,
+            ISSUE_254_EDGES,
+            CompactionStrategy::RadialCompaction,
+            None,
+            1
+        ),
+        None
+    );
 }
 
 const COMPACTORS: [CompactionStrategy; 2] = [

@@ -5,6 +5,16 @@ All notable changes to elk-rs are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions correspond to the target ELK Java version (see `VERSIONING.md`).
 
+## [Unreleased]
+
+Three defects of elk-rs that the register of ELK Java and elkjs defects (`UPSTREAM_ISSUES.md` § 4.1) found. Graphs that are laid out keep their output; model parity stays at `1,989 / 1,989` with zero drift.
+
+### Fixed
+
+- **`MIN_WIDTH` and `INTERACTIVE` layering of a cycle**: When the constraints leave a cycle for the layerer (for example a partition order against an edge that `MODEL_ORDER` cycle breaking keeps), the other layerers fail with `UnsupportedGraphException`, but these two did not finish. ELK Java and elkjs run out of memory. `MinWidthLayerer` now fails when it cannot place any node into an empty layer, and `InteractiveLayerer` when a node would move beyond the initial layers plus the number of nodes, which no graph without a cycle reaches.
+- **Radial overlap removal of nodes on nearly one ray**: The estimate of the rounds left added up shares of a step that are below the rounding of a coordinate and that Java's rounds lose. For a four-node DAG with a shortcut edge, for which ELK Java and elkjs do not finish, elk-rs returned a layout with coordinates of about `4.8e18`. A coordinate that a step no longer changes now counts as not moving, and a jump over many rounds stops each coordinate where its share of a step starts to be lost, so such a graph fails with `UnsupportedGraphException` ("…because they move outwards together.").
+- **Error of a radial compaction that never ends**: The `UnsupportedConfigurationException` named only a compaction step size of `0` or less and a negative node spacing as the cause. With valid options, `WEDGE_COMPACTION` can contract a node past the nodes it is compared with (eclipse-elk/elk#254); this now fails with an `UnsupportedGraphException` that says so. The options as the cause keep the configuration error.
+
 ## [0.12.7] - 2026-12-09
 
 ELK Java `v0.12.2` parity of helper functions (the twelve of `openedges/elk-lean#5`, eight of which applied to elk-rs), of option values in strings, of option values outside their bounds, and of `FIXED_RATIO` ports, and faster network simplex pivots (`openedges/elk-rs#6`). The public JSON, facade and npm APIs are unchanged; model parity stays at `1,989 / 1,989` with zero drift.

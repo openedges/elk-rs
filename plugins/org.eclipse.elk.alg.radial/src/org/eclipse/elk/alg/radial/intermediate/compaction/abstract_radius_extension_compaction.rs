@@ -3,12 +3,23 @@ use std::rc::Rc;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef;
 
 /// The error for a layer that never overlaps while it is contracted, for which ELK Java does not
-/// finish.
+/// finish, when the options are the cause: a compaction step size of 0 or less, or a negative node
+/// spacing.
 pub const ENDLESS_CONTRACTION_MESSAGE: &str =
     "org.eclipse.elk.core.UnsupportedConfigurationException: \
      The radial compaction does not finish: the nodes of a radius never overlap another node \
      while they are contracted. This happens for a compaction step size of 0 or less, or for a \
      negative node spacing. ELK Java does not finish for the same graph.";
+
+/// The same error when the options allow an overlap: a node of the layer passes the nodes that it
+/// is compared with and then swings around the centre of the root (`WEDGE_COMPACTION` compares a
+/// node only with its parents and with the contours of the neighbouring wedges). ELK Java does not
+/// finish (eclipse-elk/elk#254).
+pub const ENDLESS_CONTRACTION_GRAPH_MESSAGE: &str =
+    "org.eclipse.elk.core.UnsupportedGraphException: \
+     The radial compaction does not finish: the nodes of a radius never overlap another node \
+     while they are contracted, because a node passes the nodes it is compared with and swings \
+     around the centre of the root. ELK Java does not finish for the same graph.";
 
 /// Contraction steps that are added to the computed limit, so that rounding does not stop a
 /// contraction that Java finishes.
@@ -362,6 +373,16 @@ impl AbstractRadiusExtensionCompaction {
             end
         } else {
             0.0
+        }
+    }
+
+    /// The error for a layer that never overlaps while it is contracted: the options are the cause
+    /// for a step size of 0 or less or a negative spacing, the graph otherwise.
+    pub fn endless_contraction_message(&self) -> &'static str {
+        if self.compaction_step <= 0 || self.spacing < 0.0 {
+            ENDLESS_CONTRACTION_MESSAGE
+        } else {
+            ENDLESS_CONTRACTION_GRAPH_MESSAGE
         }
     }
 

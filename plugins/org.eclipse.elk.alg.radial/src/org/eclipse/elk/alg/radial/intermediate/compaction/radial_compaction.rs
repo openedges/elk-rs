@@ -1,7 +1,6 @@
 use org_eclipse_elk_core::org::eclipse::elk::core::options::core_options::CoreOptions;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::ElkNodeRef;
 
-use crate::org::eclipse::elk::alg::radial::intermediate::compaction::abstract_radius_extension_compaction::ENDLESS_CONTRACTION_MESSAGE;
 use crate::org::eclipse::elk::alg::radial::intermediate::compaction::{
     AbstractRadiusExtensionCompaction, IRadialCompactor,
 };
@@ -50,7 +49,7 @@ impl RadialCompaction {
                 )
             });
             if steps > limit {
-                panic!("{ENDLESS_CONTRACTION_MESSAGE}");
+                panic!("{}", self.base.endless_contraction_message());
             }
             steps += 1.0;
             self.base.contract_layer(root, &nodes, true);

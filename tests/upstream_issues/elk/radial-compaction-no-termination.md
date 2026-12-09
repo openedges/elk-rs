@@ -99,5 +99,6 @@ and
   for the root), which is `NaN` for a positive radius, so the branch that centres the children in
   the parent's wedge (L111-L113) is never taken. `Math.acos(currentRadius / (currentRadius + radius))`
   was probably meant; we did not check how a fix changes the layouts.
-- elk-rs (Rust port) computes how many steps can still produce an overlap and throws
-  `UnsupportedConfigurationException` after that; it does this for all cases above.
+- elk-rs (Rust port) computes how many steps can still produce an overlap and stops after that
+  for all cases above: with `UnsupportedConfigurationException` for a step size of 0 or less or
+  a negative spacing, and with `UnsupportedGraphException` for the #254 graph.

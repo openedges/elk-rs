@@ -109,7 +109,16 @@ impl RadiusExtensionOverlapRemoval {
                 };
                 first_estimate = false;
                 if jump > 0 {
-                    Self::jump(jump, velocity.into_iter(), &mut xs, &mut ys);
+                    let one_step = |_| 1.0;
+                    Self::jump(
+                        jump,
+                        velocity.into_iter(),
+                        one_step,
+                        &mut xs,
+                        &mut ys,
+                        &ws,
+                        &hs,
+                    );
                     until_estimate = ROUNDS_AFTER_JUMP;
                     continue;
                 }
@@ -277,7 +286,7 @@ impl RadiusExtensionOverlapRemoval {
                     let slots = velocity
                         .into_iter()
                         .filter(|&(slot, _, _)| moves[slot] > 0.0);
-                    Self::jump(k_jump, slots, xs, ys);
+                    Self::jump(k_jump, slots, |slot| moves[slot], xs, ys, ws, hs);
                     until_estimate = ROUNDS_AFTER_JUMP;
                     continue;
                 }
@@ -366,6 +375,12 @@ impl RadiusExtensionOverlapRemoval {
 
     /// `(slot, vx, vy)`: how far a round moves the node in `slot`, `moves` steps along the ray
     /// from the centre of the root through its centre.
+    ///
+    /// A coordinate that a step no longer changes is frozen and moves by 0: Java adds the step to
+    /// the coordinate one round at a time, so a share of the step below the rounding of the
+    /// coordinate is lost in every round, and the share only gets smaller as the node moves
+    /// outwards. Without this, the estimate would add up such shares over billions of rounds and
+    /// separate two nodes that Java never separates (two nodes of a ring on nearly one ray).
     #[allow(clippy::too_many_arguments)]
     fn velocity(
         xs: &[f64],
@@ -379,8 +394,54 @@ impl RadiusExtensionOverlapRemoval {
     ) -> (usize, f64, f64) {
         let dx = xs[slot] + ws[slot] / 2.0 - root_cx;
         let dy = ys[slot] + hs[slot] / 2.0 - root_cy;
-        let factor = step / (dx * dx + dy * dy).sqrt() * moves;
-        (slot, dx * factor, dy * factor)
+        let unit = step / (dx * dx + dy * dy).sqrt();
+        let factor = unit * moves;
+        // Only a share of a step near the rounding of a coordinate can be lost: the steps are
+        // tried for such a coordinate only.
+        let near_x = near_rounding(xs[slot], ws[slot], dx * unit);
+        let near_y = near_rounding(ys[slot], hs[slot], dy * unit);
+        let (frozen_x, frozen_y) = if near_x || near_y {
+            let (frozen_x, frozen_y) = Self::frozen_coordinates(
+                xs[slot], ys[slot], ws[slot], hs[slot], root_cx, root_cy, step,
+            );
+            (near_x && frozen_x, near_y && frozen_y)
+        } else {
+            (false, false)
+        };
+        let vx = if frozen_x { 0.0 } else { dx * factor };
+        let vy = if frozen_y { 0.0 } else { dy * factor };
+        (slot, vx, vy)
+    }
+
+    /// Whether Java's steps no longer change the x and the y coordinate of a node at `(x, y)`. The
+    /// first step can still change a coordinate through the rounding of the centre (`x + w / 2`
+    /// and back), so this looks at the `FROZEN_STEPS` steps after it: a coordinate is frozen when
+    /// none of them changes it. A share of a step near half the rounding of the coordinate can
+    /// leave it unchanged in one step and change it in the next (rounding to even).
+    #[allow(clippy::too_many_arguments)]
+    fn frozen_coordinates(
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        root_cx: f64,
+        root_cy: f64,
+        step: f64,
+    ) -> (bool, bool) {
+        let (mut x, mut y) = (x, y);
+        AbstractRadiusExtensionCompaction::contract_node_soa(
+            root_cx, root_cy, &mut x, &mut y, w, h, step, false,
+        );
+        let (mut frozen_x, mut frozen_y) = (true, true);
+        for _ in 0..FROZEN_STEPS {
+            let (before_x, before_y) = (x, y);
+            AbstractRadiusExtensionCompaction::contract_node_soa(
+                root_cx, root_cy, &mut x, &mut y, w, h, step, false,
+            );
+            frozen_x &= x == before_x;
+            frozen_y &= y == before_y;
+        }
+        (frozen_x, frozen_y)
     }
 
     /// Rounds to move at once: two fewer than the estimate of the rounds until every overlapping
@@ -395,30 +456,50 @@ impl RadiusExtensionOverlapRemoval {
         velocity: &[(usize, f64, f64)],
         pairs: impl Iterator<Item = (usize, usize)>,
     ) -> usize {
-        let rounds = pairs
-            .map(|(a, b)| {
-                Self::rounds_to_separate(xs, ys, ws, hs, spacing, velocity[a], velocity[b])
-            })
-            .fold(0.0_f64, f64::max);
+        let mut rounds = 0.0_f64;
+        for (a, b) in pairs {
+            let pair_rounds =
+                Self::rounds_to_separate(xs, ys, ws, hs, spacing, velocity[a], velocity[b]);
+            if pair_rounds > 0.0 {
+                Self::check_relative_motion(velocity[a], velocity[b]);
+            }
+            rounds = rounds.max(pair_rounds);
+        }
         Self::check_separable(rounds);
         // `as` saturates a huge estimate. Where adding a step no longer changes the coordinates,
         // the round after the jump fails.
         (rounds.ceil() as usize).saturating_sub(2)
     }
 
+    /// Fails for two nodes of an overlapping pair that move by the same vector in every round.
+    fn check_relative_motion((_, vxa, vya): (usize, f64, f64), (_, vxb, vyb): (usize, f64, f64)) {
+        if vxa == vxb && vya == vyb {
+            // Both frozen in both coordinates: no step moves them.
+            Self::check_moved(vxa == 0.0 && vya == 0.0);
+            panic!("{SAME_RAY_MESSAGE}");
+        }
+    }
+
     /// Moves each `(slot, vx, vy)` by `rounds` rounds at once, a node whose step is not finite
-    /// excepted: the next round moves it like Java does.
+    /// excepted: the next round moves it like Java does. `steps` gives the steps of a node in a
+    /// round. A coordinate stops where it freezes (`rounds_until_frozen`): Java's steps no longer
+    /// change it from there.
     fn jump(
         rounds: usize,
         velocities: impl Iterator<Item = (usize, f64, f64)>,
+        steps: impl Fn(usize) -> f64,
         xs: &mut [f64],
         ys: &mut [f64],
+        ws: &[f64],
+        hs: &[f64],
     ) {
         let rounds = rounds as f64;
         for (slot, vx, vy) in velocities {
             if vx.is_finite() && vy.is_finite() {
-                xs[slot] += rounds * vx;
-                ys[slot] += rounds * vy;
+                let steps = steps(slot);
+                let (x, y) = (xs[slot], ys[slot]);
+                xs[slot] += jump_rounds(rounds, x, x + ws[slot] / 2.0, vx, steps) * vx;
+                ys[slot] += jump_rounds(rounds, y, y + hs[slot] / 2.0, vy, steps) * vy;
             }
         }
     }
@@ -439,6 +520,10 @@ impl RadiusExtensionOverlapRemoval {
         }
     }
 }
+
+/// The steps after the first one that must all leave a coordinate unchanged for it to count as
+/// frozen (`RadiusExtensionOverlapRemoval::frozen_coordinates`).
+const FROZEN_STEPS: usize = 3;
 
 /// The most rounds that the first estimate of a ring without repeated nodes jumps over, unless the
 /// rounds left move more than `ROUND_BY_ROUND_MOVES` nodes. Within it, the positions differ from
@@ -461,6 +546,55 @@ const ROUNDS_AFTER_JUMP: usize = 4;
 const SAME_RAY_MESSAGE: &str = "org.eclipse.elk.core.UnsupportedGraphException: The radial overlap removal cannot separate overlapping nodes of a ring because they move outwards together.";
 
 const UNMOVED_MESSAGE: &str = "org.eclipse.elk.core.UnsupportedGraphException: The radial overlap removal cannot separate overlapping nodes of a ring because a step outwards no longer changes their coordinates.";
+
+/// Whether a step of `share` can leave a coordinate `corner`, of a node of size `size`, unchanged.
+/// The rounding unit of the corner and of the centre (`corner + size / 2`) is at most their
+/// magnitude times `f64::EPSILON`: a share of more than four of them changes the coordinate in
+/// every step, with the rounding of the centre and back.
+fn near_rounding(corner: f64, size: f64, share: f64) -> bool {
+    share.abs() <= 4.0 * f64::EPSILON * corner.abs().max((corner + size / 2.0).abs())
+}
+
+/// The rounds of a jump of `rounds` rounds that a coordinate moves (`rounds_until_frozen`). The
+/// magnitude where it freezes is more than its share of a step times `2^53`: a coordinate that
+/// stays below half of that in the jump moves all the rounds.
+fn jump_rounds(rounds: f64, corner: f64, centre: f64, v: f64, steps: f64) -> f64 {
+    let farthest = corner.abs().max(centre.abs()) + rounds * v.abs();
+    if farthest < (v / steps).abs() * TWO_POW_52 {
+        return rounds;
+    }
+    rounds.min(rounds_until_frozen(corner, centre, v, steps))
+}
+
+/// `2^52`.
+const TWO_POW_52: f64 = 4_503_599_627_370_496.0;
+
+/// Rounds until a coordinate that moves by `v` per round, in `steps` equal steps, freezes: a step
+/// leaves a corner coordinate `corner` (`x`) and the centre `centre` (`x + w / 2`) unchanged once
+/// half the rounding unit of one of them exceeds the step, which holds from the magnitude
+/// `2^(p + 54)` on, for `2^p <= |step| < 2^(p + 1)`. A value moving towards 0 gets there on the
+/// other side of 0. A value that moves away from 0 and is there already does not count:
+/// `velocity` found that the coordinate still moves (just below the magnitude, Java's steps move
+/// it by a whole rounding unit, up to twice the step). Infinity when no value gets there.
+fn rounds_until_frozen(corner: f64, centre: f64, v: f64, steps: f64) -> f64 {
+    let step = (v / steps).abs();
+    if step == 0.0 || !step.is_finite() {
+        return f64::INFINITY;
+    }
+    let frozen_at = (step.log2().floor() + 54.0).exp2();
+    [corner, centre]
+        .into_iter()
+        .map(|c| {
+            if c * v < 0.0 {
+                (c.abs() + frozen_at) / v.abs()
+            } else if c.abs() < frozen_at {
+                (frozen_at - c.abs()) / v.abs()
+            } else {
+                f64::INFINITY
+            }
+        })
+        .fold(f64::INFINITY, f64::min)
+}
 
 /// Rounds until the 1-D offset `a`, which changes by `b` per round, leaves the open interval
 /// `(lo, hi)`: 0 when it is not inside, infinity when it does not change.
@@ -586,4 +720,115 @@ fn get_next_level_cached(
         }
     }
     successors
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{jump_rounds, near_rounding, rounds_until_frozen, RadiusExtensionOverlapRemoval};
+    use crate::org::eclipse::elk::alg::radial::intermediate::compaction::AbstractRadiusExtensionCompaction;
+
+    /// A coordinate that `near_rounding` leaves out changes in every step; the shares that it
+    /// keeps include those that Java's steps lose.
+    #[test]
+    fn only_a_share_near_the_rounding_can_be_lost() {
+        let step_changes = |x: f64, w: f64, share: f64| {
+            let (mut moved, mut y) = (x, 0.0);
+            // A node on the x axis to the right of the root: the whole step goes to x, scaled
+            // to `share` by the step size.
+            AbstractRadiusExtensionCompaction::contract_node_soa(
+                x + w / 2.0 - 1.0,
+                0.0,
+                &mut moved,
+                &mut y,
+                w,
+                0.0,
+                share,
+                false,
+            );
+            moved != x
+        };
+        for &(x, w) in &[(100.0, 20.0), (1e6, 3.0), (-5e9, 40.0), (16383.0, 2.0)] {
+            let unit = f64::EPSILON * f64::max(f64::abs(x), f64::abs(x + w / 2.0));
+            for factor in [0.1, 0.5, 1.0, 2.0, 4.0, 4.5, 8.0, 1e3] {
+                let share = factor * unit;
+                if !near_rounding(x, w, share) {
+                    assert!(step_changes(x, w, share), "x {x} w {w} share {share}");
+                }
+            }
+            assert!(near_rounding(x, w, 0.25 * unit));
+            assert!(!step_changes(x, w, 0.25 * unit), "x {x} w {w}");
+        }
+    }
+
+    /// A share of 1e-12 of a step is lost from 2^14 on and kept below: the centre, 10 to the right
+    /// of the corner, gets there first.
+    #[test]
+    fn a_coordinate_freezes_where_its_share_of_a_step_is_lost() {
+        let share = 1e-12;
+        assert_eq!(16384.0 + share, 16384.0);
+        assert_ne!(16383.0 + share, 16383.0);
+        let rounds = rounds_until_frozen(100.0, 110.0, share, 1.0);
+        assert_eq!(rounds, (16384.0 - 110.0) / share);
+        // Two steps of the share in a round reach it in half the rounds.
+        assert_eq!(
+            rounds_until_frozen(100.0, 110.0, 2.0 * share, 2.0),
+            rounds / 2.0
+        );
+        // Moving towards 0 first: through 0 to -2^14.
+        assert_eq!(
+            rounds_until_frozen(100.0, 110.0, -share, 1.0),
+            (16384.0 + 100.0) / share
+        );
+        // At the magnitude already and moving away from 0: `velocity` decides.
+        assert_eq!(
+            rounds_until_frozen(16384.0, 16394.0, share, 1.0),
+            f64::INFINITY
+        );
+        // Beyond the magnitude and moving towards 0: through 0 to -2^14.
+        assert_eq!(
+            rounds_until_frozen(20000.0, 20010.0, -share, 1.0),
+            (20000.0 + 16384.0) / share
+        );
+        assert_eq!(rounds_until_frozen(100.0, 110.0, 0.0, 1.0), f64::INFINITY);
+    }
+
+    /// Leaving out `rounds_until_frozen` for a coordinate that stays far below the magnitude where
+    /// it freezes does not change the rounds.
+    #[test]
+    fn a_jump_far_below_the_freezing_magnitude_moves_all_rounds() {
+        for &(corner, v, steps) in &[
+            (100.0, 0.7, 1.0),
+            (-3e4, -0.2, 2.0),
+            (5.0, -1e-9, 1.0),
+            (1e12, 3e-4, 1.0),
+            (100.0, 1e-12, 1.0),
+        ] {
+            for rounds in [1.0, 1e3, 1e9, 1e15, 1e18] {
+                let centre = corner + 10.0;
+                assert_eq!(
+                    jump_rounds(rounds, corner, centre, v, steps),
+                    rounds.min(rounds_until_frozen(corner, centre, v, steps)),
+                    "corner {corner} v {v} steps {steps} rounds {rounds}"
+                );
+            }
+        }
+    }
+
+    /// A jump stops a coordinate where it freezes and moves the other one on.
+    #[test]
+    fn a_jump_stops_a_coordinate_where_it_freezes() {
+        let (mut xs, mut ys) = (vec![100.0], vec![0.0]);
+        RadiusExtensionOverlapRemoval::jump(
+            usize::MAX,
+            [(0, 1e-12, 1e-3)].into_iter(),
+            |_| 1.0,
+            &mut xs,
+            &mut ys,
+            &[20.0],
+            &[20.0],
+        );
+        assert_eq!(xs[0], 100.0 + (16384.0 - 110.0) / 1e-12 * 1e-12);
+        let frozen_y = rounds_until_frozen(0.0, 10.0, 1e-3, 1.0);
+        assert_eq!(ys[0], frozen_y * 1e-3);
+    }
 }

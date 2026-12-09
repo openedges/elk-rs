@@ -21,6 +21,19 @@ const UNMOVED: &str = "org.eclipse.elk.core.UnsupportedGraphException: The radia
 /// Runs a radial layout of a star: the root has a child of every given size (a size is repeated
 /// for each edge in `edges`). Returns the panic message, or `None` for a layout that ends.
 fn layout_star(sizes: &'static [(f64, f64)], edges: &'static [usize]) -> Option<String> {
+    let mut all_sizes = vec![(30.0, 30.0)];
+    all_sizes.extend_from_slice(sizes);
+    let edges = edges.iter().map(|&child| (0, child + 1)).collect();
+    layout_graph(Some(100.0), all_sizes, edges)
+}
+
+/// Runs a radial layout of nodes of the given sizes (the first one is the root) and edges between
+/// them by index. Returns the panic message, or `None` for a layout that ends.
+fn layout_graph(
+    radius: Option<f64>,
+    sizes: Vec<(f64, f64)>,
+    edges: Vec<(usize, usize)>,
+) -> Option<String> {
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
         LayoutMetaDataService::get_instance()
@@ -32,21 +45,21 @@ fn layout_star(sizes: &'static [(f64, f64)], edges: &'static [usize]) -> Option<
                 CoreOptions::ALGORITHM,
                 RadialOptions::ALGORITHM_ID.to_string(),
             );
-            set_node_property(&parent, RadialOptions::RADIUS, 100.0);
-            let root = ElkGraphUtil::create_node(Some(parent.clone()));
-            set_dimensions(&root, 30.0, 30.0);
-            let children: Vec<ElkNodeRef> = sizes
+            if let Some(radius) = radius {
+                set_node_property(&parent, RadialOptions::RADIUS, radius);
+            }
+            let nodes: Vec<ElkNodeRef> = sizes
                 .iter()
                 .map(|&(width, height)| {
-                    let child = ElkGraphUtil::create_node(Some(parent.clone()));
-                    set_dimensions(&child, width, height);
-                    child
+                    let node = ElkGraphUtil::create_node(Some(parent.clone()));
+                    set_dimensions(&node, width, height);
+                    node
                 })
                 .collect();
-            for &index in edges {
+            for &(source, target) in &edges {
                 ElkGraphUtil::create_simple_edge(
-                    ElkConnectableShapeRef::Node(root.clone()),
-                    ElkConnectableShapeRef::Node(children[index].clone()),
+                    ElkConnectableShapeRef::Node(nodes[source].clone()),
+                    ElkConnectableShapeRef::Node(nodes[target].clone()),
                 );
             }
             RadialLayoutProvider::new().layout(&parent, &mut BasicProgressMonitor::new());
@@ -104,6 +117,24 @@ fn nodes_fail_where_a_step_no_longer_changes_their_coordinates() {
     assert_eq!(
         layout_star(sizes, &[0, 0, 1, 1, 2]).as_deref(),
         Some(UNMOVED)
+    );
+}
+
+/// `x` is a child of the root `r` and of `a`, and `w` is the child of `x`. The second ring holds
+/// `x` and `w` on nearly one ray from the root: their share of a step across the ray is below the
+/// rounding of their coordinates, so Java moves both by the same vector in every round and does
+/// not end. The estimate of the rounds left once added up that share and returned a layout with
+/// coordinates of about 4.8e18 (`UPSTREAM_ISSUES.md`, case
+/// `radial-overlap-removal-no-termination_shortcut`).
+#[test]
+fn nodes_on_nearly_one_ray_below_the_rounding_fail() {
+    let sizes = vec![(30.0, 30.0); 4];
+    let message = layout_graph(None, sizes.clone(), vec![(0, 1), (0, 2), (1, 2), (2, 3)]);
+    assert_eq!(message.as_deref(), Some(SAME_RAY));
+    // Without `w`, the second ring has one node and the graph is laid out.
+    assert_eq!(
+        layout_graph(None, sizes[..3].to_vec(), vec![(0, 1), (0, 2), (1, 2)]),
+        None
     );
 }
 

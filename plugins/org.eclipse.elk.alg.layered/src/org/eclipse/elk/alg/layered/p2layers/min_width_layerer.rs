@@ -90,6 +90,16 @@ impl MinWidthLayerer {
                 node_successors,
                 &already_placed_in_other_layers,
             );
+            if selected_index.is_none() && already_placed_in_current_layer.is_empty() {
+                // No node can be placed and the current layer is empty, so going up a layer
+                // changes nothing: Java adds empty layers until it runs out of memory. This
+                // happens when the edges form a cycle, for example a partition order against an
+                // edge that the cycle breaker keeps (`UPSTREAM_ISSUES.md`,
+                // `layerer-cycle-stack-overflow`).
+                panic!(
+                    "org.eclipse.elk.core.UnsupportedGraphException: The min width layerer cannot place the remaining nodes because their edges form a cycle."
+                );
+            }
             let selected_node = selected_index.map(|index| unplaced_nodes.remove(index));
 
             if let Some(ref current_node) = selected_node {
