@@ -676,6 +676,21 @@ compactor whose ring can never overlap (`compactionStepSize` of `0` or less,
 or a negative spacing; `compaction_termination_test.rs` of the radial crate,
 which also checks the bound on random boxes).
 
+Network simplex pivots (2026-12-09, `openedges/elk-rs#6`): with integral
+weights and a spanning tree, both network simplex solvers (`NetworkSimplex` for
+node placement and compaction, `FlatNetworkSimplex` for layering) make the
+pivots of Java with incremental bookkeeping (`incremental_pivots.rs` in
+elk.alg.common), and the feasible tree skips the walk from node 0 when only one
+edge becomes tight. Unit tests in the same module run the Java computation
+beside it (`with_java_computation_only`): `incremental_pivots_are_the_java_pivots`
+compares the leaving and entering edge, the postorder numbers, the cut values,
+the tree edges and their order and the layers after every pivot, and
+`execute_with_incremental_pivots_gives_the_java_layers` and
+`flat_network_simplex_matches_java_pivots_on_long_paths` compare the result with
+iteration limits and balancing. The fixture
+`network_simplex_placement_long_edges` in `tests/layered_java_parity/` checks a
+graph with many long edges against ELK Java.
+
 Graphs for which both engines fail, with different exception classes (Java has
 an internal error, elk-rs reports an `org.eclipse.elk.core.*` exception from
 the same processor):

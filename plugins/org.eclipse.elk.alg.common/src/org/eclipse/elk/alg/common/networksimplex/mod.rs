@@ -1,4 +1,5 @@
 pub mod flat_network_simplex;
+mod incremental_pivots;
 pub mod n_edge;
 pub mod n_graph;
 pub mod n_node;

@@ -124,6 +124,9 @@
 //!     the bounds, so the algorithm runs with the value (a negative `deflectionDampening`,
 //!     `thoroughness: 0`, negative spacings, an aspect ratio of 0 for graph wrapping, a
 //!     negative layer id, edge priority or high degree node threshold).
+//! 52. `NETWORK_SIMPLEX` node placement of a graph with many long edges between nodes with
+//!     fixed port sides: many pivots, each of which elk-rs makes with the bookkeeping of
+//!     Graphviz (`incremental_pivots.rs`) and must make the same as Java (elk-rs#6).
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -274,6 +277,7 @@ const LAYOUT_CASES: &[&str] = &[
     "out_of_range_layer_id",
     "out_of_range_edge_priority",
     "out_of_range_high_degree_node_threshold",
+    "network_simplex_placement_long_edges",
 ];
 
 /// The cases that ELK Java does not lay out, with a part of the error that the layout must
@@ -821,6 +825,7 @@ java_layout_cases!(
     out_of_range_layer_id,
     out_of_range_edge_priority,
     out_of_range_high_degree_node_threshold,
+    network_simplex_placement_long_edges,
 );
 
 #[test]

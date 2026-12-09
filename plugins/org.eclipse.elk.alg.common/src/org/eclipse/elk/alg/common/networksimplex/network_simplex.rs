@@ -8,13 +8,13 @@ use org_eclipse_elk_core::org::eclipse::elk::core::util::pair::Pair;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::progress_monitor::BasicProgressMonitor;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::IElkProgressMonitor;
 
+use super::incremental_pivots::{swap_tree_edge, IncrementalPivots, TreeData, FUZZY_ST_ZERO};
 use super::n_edge::NEdgeRef;
 use super::n_graph::NGraph;
 use super::n_node::NNodeRef;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
 const REMOVE_SUBTREES_THRESH: usize = 40;
-const FUZZY_ST_ZERO: f64 = -1e-10;
 
 pub struct NetworkSimplex<'a> {
     graph: &'a mut NGraph,
@@ -29,7 +29,9 @@ pub struct NetworkSimplex<'a> {
     po_id: Vec<i32>,
     lowest_po_id: Vec<i32>,
     cutvalue: Vec<f64>,
-    // Integral cut sums admit exact pivot updates without floating-point reassociation.
+    // Integral cut sums admit exact pivot updates without floating-point
+    // reassociation. After the feasible tree, also false if the tree does not
+    // span every node: the pivots then follow the Java computation.
     integral_cutvalues: bool,
     subtree_nodes_stack: Option<VecDeque<Pair<NNodeRef, NEdgeRef>>>,
     // Cached edge properties (indexed by edge internal_id, constant after initialize)
@@ -51,6 +53,10 @@ pub struct NetworkSimplex<'a> {
     postorder_stack: Vec<(usize, usize, usize, i32)>,
     // Reusable head-component membership buffer for enter_edge
     head_buf: Vec<bool>,
+    // Tests compare the shortcuts (incremental pivots, feasible tree rounds) with
+    // the Java computation.
+    #[cfg(test)]
+    java_computation_only: bool,
 }
 
 impl<'a> NetworkSimplex<'a> {
@@ -83,6 +89,8 @@ impl<'a> NetworkSimplex<'a> {
             n_tree_node: Vec::new(),
             postorder_stack: Vec::new(),
             head_buf: Vec::new(),
+            #[cfg(test)]
+            java_computation_only: false,
         }
     }
 
@@ -98,6 +106,13 @@ impl<'a> NetworkSimplex<'a> {
 
     pub fn with_iteration_limit(&mut self, limit: i32) -> &mut Self {
         self.iteration_limit = limit;
+        self
+    }
+
+    /// Takes no shortcut, for comparison with the Java computation.
+    #[cfg(test)]
+    pub(super) fn with_java_computation_only(&mut self) -> &mut Self {
+        self.java_computation_only = true;
         self
     }
 
@@ -127,25 +142,12 @@ impl<'a> NetworkSimplex<'a> {
         self.initialize();
         self.feasible_tree();
 
-        let mut leave_opt = self.leave_edge();
-        let mut iter = 0;
-        while let Some(leave_id) = leave_opt {
-            if iter >= self.iteration_limit {
-                break;
-            }
-            if let Some(enter_id) = self.enter_edge(leave_id) {
-                self.exchange(leave_id, enter_id);
-            } else {
-                if ElkTrace::global().network_simplex {
-                    eprintln!(
-                        "[network-simplex] break: missing entering edge at iter={iter} leave_edge_id={}",
-                        leave_id
-                    );
-                }
-                break;
-            }
-            leave_opt = self.leave_edge();
-            iter += 1;
+        if self.integral_cutvalues && !self.java_computation() {
+            let iteration_limit = self.iteration_limit;
+            let (mut tree, incidence) = self.tree_data();
+            IncrementalPivots::run(&mut tree, incidence, iteration_limit);
+        } else {
+            self.java_pivots();
         }
 
         // Pivots only need the dense layer array. Publish it once before the
@@ -166,6 +168,60 @@ impl<'a> NetworkSimplex<'a> {
 
         self.dispose();
         monitor.done();
+    }
+
+    /// The pivots of Java `NetworkSimplex.execute`, with Java's computation.
+    fn java_pivots(&mut self) {
+        let mut leave_opt = self.leave_edge();
+        let mut iter = 0;
+        while let Some(leave_id) = leave_opt {
+            if iter >= self.iteration_limit {
+                break;
+            }
+            if let Some(enter_id) = self.enter_edge(leave_id) {
+                self.exchange(leave_id, enter_id);
+            } else {
+                if ElkTrace::global().network_simplex {
+                    eprintln!(
+                        "[network-simplex] break: missing entering edge at iter={iter} leave_edge_id={}",
+                        leave_id
+                    );
+                }
+                break;
+            }
+            leave_opt = self.leave_edge();
+            iter += 1;
+        }
+    }
+
+    /// Whether to take no shortcut. Only tests set it.
+    #[cfg(test)]
+    fn java_computation(&self) -> bool {
+        self.java_computation_only
+    }
+
+    #[cfg(not(test))]
+    #[inline(always)]
+    fn java_computation(&self) -> bool {
+        false
+    }
+
+    fn tree_data(&mut self) -> (TreeData<'_>, &[Vec<usize>]) {
+        (
+            TreeData {
+                e_src_id: &self.e_src_id,
+                e_tgt_id: &self.e_tgt_id,
+                e_delta: &self.e_delta,
+                e_tree: &mut self.e_tree,
+                tree_edges: &mut self.tree_edges,
+                tree_edge_ids: &mut self.tree_edge_ids,
+                po_id: &mut self.po_id,
+                lowest_po_id: &mut self.lowest_po_id,
+                cutvalue: &mut self.cutvalue,
+                n_layer: &mut self.n_layer,
+            },
+            &self.node_edges,
+        )
     }
 
     fn initialize(&mut self) {
@@ -289,27 +345,45 @@ impl<'a> NetworkSimplex<'a> {
         }
 
         self.edge_visited.fill(false);
-        while !self.graph.nodes.is_empty() {
-            let count = self.tight_tree_dfs(0);
-            if count >= self.graph.nodes.len() {
-                break;
-            }
-            let Some(eid) = self.minimal_slack() else {
-                break;
-            };
-            let src_layer = self.n_layer[self.e_src_id[eid]];
-            let tgt_layer = self.n_layer[self.e_tgt_id[eid]];
-            let tgt_tree = self.n_tree_node[self.e_tgt_id[eid]];
-            let mut slack = tgt_layer - src_layer - self.e_delta[eid];
-            if tgt_tree {
-                slack = -slack;
-            }
-            for (i, layer) in self.n_layer.iter_mut().enumerate() {
-                if self.n_tree_node[i] {
-                    *layer += slack;
+        let num_nodes = self.graph.nodes.len();
+        if num_nodes > 0 {
+            let mut count = self.tight_tree_dfs(0);
+            while count < num_nodes {
+                let Some((eid, only_tight)) = self.minimal_slack() else {
+                    break;
+                };
+                let src_layer = self.n_layer[self.e_src_id[eid]];
+                let tgt_layer = self.n_layer[self.e_tgt_id[eid]];
+                let tgt_tree = self.n_tree_node[self.e_tgt_id[eid]];
+                let mut slack = tgt_layer - src_layer - self.e_delta[eid];
+                if tgt_tree {
+                    slack = -slack;
+                }
+                for (i, layer) in self.n_layer.iter_mut().enumerate() {
+                    if self.n_tree_node[i] {
+                        *layer += slack;
+                    }
+                }
+                if only_tight && !self.java_computation() {
+                    // A round starts with no tight edge between the tree and the
+                    // other nodes. With a positive least slack, the shift makes only
+                    // the edges of that slack in the same direction tight. If that is
+                    // `eid` alone, the walk from node 0 adds `eid` and then the nodes
+                    // it reaches, and nothing else: walk from there only.
+                    self.edge_visited[eid] = true;
+                    self.e_tree[eid] = true;
+                    self.tree_edge_ids.push(eid);
+                    let opp_id = if tgt_tree {
+                        self.e_src_id[eid]
+                    } else {
+                        self.e_tgt_id[eid]
+                    };
+                    count += self.tight_tree_dfs(opp_id);
+                } else {
+                    self.edge_visited.fill(false);
+                    count = self.tight_tree_dfs(0);
                 }
             }
-            self.edge_visited.fill(false);
         }
 
         for (nid, edges) in self.node_edges.iter().enumerate() {
@@ -435,9 +509,15 @@ impl<'a> NetworkSimplex<'a> {
         node_count
     }
 
-    fn minimal_slack(&self) -> Option<usize> {
+    /// Java `minimalSlack`: of the edges between the tree and the other nodes, the
+    /// first one of the least slack. Also whether the shift by that slack makes
+    /// only this edge tight: the least slack is positive and no other edge in the
+    /// same direction has it.
+    fn minimal_slack(&self) -> Option<(usize, bool)> {
         let mut min_slack = i32::MAX;
         let mut min_eid: Option<usize> = None;
+        // Edges of the least slack, by direction: from the tree, into the tree.
+        let mut ties = [0usize; 2];
         for eid in 0..self.edges.len() {
             let src_tree = self.n_tree_node[self.e_src_id[eid]];
             let tgt_tree = self.n_tree_node[self.e_tgt_id[eid]];
@@ -448,10 +528,17 @@ impl<'a> NetworkSimplex<'a> {
                 if slack < min_slack {
                     min_slack = slack;
                     min_eid = Some(eid);
+                    ties = [0; 2];
+                }
+                if slack == min_slack {
+                    ties[usize::from(tgt_tree)] += 1;
                 }
             }
         }
-        min_eid
+        min_eid.map(|eid| {
+            let into_tree = self.n_tree_node[self.e_tgt_id[eid]];
+            (eid, min_slack > 0 && ties[usize::from(into_tree)] == 1)
+        })
     }
 
     fn postorder_traversal(&mut self, start_nid: usize) {
@@ -698,7 +785,8 @@ impl<'a> NetworkSimplex<'a> {
         }
         let leave_src_id = self.e_src_id[leave_id];
         let leave_tgt_id = self.e_tgt_id[leave_id];
-        let (sub_lo, sub_hi, sub_is_head) = self.tree_edge_head_interval(leave_src_id, leave_tgt_id);
+        let (sub_lo, sub_hi, sub_is_head) =
+            self.tree_edge_head_interval(leave_src_id, leave_tgt_id);
 
         let n = self.n_layer.len();
         self.head_buf.clear();
@@ -735,10 +823,6 @@ impl<'a> NetworkSimplex<'a> {
             return;
         }
 
-        if self.integral_cutvalues {
-            self.update_cutvalues(leave_id, enter_id);
-        }
-
         // Toggle tree membership — SoA cache only (no underlying edge sync needed)
         self.e_tree[leave_id] = false;
         if let Some(pos) = self.tree_edge_ids.iter().position(|&eid| eid == leave_id) {
@@ -751,19 +835,16 @@ impl<'a> NetworkSimplex<'a> {
         let leave_tgt_id = self.e_tgt_id[leave_id];
         let enter_src_id = self.e_src_id[enter_id];
         let enter_tgt_id = self.e_tgt_id[enter_id];
-        for nid in [leave_src_id, leave_tgt_id] {
-            self.tree_edges[nid].retain(|&(_, eid)| eid != leave_id);
-        }
-        for (nid, opp) in [(enter_src_id, enter_tgt_id), (enter_tgt_id, enter_src_id)] {
-            // node_edges has incoming IDs followed by outgoing IDs, each in
-            // increasing internal-ID order. Preserve that exact DFS order.
-            let key = (enter_src_id == nid, enter_id);
-            let at = self.tree_edges[nid]
-                .partition_point(|&(_, eid)| (self.e_src_id[eid] == nid, eid) < key);
-            self.tree_edges[nid].insert(at, (opp, enter_id));
-        }
+        swap_tree_edge(
+            &mut self.tree_edges,
+            &self.e_src_id,
+            &self.e_tgt_id,
+            leave_id,
+            enter_id,
+        );
 
-        let (sub_lo, sub_hi, sub_is_head) = self.tree_edge_head_interval(leave_src_id, leave_tgt_id);
+        let (sub_lo, sub_hi, sub_is_head) =
+            self.tree_edge_head_interval(leave_src_id, leave_tgt_id);
         let enter_tgt_po = self.po_id[enter_tgt_id];
         let enter_tgt_in_head = (enter_tgt_po >= sub_lo && enter_tgt_po <= sub_hi) == sub_is_head;
 
@@ -791,37 +872,7 @@ impl<'a> NetworkSimplex<'a> {
         if !self.graph.nodes.is_empty() {
             self.postorder_traversal(0);
         }
-        if !self.integral_cutvalues {
-            self.cutvalues();
-        }
-    }
-
-    /// Only cuts on the entering edge's fundamental cycle change. Its
-    /// coefficient in the leaving cut is -1 (enter_edge crosses head to tail),
-    /// so the new cut is the old cut plus that cycle's signed leaving cut.
-    /// Read the old tree's intervals before changing membership/postorder.
-    fn update_cutvalues(&mut self, leave_id: usize, enter_id: usize) {
-        let cut = self.cutvalue[leave_id];
-        let po_src = self.po_id[self.e_src_id[enter_id]];
-        let po_tgt = self.po_id[self.e_tgt_id[enter_id]];
-        for &eid in &self.tree_edge_ids {
-            if eid == leave_id {
-                continue;
-            }
-            let (sub_lo, sub_hi, sub_is_head) =
-                self.tree_edge_head_interval(self.e_src_id[eid], self.e_tgt_id[eid]);
-            let src_in_sub = po_src >= sub_lo && po_src <= sub_hi;
-            let tgt_in_sub = po_tgt >= sub_lo && po_tgt <= sub_hi;
-            if src_in_sub != tgt_in_sub {
-                let target_in_head = tgt_in_sub == sub_is_head;
-                if target_in_head {
-                    self.cutvalue[eid] += cut;
-                } else {
-                    self.cutvalue[eid] -= cut;
-                }
-            }
-        }
-        self.cutvalue[enter_id] = -cut;
+        self.cutvalues();
     }
 
     fn normalize(&mut self) -> Vec<i32> {
@@ -1025,7 +1076,7 @@ fn add_edge_to_node(node: &NNodeRef, edge: &NEdgeRef, outgoing: bool) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::org::eclipse::elk::alg::common::networksimplex::{NEdge, NNode};
 
@@ -1083,48 +1134,221 @@ mod tests {
         assert!(pivots > 100, "exercise fractional tree exchanges: {pivots}");
     }
 
-    #[test]
-    fn integral_pivot_cuts_equal_full_leaf_elimination() {
-        let mut pivots = 0;
-        for count in [8, 24, 48, 80] {
-            for seed in 0..24 {
-                let mut graph = dag(count, seed, 0.0);
-                let mut simplex = NetworkSimplex::for_graph(&mut graph);
-                simplex.initialize();
-                assert!(simplex.integral_cutvalues);
-                simplex.feasible_tree();
-                for _ in 0..512 {
-                    let Some(leave) = simplex.leave_edge() else {
-                        break;
-                    };
-                    let enter = simplex.enter_edge(leave).expect("feasible pivot");
-                    simplex.exchange(leave, enter);
-                    for nid in 0..simplex.node_edges.len() {
-                        let expected: Vec<_> = simplex.node_edges[nid]
-                            .iter()
-                            .copied()
-                            .filter(|&eid| simplex.e_tree[eid])
-                            .collect();
-                        let actual: Vec<_> =
-                            simplex.tree_edges[nid].iter().map(|&(_, eid)| eid).collect();
-                        assert_eq!(actual, expected, "same tree DFS order");
-                    }
-                    let incremental = simplex.cutvalue.clone();
-                    simplex.cutvalues();
-                    for &eid in &simplex.tree_edge_ids {
-                        assert_eq!(
-                            incremental[eid], simplex.cutvalue[eid],
-                            "count={count} seed={seed} pivot={pivots} edge={eid}"
-                        );
-                    }
-                    pivots += 1;
+    fn next(seed: &mut u64) -> u64 {
+        *seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        *seed >> 33
+    }
+
+    fn edge(graph: &NGraph, source: usize, target: usize, delta: i32, weight: f64) {
+        NEdge::of()
+            .source(graph.nodes[source].clone())
+            .target(graph.nodes[target].clone())
+            .delta(delta)
+            .weight(weight)
+            .create();
+    }
+
+    /// A connected acyclic graph with integral weights. Without `placer`: a random
+    /// earlier node for every node, extra forward edges, and parallel edges. With
+    /// `placer`: the auxiliary graph of the node placer, with separations of weight 0
+    /// between neighbours in a layer and an edge node for each edge between
+    /// consecutive layers, so long edges become long paths.
+    pub(crate) fn integral_graph(count: usize, mut seed: u64, placer: bool) -> NGraph {
+        let mut graph = NGraph::new();
+        if !placer {
+            for _ in 0..count {
+                NNode::of().create(&mut graph);
+            }
+            for target in 1..count {
+                let source = next(&mut seed) as usize % target;
+                let delta = (next(&mut seed) % 3) as i32;
+                let weight = (next(&mut seed) % 3) as f64;
+                edge(&graph, source, target, delta, weight);
+                for _ in 0..next(&mut seed) % 3 {
+                    let source = next(&mut seed) as usize % target;
+                    let delta = (next(&mut seed) % 4) as i32;
+                    let weight = (1 + next(&mut seed) % 2) as f64;
+                    edge(&graph, source, target, delta, weight);
+                }
+            }
+            return graph;
+        }
+        let mut layers: Vec<Vec<usize>> = Vec::new();
+        let mut nodes = 0;
+        while nodes < count {
+            let size = 1 + next(&mut seed) as usize % 5;
+            layers.push((nodes..nodes + size).collect());
+            nodes += size;
+        }
+        for _ in 0..nodes {
+            NNode::of().create(&mut graph);
+        }
+        for layer in &layers {
+            for pair in layer.windows(2) {
+                let delta = 1 + (next(&mut seed) % 30) as i32;
+                edge(&graph, pair[0], pair[1], delta, 0.0);
+            }
+        }
+        for index in 1..layers.len() {
+            for &target in &layers[index] {
+                for _ in 0..1 + next(&mut seed) % 2 {
+                    let previous = &layers[index - 1];
+                    let source = previous[next(&mut seed) as usize % previous.len()];
+                    let edge_node = graph.nodes.len();
+                    NNode::of().create(&mut graph);
+                    let weight = [1.0, 2.0, 8.0][next(&mut seed) as usize % 3];
+                    edge(
+                        &graph,
+                        edge_node,
+                        source,
+                        (next(&mut seed) % 20) as i32,
+                        weight,
+                    );
+                    edge(
+                        &graph,
+                        edge_node,
+                        target,
+                        (next(&mut seed) % 20) as i32,
+                        weight,
+                    );
                 }
             }
         }
-        assert!(
-            pivots > 100,
-            "exercise tree exchanges, including tied cuts: {pivots}"
-        );
+        graph
+    }
+
+    #[test]
+    fn incremental_pivots_are_the_java_pivots() {
+        let mut pivots_made = 0;
+        for placer in [false, true] {
+            for count in [6, 20, 60, 150] {
+                for seed in 0..16 {
+                    let context = format!("placer={placer} count={count} seed={seed}");
+                    let mut java_graph = integral_graph(count, seed, placer);
+                    let mut graph = integral_graph(count, seed, placer);
+                    let mut java = NetworkSimplex::for_graph(&mut java_graph);
+                    java.java_computation_only = true;
+                    java.initialize();
+                    java.feasible_tree();
+                    let mut simplex = NetworkSimplex::for_graph(&mut graph);
+                    simplex.initialize();
+                    simplex.feasible_tree();
+                    assert!(simplex.integral_cutvalues, "{context}");
+                    assert_eq!(simplex.tree_edge_ids, java.tree_edge_ids, "{context}");
+                    assert_eq!(simplex.n_layer, java.n_layer, "{context}");
+                    assert_eq!(simplex.e_tree, java.e_tree, "{context}");
+                    assert_eq!(simplex.tree_edges, java.tree_edges, "{context}");
+                    let (mut tree, incidence) = simplex.tree_data();
+                    let mut pivots = IncrementalPivots::new(&mut tree);
+                    loop {
+                        let leave = java.leave_edge();
+                        assert_eq!(pivots.leave_edge(), leave, "{context}");
+                        let Some(leave) = leave else {
+                            break;
+                        };
+                        let enter = java.enter_edge(leave);
+                        assert_eq!(
+                            pivots.enter_edge(&tree, incidence, leave),
+                            enter,
+                            "{context}"
+                        );
+                        let enter = enter.expect("entering edge");
+                        java.exchange(leave, enter);
+                        pivots.exchange(&mut tree, leave, enter);
+                        pivots_made += 1;
+
+                        assert_eq!(*tree.po_id, java.po_id[..], "{context}");
+                        assert_eq!(*tree.lowest_po_id, java.lowest_po_id[..], "{context}");
+                        assert_eq!(*tree.e_tree, java.e_tree[..], "{context}");
+                        assert_eq!(*tree.tree_edges, java.tree_edges[..], "{context}");
+                        assert_eq!(
+                            pivots.java_tree_edge_order(&tree),
+                            java.tree_edge_ids,
+                            "{context}"
+                        );
+                        for &edge in &java.tree_edge_ids {
+                            assert_eq!(
+                                tree.cutvalue[edge].to_bits(),
+                                java.cutvalue[edge].to_bits(),
+                                "{context} edge={edge}"
+                            );
+                        }
+                        for node in 0..java.n_layer.len() {
+                            assert_eq!(
+                                pivots.java_layer(&tree, node),
+                                java.n_layer[node],
+                                "{context} node={node}"
+                            );
+                        }
+                    }
+                    pivots.finish(&mut tree);
+                    assert_eq!(*tree.n_layer, java.n_layer[..], "{context}");
+                    assert_eq!(*tree.tree_edge_ids, java.tree_edge_ids, "{context}");
+                }
+            }
+        }
+        assert!(pivots_made > 2000, "exercise pivots: {pivots_made}");
+    }
+
+    /// The layers and node order after `execute`, with the incremental pivots or
+    /// with Java's computation.
+    fn execute_layers(
+        graph: &mut NGraph,
+        java_computation_only: bool,
+        balance: bool,
+        iteration_limit: i32,
+    ) -> (Vec<i32>, Vec<usize>) {
+        let originals = graph.nodes.clone();
+        let mut simplex = NetworkSimplex::for_graph(graph);
+        simplex.java_computation_only = java_computation_only;
+        simplex
+            .with_balancing(balance)
+            .with_iteration_limit(iteration_limit)
+            .execute();
+        let layers = originals.iter().map(|node| node.lock().layer).collect();
+        let order = graph
+            .nodes
+            .iter()
+            .map(|node| {
+                originals
+                    .iter()
+                    .position(|original| Arc::ptr_eq(original, node))
+                    .unwrap()
+            })
+            .collect();
+        (layers, order)
+    }
+
+    #[test]
+    fn execute_with_incremental_pivots_gives_the_java_layers() {
+        for placer in [false, true] {
+            for count in [10, 45, 120] {
+                for seed in 0..6 {
+                    for balance in [false, true] {
+                        for limit in [0, 1, 7, i32::MAX] {
+                            let java = execute_layers(
+                                &mut integral_graph(count, seed, placer),
+                                true,
+                                balance,
+                                limit,
+                            );
+                            let incremental = execute_layers(
+                                &mut integral_graph(count, seed, placer),
+                                false,
+                                balance,
+                                limit,
+                            );
+                            assert_eq!(
+                                incremental, java,
+                                "placer={placer} count={count} seed={seed} balance={balance} limit={limit}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

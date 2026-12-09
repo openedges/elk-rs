@@ -3,8 +3,9 @@ use std::collections::VecDeque;
 use org_eclipse_elk_core::org::eclipse::elk::core::util::elk_trace::ElkTrace;
 use org_eclipse_elk_graph::org::eclipse::elk::graph::util::ensure_sufficient_stack;
 
+use super::incremental_pivots::{swap_tree_edge, Csr, IncrementalPivots, TreeData, FUZZY_ST_ZERO};
+
 const REMOVE_SUBTREES_THRESH: usize = 40;
-const FUZZY_ST_ZERO: f64 = -1e-10;
 
 /// Result of running [`FlatNetworkSimplex`].
 pub struct FlatSimplexResult {
@@ -404,6 +405,27 @@ impl FlatCoreSolver {
     fn solve(&mut self) {
         self.feasible_tree();
 
+        if self.integral_cutvalues {
+            let incidence = Csr {
+                offsets: &self.node_edges_off,
+                edges: &self.node_edges_data,
+            };
+            let mut tree = TreeData {
+                e_src_id: &self.e_src_id,
+                e_tgt_id: &self.e_tgt_id,
+                e_delta: &self.e_delta,
+                e_tree: &mut self.e_tree,
+                tree_edges: &mut self.tree_edges,
+                tree_edge_ids: &mut self.tree_edge_ids,
+                po_id: &mut self.po_id,
+                lowest_po_id: &mut self.lowest_po_id,
+                cutvalue: &mut self.cutvalue,
+                n_layer: &mut self.n_layer,
+            };
+            IncrementalPivots::run(&mut tree, &incidence, self.iteration_limit);
+            return;
+        }
+
         let mut leave_opt = self.leave_edge();
         let mut iter = 0;
         while let Some(leave_id) = leave_opt {
@@ -433,27 +455,44 @@ impl FlatCoreSolver {
         }
 
         self.edge_visited.fill(false);
-        while self.num_nodes > 0 {
-            let count = self.tight_tree_dfs(0);
-            if count >= self.num_nodes {
-                break;
-            }
-            let Some(eid) = self.minimal_slack() else {
-                break;
-            };
-            let src_layer = self.n_layer[self.e_src_id[eid]];
-            let tgt_layer = self.n_layer[self.e_tgt_id[eid]];
-            let tgt_tree = self.n_tree_node[self.e_tgt_id[eid]];
-            let mut slack = tgt_layer - src_layer - self.e_delta[eid];
-            if tgt_tree {
-                slack = -slack;
-            }
-            for i in 0..self.num_nodes {
-                if self.n_tree_node[i] {
-                    self.n_layer[i] += slack;
+        if self.num_nodes > 0 {
+            let mut count = self.tight_tree_dfs(0);
+            while count < self.num_nodes {
+                let Some((eid, only_tight)) = self.minimal_slack() else {
+                    break;
+                };
+                let src_layer = self.n_layer[self.e_src_id[eid]];
+                let tgt_layer = self.n_layer[self.e_tgt_id[eid]];
+                let tgt_tree = self.n_tree_node[self.e_tgt_id[eid]];
+                let mut slack = tgt_layer - src_layer - self.e_delta[eid];
+                if tgt_tree {
+                    slack = -slack;
+                }
+                for i in 0..self.num_nodes {
+                    if self.n_tree_node[i] {
+                        self.n_layer[i] += slack;
+                    }
+                }
+                if only_tight {
+                    // A round starts with no tight edge between the tree and the
+                    // other nodes. With a positive least slack, the shift makes only
+                    // the edges of that slack in the same direction tight. If that is
+                    // `eid` alone, the walk from node 0 adds `eid` and then the nodes
+                    // it reaches, and nothing else: walk from there only.
+                    self.edge_visited[eid] = true;
+                    self.e_tree[eid] = true;
+                    self.tree_edge_ids.push(eid);
+                    let opp_id = if tgt_tree {
+                        self.e_src_id[eid]
+                    } else {
+                        self.e_tgt_id[eid]
+                    };
+                    count += self.tight_tree_dfs(opp_id);
+                } else {
+                    self.edge_visited.fill(false);
+                    count = self.tight_tree_dfs(0);
                 }
             }
-            self.edge_visited.fill(false);
         }
 
         for nid in 0..self.num_nodes {
@@ -544,9 +583,15 @@ impl FlatCoreSolver {
         node_count
     }
 
-    fn minimal_slack(&self) -> Option<usize> {
+    /// Java `minimalSlack`: of the edges between the tree and the other nodes, the
+    /// first one of the least slack. Also whether the shift by that slack makes
+    /// only this edge tight: the least slack is positive and no other edge in the
+    /// same direction has it.
+    fn minimal_slack(&self) -> Option<(usize, bool)> {
         let mut min_slack = i32::MAX;
         let mut min_eid: Option<usize> = None;
+        // Edges of the least slack, by direction: from the tree, into the tree.
+        let mut ties = [0usize; 2];
         for eid in 0..self.num_edges {
             let s = self.e_src_id[eid];
             let t = self.e_tgt_id[eid];
@@ -555,10 +600,17 @@ impl FlatCoreSolver {
                 if slack < min_slack {
                     min_slack = slack;
                     min_eid = Some(eid);
+                    ties = [0; 2];
+                }
+                if slack == min_slack {
+                    ties[usize::from(self.n_tree_node[t])] += 1;
                 }
             }
         }
-        min_eid
+        min_eid.map(|eid| {
+            let into_tree = self.n_tree_node[self.e_tgt_id[eid]];
+            (eid, min_slack > 0 && ties[usize::from(into_tree)] == 1)
+        })
     }
 
     fn postorder_traversal(&mut self, start_nid: usize) {
@@ -732,10 +784,6 @@ impl FlatCoreSolver {
             return;
         }
 
-        if self.integral_cutvalues {
-            self.update_cutvalues(leave_id, enter_id);
-        }
-
         self.e_tree[leave_id] = false;
         if let Some(pos) = self.tree_edge_ids.iter().position(|&eid| eid == leave_id) {
             self.tree_edge_ids.remove(pos);
@@ -747,15 +795,13 @@ impl FlatCoreSolver {
         let leave_tgt_id = self.e_tgt_id[leave_id];
         let enter_src_id = self.e_src_id[enter_id];
         let enter_tgt_id = self.e_tgt_id[enter_id];
-        for nid in [leave_src_id, leave_tgt_id] {
-            self.tree_edges[nid].retain(|&(_, eid)| eid != leave_id);
-        }
-        for (nid, opp) in [(enter_src_id, enter_tgt_id), (enter_tgt_id, enter_src_id)] {
-            let key = (enter_src_id == nid, enter_id);
-            let at = self.tree_edges[nid]
-                .partition_point(|&(_, eid)| (self.e_src_id[eid] == nid, eid) < key);
-            self.tree_edges[nid].insert(at, (opp, enter_id));
-        }
+        swap_tree_edge(
+            &mut self.tree_edges,
+            &self.e_src_id,
+            &self.e_tgt_id,
+            leave_id,
+            enter_id,
+        );
 
         let (sub_lo, sub_hi, sub_is_head) =
             self.tree_edge_head_interval(leave_src_id, leave_tgt_id);
@@ -786,33 +832,7 @@ impl FlatCoreSolver {
         if self.num_nodes > 0 {
             self.postorder_traversal(0);
         }
-        if !self.integral_cutvalues {
-            self.cutvalues();
-        }
-    }
-
-    fn update_cutvalues(&mut self, leave_id: usize, enter_id: usize) {
-        let cut = self.cutvalue[leave_id];
-        let po_src = self.po_id[self.e_src_id[enter_id]];
-        let po_tgt = self.po_id[self.e_tgt_id[enter_id]];
-        for &eid in &self.tree_edge_ids {
-            if eid == leave_id {
-                continue;
-            }
-            let (sub_lo, sub_hi, sub_is_head) =
-                self.tree_edge_head_interval(self.e_src_id[eid], self.e_tgt_id[eid]);
-            let src_in_sub = po_src >= sub_lo && po_src <= sub_hi;
-            let tgt_in_sub = po_tgt >= sub_lo && po_tgt <= sub_hi;
-            if src_in_sub != tgt_in_sub {
-                let target_in_head = tgt_in_sub == sub_is_head;
-                if target_in_head {
-                    self.cutvalue[eid] += cut;
-                } else {
-                    self.cutvalue[eid] -= cut;
-                }
-            }
-        }
-        self.cutvalue[enter_id] = -cut;
+        self.cutvalues();
     }
 }
 
@@ -878,6 +898,7 @@ mod tests {
 
                     let mut ref_solver = NetworkSimplex::for_graph(&mut graph);
                     ref_solver
+                        .with_java_computation_only()
                         .with_balancing(balance)
                         .with_iteration_limit(200)
                         .with_previous_layering(prev_counts.as_deref())
@@ -910,6 +931,47 @@ mod tests {
                     assert_eq!(
                         res.node_order, expected_order,
                         "node_order mismatch count={count} balance={balance} seed={seed}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn flat_network_simplex_matches_java_pivots_on_long_paths() {
+        use crate::org::eclipse::elk::alg::common::networksimplex::network_simplex::tests::integral_graph;
+        for placer in [false, true] {
+            for count in [30, 90, 200] {
+                for seed in 0..8u64 {
+                    let mut graph = integral_graph(count, seed, placer);
+                    let originals = graph.nodes.clone();
+                    let index =
+                        |node: &crate::org::eclipse::elk::alg::common::networksimplex::NNodeRef| {
+                            originals
+                                .iter()
+                                .position(|original| Arc::ptr_eq(original, node))
+                                .unwrap()
+                        };
+                    let mut edges = Vec::new();
+                    for node in &originals {
+                        for edge in node.lock().outgoing_edges().clone() {
+                            let edge = edge.lock();
+                            edges.push((
+                                index(&edge.source()),
+                                index(&edge.target()),
+                                edge.delta,
+                                edge.weight,
+                            ));
+                        }
+                    }
+                    let mut java = NetworkSimplex::for_graph(&mut graph);
+                    java.with_java_computation_only().execute();
+                    let expected: Vec<i32> =
+                        originals.iter().map(|node| node.lock().layer).collect();
+                    let result = FlatNetworkSimplex::new(originals.len(), edges).execute();
+                    assert_eq!(
+                        result.layers, expected,
+                        "placer={placer} count={count} seed={seed}"
                     );
                 }
             }

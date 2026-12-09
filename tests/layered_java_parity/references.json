@@ -100,6 +100,7 @@
     "network_simplex_fixed_pos_port_negative_half": "layout",
     "network_simplex_flexible_node_port_position": "java.lang.NullPointerException: Cannot read field \"layer\" because \"nNode\" is null",
     "network_simplex_flexible_node_port_self_loop": "java.lang.IllegalStateException: NEdge must have a source and target NNode specified.",
+    "network_simplex_placement_long_edges": "layout",
     "network_simplex_port_self_loop": "layout",
     "node_promotion_dummy_node_percentage": "layout",
     "node_promotion_float_order": "layout",

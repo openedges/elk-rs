@@ -5,6 +5,28 @@
 
 ## 0.12.6 이후 (2026-12-09 ~)
 
+### Network simplex 피벗의 증분 갱신 (`openedges/elk-rs#6`, `perf/network-simplex-incremental`)
+
+- **배경**: 사용자 요청("https://github.com/openedges/elk-rs/issues/6 내용 확인해 주세요" → "A로 먼저 진행해 주세요"). 이슈는 긴 간선이 많은 그래프에서 `NETWORK_SIMPLEX` node placement가 143초(`BRANDES_KOEPF` 1.8초) 걸린다는 보고다. 작성자는 `leave_edge`를 Graphviz 규칙(지난 위치부터, 다음 30개 중 가장 음수)으로 바꾸자고 제안했다(피벗 136k → 35k, 최적해가 여럿이면 좌표가 Java와 달라져 opt-in이 필요할 수 있음). 이 브랜치는 아직 공개하지 않은 `fix/elk-lean-5-helper-parity`(`bc1263e7`) 위에 있다.
+- **재현**(첨부 그래프: 노드 106·간선 1,313·포트 1,436, 보조 그래프 노드 27,596·간선 44,010, 피벗 136,427번, 반복 한도 193,172): Rust 57.6초(`BRANDES_KOEPF` 1.3초), 수정하지 않은 ELK Java `0.12.2` 482초(`BRANDES_KOEPF` 20.5초, 단계 trace를 남기는 probe), 두 배치 모두 Rust와 Java 출력 일치. 결함이 아니라 Java에서 물려받은 알고리즘의 비용이다.
+- **원인**: 피벗 수는 Java와 같고, 피벗마다 갱신이 O(노드 + 간선)이다(Java 주석 `TODO it should be possible to do this incrementally`). 56초 중 postorder 전체 재계산 34.5초, cut value 갱신(트리 간선 전체 검사) 9.1초, `enter_edge`(간선 전체) 6.8초, `leave_edge`(처음부터) 1.6초, 초기 트리 1.5초, 층 이동 1.4초. 피벗마다 실제로 바뀌는 범위는 cycle 경로 간선 평균 28.2개, cycle 꼭대기 subtree 노드 평균 3,277개, 작은 쪽 성분 노드 평균 1,339개다.
+- **선택한 방법(A)**: 피벗 규칙은 Java 그대로 두고 갱신만 증분으로 한다. 같은 피벗을 고르므로 결과가 Java·elkjs와 같고 옵션이 필요 없다. 작성자의 제안(B)은 결과가 Java와 달라져 Rust 전용 옵션이 필요하므로 하지 않았다.
+- **변경**: 새 `networksimplex/incremental_pivots.rs`를 두 solver(`NetworkSimplex` — node placement·horizontal compaction, `FlatNetworkSimplex` — layering)가 함께 쓴다.
+  - `leave_edge`: Java `treeEdges`(`LinkedHashSet`)의 삽입 순서를 번호로 주고, cut value가 음수인 트리 간선의 번호를 `BTreeSet`에 둔다. 첫 원소가 Java가 고르는 간선이다.
+  - `enter_edge`: 두 성분 중 작은 쪽 노드의 간선만 본다(두 성분 사이 간선은 끝점 하나가 반드시 작은 쪽에 있다). slack이 가장 작은 간선 중 번호가 가장 작은 것을 고르고, slack이 `Integer.MAX_VALUE`인 간선은 고르지 않는다(Java `<` 비교와 같음).
+  - cut value: 들어오는 간선의 cycle 경로(끝점 두 개에서 꼭대기까지)의 트리 간선만 바꾼다(Graphviz `treeupdate`). 값이 정수라 더하는 순서와 무관하게 Java 전체 계산과 같다.
+  - postorder 번호: cycle 꼭대기 subtree는 노드 집합이 같아 같은 번호 범위를 다시 쓴다(Graphviz `dfs_range`). cycle 위 노드만 다시 돌고, cycle 밖 subtree는 노드와 순서가 그대로라 번호를 같은 양만큼 옮기거나 그대로 둔다(이전 번호를 다 읽은 뒤 쓴다). 결과 번호는 node 0부터 전체를 다시 돈 것과 같다(테스트로 확인).
+  - 층: Java는 head가 아닌 성분에 `delta`를 더한다. 작은 쪽 성분만 옮기고, 그것이 head이면 반대로 옮긴 뒤 차이를 offset에 모아 끝에 모든 노드에 더한다. Java `int`처럼 wrapping 연산이다.
+  - 초기 트리(Java `feasibleTree`): 라운드마다 node 0부터 트리 전체를 다시 도는 대신, 이동 뒤 새로 tight해지는 간선이 하나뿐이면(가장 작은 slack이 양수이고 같은 방향 동률이 없으면) 그 간선에서만 돈다. 라운드 시작에는 트리와 바깥 사이 tight 간선이 없으므로 전체 DFS도 그 간선과 거기서 닿는 노드만 더한다. 그 밖의 라운드는 Java처럼 다시 돈다. 이슈 그래프에서 라운드 7,633번.
+  - 트리가 이미 최적이면(음수 cut value가 없으면) 증분 갱신의 상태를 만들지 않고 끝낸다. 작은 그래프에서 이 준비 비용이 보였다(첫 A/B의 `layered_small`·`hierarchy_nested` +3%대, 고친 뒤 11라운드 재측정에서 +0.3~0.8%).
+  - 증분 갱신은 모든 가중치가 정수(cut value가 정확히 표현됨)이고 트리가 모든 노드에 닿을 때만 쓴다. layered가 만드는 그래프는 그렇다. 그 밖에는 Java 계산을 그대로 하며, 이제 피벗마다 cut value를 전체 다시 계산한다(이전의 O(트리) `update_cutvalues`는 증분 갱신으로 대체되어 제거).
+- **결과**(이슈 그래프): `NETWORK_SIMPLEX` 57.6초 → 3.36초(17배, Java 482초), `BRANDES_KOEPF` 1.29초 → 0.68초(network simplex layering이 빨라짐). 출력은 이전 Rust와 바이트 단위로 같고 Java와 차이 0건. 남은 3.4초 중 초기 트리 0.98초, 피벗 1.67초(그중 `enter_edge` 1.1초 — Java 동률 규칙 때문에 교차 간선을 모두 봐야 한다), 나머지 레이아웃 약 0.7초.
+- **회귀 테스트**: `incremental_pivots_are_the_java_pivots`(무작위 DAG와 node placer 보조 그래프 모양 128개, 피벗 2,973번마다 나가는·들어오는 간선, postorder 번호, cut value, 트리 인접 순서, `treeEdges` 순서, 층을 Java 계산과 비교 — 작은 쪽이 head인 경우 1,850번·아닌 경우 1,123번, cycle 밖 subtree를 그대로 둔 경우 10,867번·옮긴 경우 16,361번, 초기 트리의 지름길 라운드 4,275번·전체 라운드 514번을 지남), `execute_with_incremental_pivots_gives_the_java_layers`(반복 한도 0·1·7·무한, balancing), `flat_network_simplex_matches_java_pivots_on_long_paths`, 기존 `flat_network_simplex_matches_ngraph_exactly`의 기준을 Java 계산으로. 기준 사례 `tests/layered_java_parity/network_simplex_placement_long_edges`(노드 36·간선 145, 고정 변 포트, 이슈와 같은 옵션)를 수정하지 않은 Java로 기록해 170개.
+- **동작 변화**: 없음(같은 결과, 더 빠름).
+- **코드리뷰**: `high` 리뷰 4회. 1차(이 변경) 지적 0건. 2차(브랜치 전체)는 공개 전 `bc1263e7`의 차이를 지적했다(다음 커밋). 3차(그 수정)는 지적 2건을 냈다(다음 커밋). 4차는 지적 0건.
+- **게이트**(이 브랜치의 최종 소스, 다음 커밋의 JSON 출력 보정 수정 포함): build/Clippy(`-D warnings`)/WASM(기본·`+simd128`) 경고 0건, workspace 테스트 **1,478 passed / 0 failed / 2 ignored**, Model parity **1,989/1,989** (`drift=0`, `skipped=9`), Strict phase-step trace **1,997 정상 + 1 예상 예외 · 196,407단계 일치** (`status=pass`), 정적 메타데이터·배선 **12/12 `ok`**, 기준 사례 Java 재확인(`172 cases`·`46 cases`, `0 failures`), 전체 corpus 메모리 회귀 통과, recursive 60 ms 예산 **8/8**(최대 2.33 ms), JS Vitest **337/337**, 3-way JS parity **NAPI·Web WASM·Node CJS WASM 각 550/550 Java 일치**, Node `18.15.0`·`24.22.1` 패키지 스모크 통과.
+- **성능**: 같은 머신 교대 A/B(`rust_native` 합성 26개 9라운드, `bc1263e7` 바이너리 대비, 두 바이너리 모두 `mimalloc-alloc`, MacBook Pro `Mac15,6`·Apple M3 Pro 11코어 5P+6E·36 GB·macOS `27.2.1`, 측정 중 다른 프로세스 부하가 있었다(load average 15~22)) 최솟값 평균 `4.467 → 4.406 ms` (-1.37%, +5% 초과 0건, `layered_xlarge` -3.61% — network simplex layering). 이슈 그래프는 최종 NAPI 빌드로 `NETWORK_SIMPLEX` 3.41초·`BRANDES_KOEPF` 0.65초, 출력은 이전과 같다.
+
 ### 보조 함수 패리티(`openedges/elk-lean#5`), 옵션 문자열 해석, 범위 밖 옵션 값, `FIXED_RATIO` 포트 (`fix/elk-lean-5-helper-parity`)
 
 - **배경**: 사용자 요청("https://github.com/openedges/elk-lean/issues/5 내용 확인해 주세요" → "모두 수정해 주세요. fix/napi-cli-pin 도 반영해 주세요"). 이슈는 Lean 포팅 elk-lean의 보조 함수 12개가 ELK Java `0.12.2`와 다르다는 보고다. 같은 함수를 elk-rs에서 Java와 직접 대조했더니 8개(2·4·5·7·8·10·11·12번)가 elk-rs에도 해당했고, 1번(`containingGraph`), 3번(`toRadians`), 6번(`]left=.5`), 9번(비정규 수의 `toJavaString`)은 이미 같았다. 5번을 확인하다 이슈에 없는 `FIXED_RATIO` 결함을 찾았다. `fix/napi-cli-pin`(`cfda6fd8`, `b7a00f3c`)은 `main`과 `releases/0.12.0`에 fast-forward로 반영해 push하고 브랜치를 지웠다.
