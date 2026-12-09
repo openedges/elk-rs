@@ -691,6 +691,14 @@ iteration limits and balancing. The fixture
 `network_simplex_placement_long_edges` in `tests/layered_java_parity/` checks a
 graph with many long edges against ELK Java.
 
+Options of the JSON output adjustments (2026-12-09): the Rust-only adjustments
+of the JSON output read their options like the option setter, under any key
+(`elk.hierarchyHandling` as well as `org.eclipse.elk.hierarchyHandling`) and
+with an enumeration as its ordinal. `hierarchy_handling_is_read_like_the_option_on_every_path`
+(binary_api) compares the stream, DOM and binary paths, and the fixtures
+`hierarchy_handling_ordinal` and `hierarchy_handling_short_key_dom_path` check
+two of them against ELK Java.
+
 Graphs for which both engines fail, with different exception classes (Java has
 an internal error, elk-rs reports an `org.eclipse.elk.core.*` exception from
 the same processor):
@@ -881,6 +889,15 @@ Remaining differences:
 - **Not reproduced: the search by object of `ScanlineConstraintCalculator`**
   (common compaction), which a code review pointed out. No graph that shows a
   difference was found.
+- **Open: one option under two keys of one element.** Java applies the
+  options of an element in the order of the JSON text, so the last key with a
+  value that it parses wins. The DOM path of `layout_json` reads the options
+  from a `serde_json` map without `preserve_order`, in the order of the key
+  names. For `{"hierarchyHandling": "SEPARATE_CHILDREN",
+  "elk.hierarchyHandling": "INCLUDE_CHILDREN"}`, Java uses `INCLUDE_CHILDREN`
+  and `layout_json` uses `SEPARATE_CHILDREN`, with and without global options
+  (2026-12-09). With `preserve_order`, the keys of the JSON output would also
+  come in another order.
 
 ---
 

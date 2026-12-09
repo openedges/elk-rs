@@ -127,6 +127,9 @@
 //! 52. `NETWORK_SIMPLEX` node placement of a graph with many long edges between nodes with
 //!     fixed port sides: many pivots, each of which elk-rs makes with the bookkeeping of
 //!     Graphviz (`incremental_pivots.rs`) and must make the same as Java (elk-rs#6).
+//! 53. `elk.hierarchyHandling` `INCLUDE_CHILDREN` as the ordinal `1`, and under the key
+//!     `elk.hierarchyHandling` in a graph that `layout_json` lays out on its DOM path: the
+//!     adjustments of the JSON output must read the option like the option setter.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -278,6 +281,8 @@ const LAYOUT_CASES: &[&str] = &[
     "out_of_range_edge_priority",
     "out_of_range_high_degree_node_threshold",
     "network_simplex_placement_long_edges",
+    "hierarchy_handling_ordinal",
+    "hierarchy_handling_short_key_dom_path",
 ];
 
 /// The cases that ELK Java does not lay out, with a part of the error that the layout must
@@ -826,6 +831,8 @@ java_layout_cases!(
     out_of_range_edge_priority,
     out_of_range_high_degree_node_threshold,
     network_simplex_placement_long_edges,
+    hierarchy_handling_ordinal,
+    hierarchy_handling_short_key_dom_path,
 );
 
 #[test]

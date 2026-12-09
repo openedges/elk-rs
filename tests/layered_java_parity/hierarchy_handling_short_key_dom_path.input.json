@@ -1,0 +1,96 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.hierarchyHandling": "INCLUDE_CHILDREN"
+  },
+  "children": [
+    {
+      "id": "a",
+      "width": 20,
+      "height": 20
+    },
+    {
+      "id": "p",
+      "width": 24,
+      "height": 24,
+      "ports": [
+        {
+          "id": "p1",
+          "x": 0,
+          "y": 12,
+          "width": 0,
+          "height": 0
+        },
+        {
+          "id": "p2",
+          "x": 24,
+          "y": 12,
+          "width": 0,
+          "height": 0
+        }
+      ],
+      "children": [
+        {
+          "id": "c",
+          "x": 12,
+          "y": 12,
+          "width": 0,
+          "height": 0
+        }
+      ],
+      "edges": [
+        {
+          "id": "e3",
+          "sources": [
+            "p1"
+          ],
+          "targets": [
+            "c"
+          ]
+        },
+        {
+          "id": "e4",
+          "sources": [
+            "c"
+          ],
+          "targets": [
+            "p2"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "b",
+      "width": 20,
+      "height": 20
+    },
+    {
+      "id": "s",
+      "width": 30,
+      "height": 30,
+      "layoutOptions": {
+        "elk.insideSelfLoops.activate": true
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "sources": [
+        "a"
+      ],
+      "targets": [
+        "p1"
+      ]
+    },
+    {
+      "id": "e2",
+      "sources": [
+        "p2"
+      ],
+      "targets": [
+        "b"
+      ]
+    }
+  ]
+}

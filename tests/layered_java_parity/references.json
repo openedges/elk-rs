@@ -51,6 +51,8 @@
     "hierarchical_port_across_direction_splines_free_ports": "layout",
     "hierarchical_port_along_direction_splines": "layout",
     "hierarchical_port_dummy_without_layer": "java.lang.NullPointerException: Cannot read field \"id\" because the return value of \"org.eclipse.elk.alg.layered.graph.LNode.getLayer()\" is null",
+    "hierarchy_handling_ordinal": "layout",
+    "hierarchy_handling_short_key_dom_path": "layout",
     "hyperedge_two_sources": "java.lang.IllegalArgumentException: Passed edge is not 'simple'.",
     "hyperedge_two_targets": "java.lang.IllegalArgumentException: Passed edge is not 'simple'.",
     "hypernode_reversed_edge": "layout",

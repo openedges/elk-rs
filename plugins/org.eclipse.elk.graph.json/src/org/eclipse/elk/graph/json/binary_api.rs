@@ -31,7 +31,7 @@ use org_eclipse_elk_graph::org::eclipse::elk::graph::{
 };
 
 use super::json_importer::{
-    is_include_children_option, is_true_option, parse_direction_option, resolve_property_optional,
+    include_children_option, is_true_option, parse_direction_option, resolve_property_optional,
     size_constraints_have_ports_and_port_labels,
 };
 use super::layout_api::{catch_layout, ensure_initialized};
@@ -323,7 +323,10 @@ impl<'a> BinaryOptionSetter<'a> {
             if scope == OptionScope::RootNode
                 && canonical_id == CoreOptions::HIERARCHY_HANDLING.id()
             {
-                self.include_children_hint = is_include_children_option(value);
+                // A value that does not parse leaves the value of an earlier key.
+                if let Some(include_children) = include_children_option(value) {
+                    self.include_children_hint = include_children;
+                }
             }
             if matches!(scope, OptionScope::RootNode | OptionScope::ChildNode) {
                 if canonical_id == CoreOptions::INSIDE_SELF_LOOPS_ACTIVATE.id()
@@ -1988,6 +1991,127 @@ mod tests {
     }
 
     #[test]
+    fn hierarchy_handling_is_read_like_the_option_on_every_path() {
+        // Java takes an option under its id or a suffix of it, and parses
+        // `elk.hierarchyHandling` `1` as the ordinal of `INCLUDE_CHILDREN`. So do the option
+        // setters. The readers of the option for the Rust-only adjustments (a node of 24 x 24
+        // with a point child is compacted unless the graph has `INCLUDE_CHILDREN`, and the
+        // binary path hands such a graph over to `layout_json`) must read it the same way on
+        // the stream path, the DOM path (global options) and the binary path. Java gives the
+        // node the width 24 for `INCLUDE_CHILDREN` and 4 for `SEPARATE_CHILDREN`. A value that
+        // Java does not parse (lower case) leaves the value of an earlier key (Java gives 24
+        // for the two keys below).
+        let graph = |options: Value| {
+            json!({
+                "id": "root",
+                "layoutOptions": options,
+                "children": [
+                    { "id": "a", "width": 20, "height": 20 },
+                    {
+                        "id": "p", "width": 24, "height": 24,
+                        "ports": [
+                            { "id": "p1", "x": 0, "y": 12, "width": 0, "height": 0 },
+                            { "id": "p2", "x": 24, "y": 12, "width": 0, "height": 0 }
+                        ],
+                        "children": [{ "id": "c", "x": 12, "y": 12, "width": 0, "height": 0 }],
+                        "edges": [
+                            { "id": "e3", "sources": ["p1"], "targets": ["c"] },
+                            { "id": "e4", "sources": ["c"], "targets": ["p2"] }
+                        ]
+                    },
+                    { "id": "b", "width": 20, "height": 20 }
+                ],
+                "edges": [
+                    { "id": "e1", "sources": ["a"], "targets": ["p1"] },
+                    { "id": "e2", "sources": ["p2"], "targets": ["b"] }
+                ]
+            })
+        };
+        // Without the options, which the output repeats (a global option on every element).
+        fn without_options(value: &mut Value) {
+            match value {
+                Value::Object(map) => {
+                    map.remove("layoutOptions");
+                    map.values_mut().for_each(without_options);
+                }
+                Value::Array(list) => list.iter_mut().for_each(without_options),
+                _ => {}
+            }
+        }
+        let layout = |graph: &Value, options: &str| {
+            let output = layout_json(&graph.to_string(), options).unwrap();
+            let mut output: Value = serde_json::from_str(&output).unwrap();
+            without_options(&mut output);
+            output
+        };
+        // The stream path, and the DOM path with a global option that changes nothing.
+        const PATHS: [&str; 2] = ["{}", r#"{"elk.layered.priority.direction":0}"#];
+
+        let expected = layout(
+            &graph(json!({ "elk.hierarchyHandling": "INCLUDE_CHILDREN" })),
+            "{}",
+        );
+        assert_eq!(expected["children"][1]["width"].as_f64(), Some(24.0));
+        let mut inputs = Vec::new();
+        for key in [
+            "org.eclipse.elk.hierarchyHandling",
+            "elk.hierarchyHandling",
+            "hierarchyHandling",
+        ] {
+            for value in [json!("INCLUDE_CHILDREN"), json!(1)] {
+                inputs.push((format!("{key} {value}"), graph(json!({ key: value }))));
+            }
+        }
+        inputs.push((
+            "two keys".to_owned(),
+            graph(json!({
+                "elk.hierarchyHandling": "INCLUDE_CHILDREN",
+                "hierarchyHandling": "include_children"
+            })),
+        ));
+        for (label, input) in &inputs {
+            for path in PATHS {
+                assert_eq!(layout(input, path), expected, "{label} {path}");
+            }
+
+            let (bin_in, enc) = TestEncoder::encode(input);
+            let bin_out = layout_binary(&bin_in).unwrap();
+            assert_eq!(read_u32(&bin_out, 0), STATUS_OK, "{label}");
+            let mut nodes = Vec::new();
+            collect_nodes_pre_order(&expected, &mut nodes);
+            assert_eq!(nodes.len(), enc.nodes.len());
+            for (ni, node) in nodes.iter().enumerate() {
+                for (fi, field) in ["x", "y", "width", "height"].iter().enumerate() {
+                    assert_matches_json(
+                        read_f64(&bin_out, 4 + ni * 32 + fi * 8),
+                        &node[field],
+                        &format!("{label}: node {} {field}", node["id"]),
+                    );
+                }
+            }
+        }
+        // A global option, which the DOM path writes into the graph under its key.
+        for global in [
+            r#"{"elk.hierarchyHandling":"INCLUDE_CHILDREN"}"#,
+            r#"{"elk.hierarchyHandling":1}"#,
+        ] {
+            assert_eq!(layout(&graph(json!({})), global), expected, "{global}");
+        }
+
+        for path in PATHS {
+            let separate = layout(
+                &graph(json!({ "elk.hierarchyHandling": "SEPARATE_CHILDREN" })),
+                path,
+            );
+            assert_eq!(
+                separate["children"][1]["width"].as_f64(),
+                Some(4.0),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
     fn binary_layout_covers_algorithms_java_parity_fixtures() {
         // The same for `algorithms_java_parity_fixtures_test.rs`.
         check_binary_layout_of_java_parity_fixtures("algorithms_java_parity");
@@ -2001,6 +2125,13 @@ mod tests {
         name.starts_with("edge_section_end_point_")
             || name.starts_with("fixed_junction_point_")
             || name == "random_two_sections"
+    }
+
+    /// Whether the binary path hands the graph of the case over to `layout_json`: a graph with
+    /// inside self loops, and so the case for the DOM path of `layout_json` (a node with
+    /// `insideSelfLoops.activate`).
+    fn hands_over_to_layout_json(name: &str) -> bool {
+        name.starts_with("inside_self_loop_") || name == "hierarchy_handling_short_key_dom_path"
     }
 
     /// Whether the case is an error of the JSON importer for an edge that the JS encoder does
@@ -2091,8 +2222,7 @@ mod tests {
             let expected: Value = serde_json::from_str(&json_out.unwrap()).unwrap();
             let bin_out = bin_out.unwrap_or_else(|error| panic!("{name}: {error}"));
             if read_u32(&bin_out, 0) == STATUS_FALLBACK_JSON {
-                // The binary path hands a graph with inside self loops over to `layout_json`.
-                assert!(name.starts_with("inside_self_loop_"), "{name}");
+                assert!(hands_over_to_layout_json(name), "{name}");
                 fallbacks += 1;
                 continue;
             }
@@ -2142,7 +2272,7 @@ mod tests {
         assert_eq!(
             fallbacks,
             count(&|name, java_result| java_result == "layout"
-                && name.starts_with("inside_self_loop_"))
+                && hands_over_to_layout_json(name))
         );
         assert_eq!(
             json_only,

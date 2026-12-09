@@ -103,6 +103,15 @@ struct EdgeAdjust {
     self_loop_x_delta: Option<(f64, f64)>, // (source_x, delta)
 }
 
+/// The values of the options that the adjustments of the JSON output after the layout read.
+#[derive(Default)]
+struct NodeOptionValues<'v> {
+    hierarchy_handling: Option<&'v Value>,
+    inside_self_loops_activate: Option<&'v Value>,
+    node_size_constraints: Option<&'v Value>,
+    port_constraints: Option<&'v Value>,
+}
+
 struct CachedOption {
     metadata: Option<LayoutOptionData>,
     // Only parse_value's immutable built-in scalar types share values. Object,
@@ -288,18 +297,7 @@ impl JsonImporter {
         self.root_include_children_hint = {
             let root = model.borrow();
             root.as_object()
-                .and_then(|root_obj| {
-                    root_obj
-                        .get("layoutOptions")
-                        .and_then(Value::as_object)
-                        .or_else(|| root_obj.get("properties").and_then(Value::as_object))
-                        .and_then(|opts| {
-                            opts.get("org.eclipse.elk.hierarchyHandling")
-                                .or_else(|| opts.get("hierarchyHandling"))
-                                .and_then(Value::as_str)
-                        })
-                })
-                .is_some_and(is_include_children_option)
+                .is_some_and(|root_obj| self.has_include_children_option(root_obj))
         };
         self.global_x_map.borrow_mut().clear();
         self.global_y_map.borrow_mut().clear();
@@ -345,16 +343,7 @@ impl JsonImporter {
         let Some(root_obj) = json_root.as_object() else {
             return Ok(false);
         };
-        let include_children_hint = root_obj
-            .get("layoutOptions")
-            .and_then(Value::as_object)
-            .or_else(|| root_obj.get("properties").and_then(Value::as_object))
-            .and_then(|opts| {
-                opts.get("org.eclipse.elk.hierarchyHandling")
-                    .or_else(|| opts.get("hierarchyHandling"))
-                    .and_then(Value::as_str)
-            })
-            .is_some_and(is_include_children_option);
+        let include_children_hint = self.has_include_children_option(root_obj);
 
         let Some(index) = self.collect_stream_index(graph, &json_root, include_children_hint)?
         else {
@@ -451,24 +440,17 @@ impl JsonImporter {
                 return Ok(None);
             }
 
-            let layout_options = JsonAdapter::opt_json_object(json_obj, "layoutOptions")
-                .or_else(|| JsonAdapter::opt_json_object(json_obj, "properties"));
-            let inside_self_loops_active = layout_options
-                .and_then(|opts| {
-                    opts.get(CoreOptions::INSIDE_SELF_LOOPS_ACTIVATE.id())
-                        .or_else(|| opts.get("insideSelfLoops.activate"))
-                })
+            let options = self.node_option_values(json_obj);
+            let inside_self_loops_active = options
+                .inside_self_loops_activate
                 .and_then(parse_bool_layout_option)
                 .unwrap_or(false);
             let maybe_passthrough = !inside_self_loops_active
                 && !include_children_hint
                 && (node_height - 24.0).abs() <= 1e-9
                 && ((node_width - 24.0).abs() <= 1e-9 || (node_width - 64.0).abs() <= 1e-9);
-            let needs_fixed_order_check = layout_options
-                .and_then(|opts| {
-                    opts.get(CoreOptions::NODE_SIZE_CONSTRAINTS.id())
-                        .or_else(|| opts.get("nodeSize.constraints"))
-                })
+            let needs_fixed_order_check = options
+                .node_size_constraints
                 .and_then(Value::as_str)
                 .is_some_and(size_constraints_have_ports_and_port_labels);
             if inside_self_loops_active || maybe_passthrough || needs_fixed_order_check {
@@ -1732,6 +1714,71 @@ impl JsonImporter {
         Ok(())
     }
 
+    /// The option data that `set_option` gives the JSON option key `key`
+    /// (`get_option_data_by_suffix`: the id, a suffix of it such as `elk.hierarchyHandling`, or
+    /// a legacy id), from the cache of `set_option`.
+    fn with_option_data<R>(&self, key: &str, f: impl FnOnce(Option<&LayoutOptionData>) -> R) -> R {
+        let mut cache = self.option_data.borrow_mut();
+        if !cache.contains_key(key) {
+            cache.insert(
+                key.to_owned(),
+                CachedOption {
+                    metadata: LayoutMetaDataService::get_instance().get_option_data_by_suffix(key),
+                    scalars: FxHashMap::default(),
+                },
+            );
+        }
+        f(cache[key].metadata.as_ref())
+    }
+
+    /// The options of a JSON element that the adjustments after the layout read, under any key
+    /// that `set_option` takes for them. `transform_authored_properties` applies the keys in
+    /// the order of the map, and `set_option` keeps the value of an earlier key when it cannot
+    /// parse the value of a later one (as Java `setOption`), so the value of an option is the
+    /// last one that parses.
+    fn node_option_values<'v>(&self, json_obj: &'v Map<String, Value>) -> NodeOptionValues<'v> {
+        let mut values = NodeOptionValues::default();
+        let Some(options) = JsonAdapter::opt_json_object(json_obj, "layoutOptions")
+            .or_else(|| JsonAdapter::opt_json_object(json_obj, "properties"))
+        else {
+            return values;
+        };
+        for (key, value) in options {
+            self.with_option_data(key, |data| {
+                let Some(data) = data else {
+                    return;
+                };
+                let id = data.id();
+                let slot = if id == CoreOptions::HIERARCHY_HANDLING.id() {
+                    &mut values.hierarchy_handling
+                } else if id == CoreOptions::INSIDE_SELF_LOOPS_ACTIVATE.id() {
+                    &mut values.inside_self_loops_activate
+                } else if id == CoreOptions::NODE_SIZE_CONSTRAINTS.id() {
+                    &mut values.node_size_constraints
+                } else if id == CoreOptions::PORT_CONSTRAINTS.id() {
+                    &mut values.port_constraints
+                } else {
+                    return;
+                };
+                if JsonAdapter::string_val(value).is_ok_and(|text| data.parse_value(&text).is_some())
+                {
+                    *slot = Some(value);
+                }
+            });
+        }
+        values
+    }
+
+    /// Whether `elk.hierarchyHandling` of the JSON element is `INCLUDE_CHILDREN`, read like
+    /// `set_option` reads it: under any key for the option, and a number as the ordinal
+    /// (`JsonAdapter::string_val`), as in Java and in the stream and binary paths.
+    fn has_include_children_option(&self, json_obj: &Map<String, Value>) -> bool {
+        self.node_option_values(json_obj)
+            .hierarchy_handling
+            .and_then(|value| JsonAdapter::string_val(value).ok())
+            .is_some_and(|text| is_include_children_option(&text))
+    }
+
     fn set_option(&self, properties: &mut MapPropertyHolder, id: &str, value: &str) {
         if id == CoreOptions::DIRECTION.id() {
             if let Some(direction) = parse_direction_option(value) {
@@ -2115,24 +2162,17 @@ impl JsonImporter {
             set_json_number(json_obj, "height", node_height);
         }
 
-        let layout_options = JsonAdapter::opt_json_object(json_obj, "layoutOptions")
-            .or_else(|| JsonAdapter::opt_json_object(json_obj, "properties"));
-        let inside_self_loops_active = layout_options
-            .and_then(|opts| {
-                opts.get(CoreOptions::INSIDE_SELF_LOOPS_ACTIVATE.id())
-                    .or_else(|| opts.get("insideSelfLoops.activate"))
-            })
+        let options = self.node_option_values(json_obj);
+        let inside_self_loops_active = options
+            .inside_self_loops_activate
             .and_then(parse_bool_layout_option)
             .unwrap_or(false);
         let maybe_passthrough = !inside_self_loops_active
             && !self.root_has_include_children_hint()
             && (node_height - 24.0).abs() <= 1e-9
             && ((node_width - 24.0).abs() <= 1e-9 || (node_width - 64.0).abs() <= 1e-9);
-        let needs_fixed_order_check = layout_options
-            .and_then(|opts| {
-                opts.get(CoreOptions::NODE_SIZE_CONSTRAINTS.id())
-                    .or_else(|| opts.get("nodeSize.constraints"))
-            })
+        let needs_fixed_order_check = options
+            .node_size_constraints
             .and_then(Value::as_str)
             .is_some_and(size_constraints_have_ports_and_port_labels);
 
@@ -2140,23 +2180,10 @@ impl JsonImporter {
             return Ok(());
         }
 
-        let has_explicit_size_constraints = layout_options
-            .map(|opts| {
-                opts.contains_key(CoreOptions::NODE_SIZE_CONSTRAINTS.id())
-                    || opts.contains_key("nodeSize.constraints")
-            })
-            .unwrap_or(false);
-        let has_explicit_port_constraints = layout_options
-            .map(|opts| {
-                opts.contains_key(CoreOptions::PORT_CONSTRAINTS.id())
-                    || opts.contains_key("portConstraints")
-            })
-            .unwrap_or(false);
-        let port_constraints = layout_options
-            .and_then(|opts| {
-                opts.get(CoreOptions::PORT_CONSTRAINTS.id())
-                    .or_else(|| opts.get("portConstraints"))
-            })
+        let has_explicit_size_constraints = options.node_size_constraints.is_some();
+        let has_explicit_port_constraints = options.port_constraints.is_some();
+        let port_constraints = options
+            .port_constraints
             .and_then(parse_port_constraints_layout_option)
             .unwrap_or(PortConstraints::Undefined);
 
@@ -3230,7 +3257,14 @@ pub(crate) fn parse_direction_option(value: &str) -> Option<Direction> {
 
 /// Whether Java parses `value` as `elk.hierarchyHandling` `INCLUDE_CHILDREN`.
 pub(crate) fn is_include_children_option(value: &str) -> bool {
-    java_enum_ordinal(value, ["INHERIT", "INCLUDE_CHILDREN", "SEPARATE_CHILDREN"]) == Some(1)
+    include_children_option(value) == Some(true)
+}
+
+/// Whether Java parses `value` as `elk.hierarchyHandling` `INCLUDE_CHILDREN`, or `None` when
+/// Java does not parse it (the element then keeps the value of an earlier key).
+pub(crate) fn include_children_option(value: &str) -> Option<bool> {
+    java_enum_ordinal(value, ["INHERIT", "INCLUDE_CHILDREN", "SEPARATE_CHILDREN"])
+        .map(|ordinal| ordinal == 1)
 }
 
 /// Whether Java parses `value` as `elk.nodeSize.constraints` with both `PORTS` and

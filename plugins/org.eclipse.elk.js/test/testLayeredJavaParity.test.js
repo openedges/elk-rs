@@ -295,7 +295,7 @@ describe('layered Java reference cases (ELK 0.12.2 parity)', () => {
       .map((fileName) => fileName.replace('.input.json', ''))
       .sort();
     expect(inputs).toEqual(Object.keys(javaResults).sort());
-    expect(layoutCases).toHaveLength(126);
+    expect(layoutCases).toHaveLength(128);
     expect(Object.keys(errorCases).sort()).toEqual(
       Object.keys(javaResults).filter((name) => javaResults[name] !== 'layout').sort(),
     );

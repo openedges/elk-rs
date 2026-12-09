@@ -1,0 +1,172 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.hierarchyHandling": "INCLUDE_CHILDREN"
+  },
+  "children": [
+    {
+      "id": "a",
+      "width": 20.0,
+      "height": 20.0,
+      "x": 22.0,
+      "y": 62.0
+    },
+    {
+      "id": "p",
+      "width": 24.0,
+      "height": 24.0,
+      "ports": [
+        {
+          "id": "p1",
+          "x": -0.0,
+          "y": 12.0,
+          "width": 0.0,
+          "height": 0.0
+        },
+        {
+          "id": "p2",
+          "x": 24.0,
+          "y": 12.0,
+          "width": 0.0,
+          "height": 0.0
+        }
+      ],
+      "children": [
+        {
+          "id": "c",
+          "x": 12.0,
+          "y": 12.0,
+          "width": 0.0,
+          "height": 0.0
+        }
+      ],
+      "edges": [
+        {
+          "id": "e3",
+          "sources": [
+            "p1"
+          ],
+          "targets": [
+            "c"
+          ],
+          "sections": [
+            {
+              "id": "e3_s0",
+              "startPoint": {
+                "x": 0.0,
+                "y": 12.0
+              },
+              "endPoint": {
+                "x": 12.0,
+                "y": 12.0
+              },
+              "incomingShape": "p1",
+              "outgoingShape": "c"
+            }
+          ],
+          "container": "p"
+        },
+        {
+          "id": "e4",
+          "sources": [
+            "c"
+          ],
+          "targets": [
+            "p2"
+          ],
+          "sections": [
+            {
+              "id": "e4_s0",
+              "startPoint": {
+                "x": 12.0,
+                "y": 12.0
+              },
+              "endPoint": {
+                "x": 24.0,
+                "y": 12.0
+              },
+              "incomingShape": "c",
+              "outgoingShape": "p2"
+            }
+          ],
+          "container": "p"
+        }
+      ],
+      "x": 62.0,
+      "y": 60.0
+    },
+    {
+      "id": "b",
+      "width": 20.0,
+      "height": 20.0,
+      "x": 106.0,
+      "y": 62.0
+    },
+    {
+      "id": "s",
+      "width": 30.0,
+      "height": 30.0,
+      "layoutOptions": {
+        "elk.insideSelfLoops.activate": true
+      },
+      "x": 12.0,
+      "y": 12.0
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "sources": [
+        "a"
+      ],
+      "targets": [
+        "p1"
+      ],
+      "sections": [
+        {
+          "id": "e1_s0",
+          "startPoint": {
+            "x": 42.0,
+            "y": 72.0
+          },
+          "endPoint": {
+            "x": 62.0,
+            "y": 72.0
+          },
+          "incomingShape": "a",
+          "outgoingShape": "p1"
+        }
+      ],
+      "container": "root"
+    },
+    {
+      "id": "e2",
+      "sources": [
+        "p2"
+      ],
+      "targets": [
+        "b"
+      ],
+      "sections": [
+        {
+          "id": "e2_s0",
+          "startPoint": {
+            "x": 86.0,
+            "y": 72.0
+          },
+          "endPoint": {
+            "x": 106.0,
+            "y": 72.0
+          },
+          "incomingShape": "p2",
+          "outgoingShape": "b"
+        }
+      ],
+      "container": "root"
+    }
+  ],
+  "x": 0.0,
+  "y": 0.0,
+  "width": 138.0,
+  "height": 96.0
+}

@@ -35,7 +35,7 @@ use org_eclipse_elk_graph::org::eclipse::elk::graph::{
 };
 
 use super::json_importer::{
-    is_include_children_option, is_true_option, parse_direction_option, resolve_property_optional,
+    include_children_option, is_true_option, parse_direction_option, resolve_property_optional,
     serde_json_map_is_sorted, size_constraints_have_ports_and_port_labels, write_i64,
     write_json_f64, write_json_str, write_point, write_u64,
 };
@@ -211,8 +211,10 @@ impl StreamOptionSetter {
                     return;
                 }
                 if is_root && canonical_id == CoreOptions::HIERARCHY_HANDLING.id() {
-                    self.include_children_hint =
-                        matches!(val, OptVal::Str(_)) && is_include_children_option(val_str);
+                    // A value that does not parse leaves the value of an earlier key.
+                    if let Some(include_children) = include_children_option(val_str) {
+                        self.include_children_hint = include_children;
+                    }
                 }
                 if is_node {
                     if canonical_id == CoreOptions::INSIDE_SELF_LOOPS_ACTIVATE.id()
